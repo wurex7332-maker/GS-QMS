@@ -3,8 +3,10 @@ import {computed,ref} from 'vue'
 import {ElMessage,ElButton,ElDialog,ElForm,ElFormItem,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag,ElImage,ElDatePicker} from 'element-plus'
 import {Plus} from '@element-plus/icons-vue'
 import 'element-plus/es/components/date-picker/style/css'
-import {copy,current,allowed,follow,ownerOptions,projectLabel,responsibilities,issueNumber} from './model'
+import {copy,current,allowed,follow,ownerOptions,projectLabel,responsibilities,issueNumber,eventLabel,occurrenceNo,actionStart,again} from './model'
 import {commit} from './store'
+import {snapshot} from './inline.js'
+import {ledgerRow} from './ledger.js'
 import Pictures from './Pictures.vue'
 
 const props=defineProps(['issue','project','user','editing','columns'])
@@ -17,7 +19,7 @@ const form=ref(null),pics=ref()
 const compare=computed(()=>[
   ['问题图',props.issue.pictures],
   ['对策图',props.issue.actions.flatMap(a=>a.images)],
-  ['验证图',props.issue.actions.flatMap(a=>a.proof)]
+  ['验证图',[...props.issue.actions.flatMap(a=>a.proof),...props.issue.events.flatMap(e=>e.priorProof||[])]]
 ])
 function edit(kind,index=-1){
   const i=props.issue
@@ -31,7 +33,9 @@ function submit(){
   const ok=commit(d=>{
     const p=d.projects.find(x=>x.code===props.project.code)
     const i=p.issues.find(x=>x.id===props.issue.id)
+    const before=form.value.kind==='复发'?snapshot(ledgerRow(i,p)):null
     follow(p,i,props.user,form.value)
+    if(before)current(i).before=before
     if(form.value.kind==='跟进')i.extra=copy(form.value.extra)
   })
   if(ok){form.value=null;ElMessage.success('已保存，台账与看板已同步')}
@@ -40,7 +44,7 @@ function submit(){
 <template>
 <ElDialog :model-value="true" width="min(1100px,96vw)" top="4vh" :close-on-click-modal="false" class="qe-detail" @close="emit('close')">
   <template #header>
-    <div class="qflex"><b>{{project.code}} · {{issueNumber(issue)}}</b><h2>{{issue.title}}</h2><ElTag>{{issue.voided?'已作废':event.status}}</ElTag></div>
+    <div class="qflex"><b>{{project.code}} · {{occurrenceNo(issue)}}</b><h2>{{issue.title}}</h2><ElTag>{{issue.voided?'已作废':event.status}}</ElTag></div>
   </template>
   <div class="qflex qdesc">{{projectLabel(project)}} · {{issue.models.join(' / ')}}　{{issue.type}}　{{issue.grade}} 级　{{issue.part}} {{issue.number}}
     <span class="qright">登记人 {{issue.createdBy}}　主负责 {{project.lead}}</span>
@@ -64,9 +68,9 @@ function submit(){
     <ElTableColumn label="负责人" prop="owner" width="79"/>
     <ElTableColumn label="预计完成" prop="due" width="113"/>
     <ElTableColumn label="实际完成" width="132"><template #default="{row}">{{row.reportedActual||row.finished||'未完成'}}</template></ElTableColumn>
-    <ElTableColumn label="验证结果" width="117"><template #default="{row}">{{row.result||(row.finished?'待验证':'—')}}<small>{{row.verifier||(row.reportedVerifier?'原表 · '+row.reportedVerifier:'')}}</small></template></ElTableColumn>
+    <ElTableColumn label="验证结果" width="117"><template #default="{row}">{{row.result||(row.finished?'待验证':'—')}}<small>{{row.verifier||(row.reportedVerifier?'原表 · '+row.reportedVerifier:'')}}</small><small v-if="row.recordedVerifier&&row.recordedVerifier!==row.verifier">填写 · {{row.recordedVerifier}}</small></template></ElTableColumn>
     <ElTableColumn label="操作" width="133"><template #default="{row,$index}">
-      <template v-if="!issue.voided&&!closed">
+      <template v-if="!issue.voided&&!closed&&$index>=actionStart(issue)">
         <ElButton v-if="access.qe||access.engineer&&row.owner===user" link type="primary" @click="edit('措施',$index)">更新</ElButton>
         <ElButton v-if="access.qe&&row.finished" link type="primary" @click="edit('验证',$index)">验证</ElButton>
       </template>
@@ -77,9 +81,10 @@ function submit(){
   </div>
   <div class="qevents">
     <div v-for="(e,n) in [...issue.events].reverse()" :key="n" class="qflex">
-      <b>{{issueNumber(issue,issue.events.length-1-n)}}<small>{{project.phases[e.stage]}}</small></b><small>{{e.date}}</small><div>{{e.detail}}
+      <b>{{eventLabel(issue,issue.events.length-1-n)}}<small>{{project.phases[e.stage]}}</small></b><small>{{e.date}}</small><div>{{e.detail}}
+        <small v-if="e.before">原 {{e.before.serial}} · {{e.before.phase}} · {{e.before.title}} · {{e.before.cause}} · {{e.before.plan}} · {{e.before.state}}</small>
         <small v-if="e.imported">{{e.source}}　原表 NO {{e.imported.no||'—'}}　原阶段 {{e.imported.phase||'—'}}　原验证人 {{e.imported.verifier||'—'}}</small>
-        <small v-if="e.action">{{e.action.kind}}对策　{{e.action.cause}}　{{e.action.plan}}　{{e.action.owner}}　{{e.action.finished||'尚未完成'}}</small>
+        <small v-if="e.action">{{e.action.kind}}对策　{{e.action.cause}}　{{e.action.plan}}　{{e.action.owner}}　{{e.action.reportedActual||e.action.finished||'尚未完成'}}</small>
         <ElImage v-for="(u,k) in e.pictures" :key="k" :src="u" :preview-src-list="e.pictures" :initial-index="k" fit="cover" preview-teleported/>
       </div>
       <small>{{e.author||e.verified||issue.createdBy}}</small><span>{{e.kind||'阶段记录'}} · {{e.status}}</span>
@@ -96,7 +101,7 @@ function submit(){
       </template>
     </div>
   </div></template>
-  <ElDialog class="qe-edit-dialog" :model-value="!!form" width="650px" :title="issueNumber(issue,issue.events.length)+' · '+(form?.kind==='措施'?(form.index>=0?'更新措施':'添加措施'):form?.kind||'')" append-to-body destroy-on-close @close="form=null" :close-on-click-modal="false">
+  <ElDialog class="qe-edit-dialog" :model-value="!!form" width="650px" :title="(form?.kind==='复发'?issueNumber(issue,issue.events.filter(again).length+1):occurrenceNo(issue))+' · '+(form?.kind==='措施'?(form.index>=0?'更新措施':'添加措施'):form?.kind||'')" append-to-body destroy-on-close @close="form=null" :close-on-click-modal="false">
     <div v-if="form" @paste="pics?.add($event.clipboardData.files)" class="qeditor">
       <p>{{project.phases[project.stage]}}　·　{{issue.title}}　 /　 {{user}}</p>
       <ElForm label-position="top" class="qgrid">

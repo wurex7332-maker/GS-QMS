@@ -1,17 +1,61 @@
+import {isException,progress} from './disposition.js'
+import {classifyPoint} from './matchPoints.mjs'
 export const key = 'gs-qms.iqc.demo.v1'
 export const clone = data => JSON.parse(JSON.stringify(data))
 export const pending = '待工程判定'
 export const last = batch => batch.records.at(-1)
-export const statusOf = batch => !last(batch) ? '未检' :
-  last(batch).decision === pending && !last(batch).engineering ? pending : '已检'
+export function statusOf(batch){
+  const r=last(batch)
+  if(batch.draft)return '草稿'
+  if(!r)return '未检'
+  if(!isException(r))return '已检'
+  const s=progress(r)
+  if(s.application)return '采购复核中'
+  if(s.result)return s.marked?'已贴标':'待贴标'
+  return s.waiting.length?'待签核':'待处置'
+}
 export const finalOf = report => report?.engineering?.result || report?.decision
-export const tone = value => ({ 合格: 'success', 不合格: 'danger', 未检: 'info', [pending]: 'warning' })[value] || 'primary'
+export const tone = value => ({ 合格: 'success', 不合格: 'danger', 未检: 'info', 草稿: 'warning', [pending]: 'warning' })[value] || 'primary'
+export const inspectionAction = batch => batch.draft ? '继续检验' : !last(batch) ? '开始检验' : isException(last(batch))?'查看处置':'查看记录'
+export const inspectionTabs = ['全部','未检','草稿','待处置','待签核','采购复核中','待贴标','已贴标','已检']
 export const labelOf = i => i ? '复检 ' + i : '初检'
 export const stamp = () => new Date().toLocaleString('sv-SE').slice(0,16)
+// 旧模板把点号拼在项目名前。仅整理编辑副本，不回写历史报告或改变已有读数。
+function editablePoint(p){
+  if(p.no!=null)return p
+  const prefix=p.name.match(/^(\d+)\s+·\s+(.+)$/)
+  if(!prefix)return p
+  const next={...p,no:prefix[1],name:prefix[2]}
+  return p.values.some(v=>v!=null&&String(v).trim()) ? next : classifyPoint(next)
+}
+export function resumeReport(batch){
+  if(!batch.draft)return createReport(batch)
+  const draft=clone(batch.draft.record)
+  draft.points=draft.points.map(editablePoint)
+  return draft
+}
+
+// 先生成下一份完整快照，写入成功后再切换页面数据。每批最多保留一份进行中的检验。
+export function stageInspection(batches,active,record,asDraft){
+  const next=clone(batches)
+  let batch=next.find(b=>b.id===active.id)
+  if(!batch){
+    batch=clone(active)
+    delete batch.seed
+    next.unshift(batch)
+  }
+  if(asDraft){
+    batch.draft={record:clone(record),savedAt:stamp()}
+  }else{
+    batch.records.push(clone(record))
+    delete batch.draft
+  }
+  return next
+}
 export const fileName = b => b.code + '-' + b.name + '-历史检验报告.xls'
 
 export function point(id, name='', low='', high='', tool='', spec='') {
-  return { id, name, low, high, tool, spec, kind: spec ? '外观' : '尺寸', values: Array(spec ? 1 : 5).fill('') }
+  return { id, name, low, high, tool, spec, kind: spec ? '外观' : '尺寸', values: Array(5).fill('') }
 }
 // 演示 Excel 的预解析行。不包含任何业务文件或历史测量值。
 export function excelRows(batch) {
@@ -27,49 +71,110 @@ export function excelRows(batch) {
 export function createReport(batch) {
   const prev = last(batch)
   const points = clone(prev?.points ?? batch.seed ?? [])
-  points.forEach(p => { p.values = Array(p.kind === '尺寸' ? 5 : 1).fill('') })
+  points.forEach(p => { p.values = Array(5).fill('') })
   return {
     id: batch.id + '-' + (batch.records.length+1), type: labelOf(batch.records.length),
     basis: prev?.basis || (batch.seed ? batch.drawing : ''), source: prev ? '沿用 ' + prev.id + ' 检验点' : batch.seed?'纸单检验 · 模拟模板':'',
-    points, decision:'', note:'', time:''
+    points:points.map(editablePoint), decision:'', note:'', time:''
   }
 }
 
 export const numeric = s => /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(String(s).trim()) && Number.isFinite(Number(s))
+export const hasLimit = v => v!=null && String(v).trim()!==''
+export function pointUnit(p){
+  if(p.unit!=null)return p.unit.trim()
+  const text=(p.name+' '+(p.original||'')).normalize('NFKC')
+  if(/HRB/i.test(text))return 'HRB'
+  if(/μm/i.test(text))return 'μm'
+  if(/mm/i.test(text))return 'mm'
+  if(/粗糙|硬度/.test(text+p.tool))return ''
+  if(p.original&&!hasLimit(p.low)&&!hasLimit(p.high))return ''
+  return 'mm'
+}
+export function limitError({low,high}){
+  if(!hasLimit(low)&&!hasLimit(high))return '请至少填写下限或上限'
+  if(hasLimit(low)&&!numeric(low))return '下限须为有效数字'
+  if(hasLimit(high)&&!numeric(high))return '上限须为有效数字'
+  if(hasLimit(low)&&hasLimit(high)&&+low>+high)return '下限不能大于上限'
+  return ''
+}
+const equalLimit=(a,b)=>hasLimit(a)===hasLimit(b)&&(!hasLimit(a)||Number(a)===Number(b))
+export function samePoint(a,b){
+  if(a.name.trim()!==b.name.trim()||a.kind!==b.kind||String(a.no||'')!==String(b.no||''))return false
+  if(a.kind!=='尺寸')return a.spec===b.spec
+  return pointUnit(a)===pointUnit(b)&&equalLimit(a.low,b.low)&&equalLimit(a.high,b.high)
+}
 export function requirements(p) {
-  if (p.kind === '外观') return p.spec
-  return p.low + ' ～ ' + p.high + ' mm'
+  if(validatePoint(p))return '待核对 · '+(p.original||'点击项目补充标准')
+  if (p.kind === '外观') return p.spec || '外观检查'
+  if (p.kind === '螺纹') return '通止规 · 人工判定'
+  const range=!hasLimit(p.low)?'≤ '+p.high:!hasLimit(p.high)?'≥ '+p.low:p.low+' ～ '+p.high
+  return range+' '+pointUnit(p)
 }
 export function validatePoint(p) {
   if (!p.name.trim()) return '请填写检验项目'
-  if (p.kind === '外观') return p.spec.trim() ? '' : '请填写外观要求'
-  if (![p.low,p.high].every(numeric)) return '请填写有效的上下限'
-  if (+p.low > +p.high) return '下限不能大于上限'
-  return ''
+  if (p.kind === '外观'||p.kind==='螺纹')return ''
+  return limitError(p) || (pointUnit(p)?'':'请核对单位')
+}
+// 旧记录保留实际填写的通规、止规和人工意见，不从量规组合推断结论。
+export function threadText(value){
+  if(value==null)return ''
+  if(typeof value!=='object')return String(value)
+  const gauges=[value.go&&'通规'+value.go,value.stop&&'止规'+value.stop].filter(Boolean).join('、')
+  return [gauges,value.manual&&'人工'+value.manual].filter(Boolean).join(' · ')
 }
 export function judge(p,v) {
-  if (!String(v).trim()) return '空白'
-  if (p.kind === '外观') return v === '正常' ? '正常' : '异常'
+  if (v==null || !String(v).trim()) return '空白'
+  if(validatePoint(p))return '无效'
+  if(p.kind==='螺纹')return threadText(v).trim()?'人工判定':'空白'
+  if (p.kind === '外观') return ['正常','异常'].includes(v.trim())?v.trim():'人工判读'
   if (!numeric(v)) return '无效'
-  return +v < +p.low || +v > +p.high ? '超差' : '正常'
+  return (hasLimit(p.low)&&+v < +p.low) || (hasLimit(p.high)&&+v > +p.high) ? '超差' : '正常'
+}
+export function readingText(p,v){
+  if(p.kind==='螺纹')return threadText(v)||'—'
+  return v==null||v===''?'—':v
 }
 export const abnormal = (p,v) => ['超差','异常'].includes(judge(p,v))
 export const issues = p => p.values.filter(v => abnormal(p,v)).length
+export function rowResult(p){
+  if(validatePoint(p))return '待核对'
+  const states=Array.from(p.values,v=>judge(p,v))
+  if(states.includes('无效'))return '格式错误'
+  if(issues(p))return (p.kind==='尺寸'?'超差 ':'异常 ')+issues(p)
+  if(states.includes('空白'))return '待录入'
+  if(states.includes('人工判读'))return '人工判读'
+  return p.kind==='螺纹'?'人工判定':'正常'
+}
 export function summary(points) {
-  const values = points.flatMap(p => p.values.map(v => judge(p,v)))
+  const pendingStandards=points.filter(p=>validatePoint(p)).length
+  const values = points.flatMap(p => Array.from(p.values,v => judge(p,v)))
   const missing = values.filter(v => v==='空白' || v==='无效').length
   const over = values.filter(v => v==='超差').length
+  const descriptions=values.filter(v=>v==='人工判读').length
   const defects = values.filter(v => v==='异常').length
-  return { count:values.length, missing, over, defects,
-    text: !values.length ? '待录入' : over || defects ? '超差 ' + over + ' 项次 · 外观异常 ' + defects + ' 项次' :
-      missing ? '未完成' : '未见超差或异常' }
+  const manualThread=values.includes('人工判定')
+  const flags=[pendingStandards&&pendingStandards+' 项标准待核对',descriptions&&'外观描述 '+descriptions+' 项待人工判读',
+    manualThread&&'螺纹由 IQC 人工判定',
+    over&&'超差 '+over+' 项次',defects&&'外观异常 '+defects+' 项次'].filter(Boolean)
+  return { count:values.length, missing, over, defects, pendingStandards, manualThread,
+    text:flags.join(' · ')||(!values.length?'待录入':missing?'未完成':'未见超差或异常') }
 }
 
 export function fillExample(points, over) {
   let first = true
   for (const p of points) {
+    if(validatePoint(p))continue
     p.values = p.values.map((_,i) => {
+      if (p.kind==='螺纹')return '通规通、止规止'
       if (p.kind==='外观') return '正常'
+      if (!hasLimit(p.low)||!hasLimit(p.high)){
+        const upper=hasLimit(p.high)
+        const edge=Number(upper?p.high:p.low)
+        const step=pointUnit(p)==='HRB'?1:0.001
+        const offset=over && first && i===2 ? -1 : i%3
+        return String(+(edge+(upper?-1:1)*offset*step).toFixed(9))
+      }
       const n = +p.low + (+p.high - +p.low) * [0.75,0.5,0.25,0.5,0.75][i%5]
       const value = over && first && i===2 ? +p.high + 0.02 : n
       return String(+value.toFixed(8))
@@ -94,6 +199,8 @@ export function demoBatches() {
       const r = createReport(batch)
       r.basis = batch.drawing
       r.points = excelRows(batch)
+      // 保留原演示历史记录中的单条外观结果。
+      r.points.at(-1).values=['']
       r.source = fileName(batch)
       fillExample(r.points,i!==3)
       r.decision = i===2 ? pending : i===3 ? '合格' : '不合格'

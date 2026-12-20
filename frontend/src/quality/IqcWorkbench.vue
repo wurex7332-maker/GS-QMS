@@ -1,11 +1,14 @@
 <script setup>
-import {computed,ref,onDeactivated} from 'vue'
+import {computed,ref,onDeactivated,inject} from 'vue'
 import {ElButton,ElIcon,ElDialog,ElForm,ElFormItem,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag,ElRadioGroup,ElRadioButton} from 'element-plus'
 import {Plus,Search,ArrowRight,Document,TrendCharts,DataAnalysis,Histogram,Operation} from '@element-plus/icons-vue'
-import {demoBatches,excelRows,last,statusOf,tone,finalOf,pending,point,stamp} from '../iqc'
+import {demoBatches,excelRows,last,statusOf,tone,point,stamp,inspectionAction,inspectionTabs} from '../iqc'
 import {lots,categories,colors,batchSummary,parts,mm} from './samples'
 import {score,points,coverageText} from './performance'
 
+import {actorKey,tasksFor,progress,isException} from '../disposition'
+const actor=inject(actorKey)
+const tasks=computed(()=>tasksFor(props.batches,actor.value))
 const props=defineProps({batches:Array,weights:Array,scope:Object})
 const emit=defineEmits(['inspect','go'])
 const query=ref(''),status=ref('全部')
@@ -41,7 +44,7 @@ function enter(){
   const batch={...template.value,id:lot.value.trim(),qty:+qty.value,date:stamp().slice(0,10),records:[]}
   if(!batch.isNew){
     const match=parts.find(p=>p.code===batch.code&&batch.drawing.endsWith(p.version+'版'))
-    batch.seed=match?match.points.map((p,i)=>point(i+1,p.number+' '+p.position+' · '+p.name,mm(p,2),mm(p,10),p.tool)):excelRows(batch)
+    batch.seed=match?match.points.map((p,i)=>({...point(i+1,p.position+' · '+p.name,mm(p,2),mm(p,10),p.tool),no:p.number})):excelRows(batch)
   }
   status.value='全部'
   query.value=''
@@ -52,7 +55,17 @@ onDeactivated(()=>dialog.value=false)
 <template>
   <div class="iqc-work">
     <div class="desk-main">
-      <div class="panel start-panel">
+      <div v-if="tasks.length||actor!=='iqc'" class="panel iqc-queue">
+        <div class="between"><h2>我的待办 · {{tasks.length}}</h2><small>按当前演示账号显示</small></div>
+        <small v-if="!tasks.length">{{actor==='buyer'?'从下方异常报告发起特别申请。':'暂无待处理事项，可从下方查阅原报告。'}}</small>
+        <div class="task-row" v-for="t in tasks" :key="t.record.id">
+          <b>{{t.batch.id}} · {{t.batch.name}}</b>
+          <span>{{t.batch.code}}　{{progress(t.record).result}}</span>
+          <ElTag>{{t.task}}</ElTag>
+          <ElButton type="primary" link @click="emit('inspect',t.batch,t.record.id)">打开报告 →</ElButton>
+        </div>
+      </div>
+      <div v-if="actor==='iqc'" class="panel start-panel">
         <div>
           <span class="start-label">工作待办　/　纸质收货单</span>
           <h2>来料检验</h2>
@@ -81,7 +94,7 @@ onDeactivated(()=>dialog.value=false)
         </div>
         <div class="between desk-tools">
           <ElRadioGroup v-model="status" aria-label="台账状态">
-            <ElRadioButton v-for="s in ['全部','未检',pending,'已检']" :key="s" :value="s">{{s}} {{rowsFor(s).length}}</ElRadioButton>
+            <ElRadioButton v-for="s in inspectionTabs.filter(t=>t==='全部'||t===status||batches.some(b=>statusOf(b)===t))" :key="s" :value="s">{{s}} {{rowsFor(s).length}}</ElRadioButton>
           </ElRadioGroup>
           <ElInput v-model="query" :prefix-icon="Search" clearable aria-label="工作台批次查询" placeholder="查批次、料号、品名或供应商"/>
         </div>
@@ -95,13 +108,14 @@ onDeactivated(()=>dialog.value=false)
           <ElTableColumn label="供应商" prop="supplier" min-width="85"/>
           <ElTableColumn label="数量 / 件" prop="qty" width="84" align="right"/>
           <ElTableColumn label="检验状态" width="123" align="center">
-            <template #default="{row}"><ElTag :type="tone(statusOf(row))">{{statusOf(row)}}</ElTag></template>
+            <template #default="{row}"><ElTag :type="tone(statusOf(row))">{{row.draft ? row.draft.record.type+'草稿' : statusOf(row)}}</ElTag>
+              <small v-if="row.draft">{{row.draft.savedAt.slice(5)}}</small></template>
           </ElTableColumn>
-          <ElTableColumn label="最近结论" width="87" align="center">
-            <template #default="{row}">{{statusOf(row)===pending?'待签核':finalOf(last(row))||'—'}}</template>
+          <ElTableColumn label="检验 / 处置" width="112" align="center">
+            <template #default="{row}">{{last(row)?.decision||'—'}}<small v-if="isException(last(row))">{{progress(last(row)).status}}</small></template>
           </ElTableColumn>
           <ElTableColumn label="操作" width="94" align="center">
-            <template #default="{row}"><ElButton link type="primary" @click="inspect(row)">{{last(row)?'查看记录':'开始检验'}}</ElButton></template>
+            <template #default="{row}"><ElButton :disabled="actor!=='iqc'&&!last(row)" link type="primary" @click="inspect(row)">{{actor==='iqc'?inspectionAction(row):'查看记录'}}</ElButton></template>
           </ElTableColumn>
         </ElTable>
         <small class="desk-note">本机演示台账 · 未检批次由团队共同处理，未接入 ERP 派单。</small>
@@ -110,7 +124,7 @@ onDeactivated(()=>dialog.value=false)
     <div class="panel desk-board">
       <div class="between"><h2>供应商品质</h2><ElButton link type="primary" @click="emit('go','A')">查看趋势 →</ElButton></div>
       <div class="desk-summary">
-        <div class="between"><div><b>综合得分 · {{scope.ids.length}} 家</b><small>{{scope.item===-1?scope.type||'全部品类':parts[scope.item].code}}　{{coverageText(scope.dates)}}</small></div>
+        <div class="between"><div><b>综合得分 · {{scope.ids.length}} 家</b><small>{{scope.item===-1?scope.types.join(' / ')||'全部品类':parts[scope.item].code}}　{{coverageText(scope.dates)}}</small></div>
           <div class="score">{{points(score(stats,weights))}}<span> 分</span></div></div>
         <div class="between"><span>已定案　{{stats.n}} 批</span><span>未定案　{{stats.pending}} 批</span></div>
       </div>
@@ -145,13 +159,17 @@ onDeactivated(()=>dialog.value=false)
           <ElInput v-model="qty" inputmode="numeric" aria-label="纸单数量" placeholder="按收货单填写数量"><template #append>件</template></ElInput>
         </ElFormItem>
         <div v-if="duplicate" class="paper-info">批次已存在 · {{duplicate.code}} {{duplicate.name}}　<ElButton link type="primary" @click="inspect(duplicate)">打开原批次 →</ElButton></div>
-        <small>本次只录一张纸单。保存初检后，批次才会写入演示台账。</small>
+        <small>本次只录一张纸单。保存草稿或正式初检后，可按批次回查。</small>
       </ElForm>
       <template #footer><ElButton @click="dialog=false">取消</ElButton><ElButton type="primary" :disabled="!!duplicate" @click="enter">进入检验</ElButton></template>
     </ElDialog>
   </div>
 </template>
 <style scoped>
+.iqc-queue{padding:16px 20px;max-height:275px;overflow:auto!important}
+.task-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid #e1ebf2;margin-top:10px;padding-top:10px}
+.task-row .el-button{margin-left:auto}
+.iqc-queue>small{margin-top:10px}
 .iqc-work{display:grid;grid-template-columns:minmax(0,1fr) minmax(397px,32%);padding:16px;gap:16px;max-width:1710px;margin:auto}
 .desk-main{display:grid;gap:16px;min-width:0;align-content:start}
 .start-panel{display:flex;justify-content:space-between;align-items:center;padding:22px 30px;background:linear-gradient(108deg,#f8fcff,#e4f2ff);border-color:#bfdaf2}
@@ -163,6 +181,7 @@ onDeactivated(()=>dialog.value=false)
 .recent>.between{padding:16px 20px 0}
 .recent .desk-tools{padding:14px 20px;flex-wrap:wrap}
 .desk-tools .el-input{width:258px}
+.desk-tools :deep(.el-radio-button__inner){padding-inline:10px}
 .recent :deep(td.el-table__cell){height:56px!important}
 .recent :deep(.el-table .el-button){color:#196aca}
 .desk-note{padding:12px 20px;border-top:1px solid var(--line)}

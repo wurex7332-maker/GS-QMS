@@ -48,17 +48,55 @@ export function issueNumber(issue,index=0){
   const number=Number(issue.id.split('-').at(-1))
   return index ? number+'.'+index : number
 }
-export function matchesIssue(issue,query){
-  const text=query.trim().toLowerCase()
+// 旧履历按操作顺序编号，不据此推断发生次数。
+export const again=e=>!!(e.recurrence||e.occurrence)
+export const occurrenceNo=(i,end=i.events.length)=>issueNumber(i,i.events.slice(0,end).filter(again).length)
+export const actionStart=i=>i.events.findLast(e=>e.actionStart!=null)?.actionStart??0
+export function eventLabel(i,n){
+  const e=i.events[n]
+  if(!n||again(e))return occurrenceNo(i,n+1)
+  return e.inlineVersion?'履历':'旧履历 '+issueNumber(i,n)
+}
+const searchText=v=>String(v??'').normalize('NFKC').toLowerCase().trim()
+function compact(v){
+  return searchText(v).replace(/[\s_·，,、/\-]+/gu,'')
+}
+export function fuzzyMatch(values,query){
+  const terms=searchText(query).split(/\s+/).filter(Boolean)
+  if(!terms.length)return true
+  const fields=values.map(compact).filter(Boolean)
+  return terms.every(word=>{
+    const term=compact(word)
+    if(!term)return false
+    if(fields.some(s=>s.includes(term)))return true
+    // 仅中文词允许词内少量间隔。型号和尺寸不能跳数字匹配。
+    if(!/^[\u3400-\u9fff]{2,24}$/.test(term))return false
+    return fields.some(s=>{
+      for(let start=s.indexOf(term[0]);start>=0;start=s.indexOf(term[0],start+1)){
+        let j=1
+        for(let k=start+1;k<s.length&&k<start+term.length+3;k++){
+          if(s[k]===term[j]&&++j===term.length)return true
+        }
+      }
+      return false
+    })
+  })
+}
+export function matchesIssue(issue,query,phases=[]){
+  const text=searchText(query)
   if(!text)return true
   if(/^\d+(?:\.\d+)?$/.test(text)){
     const [main,follow]=text.split('.')
     return (Number(main)===issueNumber(issue) &&
-      (!follow || (Number(follow)>0 && Number(follow)<issue.events.length))) ||
+      (!follow || (Number(follow)>0 && (Number(follow)<=issue.events.filter(again).length ||
+        (issue.events[Number(follow)]&&!issue.events[Number(follow)].inlineVersion))))) ||
       issue.number===text
   }
-  return [issue.id,issue.title,issue.part,issue.number,issue.owner,issue.project]
-    .some(field=>String(field??'').toLowerCase().includes(text))
+  const actions=issue.actions.flatMap(a=>[a.owner,a.cause,a.plan,a.due,a.finished,a.reportedActual,a.verifier,a.reportedVerifier,a.recordedVerifier])
+  const history=issue.events.flatMap(e=>[e.detail,e.author,e.verified,phases[e.stage],e.before?.title,e.before?.plan,e.before?.cause])
+  return fuzzyMatch([issue.id,issue.title,issue.part,issue.number,issue.owner,issue.project,
+    issue.type,issue.grade,issue.resp,issue.state||current(issue).status,...issue.models,
+    ...actions,...history,...Object.values(issue.extra||{})],text)
 }
 export function today(){
   const d = new Date()
@@ -143,13 +181,17 @@ export function follow(p,i,user,form){
     (index>=0?i.actions[index].owner===user:i.owner===user)))throw Error('没有该项操作权限')
   if(closed && !['复发','复查'].includes(kind))throw Error('已结案问题可安排复查或确认复发')
   if(!closed && ['复发','复查'].includes(kind))throw Error('问题尚未结案')
-  const e={stage:p.stage,date:today(),author:user,kind,detail:detail.trim(),pictures:form.pictures||[],status:prev.status}
+  const e={stage:p.stage,date:today(),author:user,kind,detail:detail.trim(),pictures:form.pictures||[],status:prev.status,inlineVersion:1}
+  if(index>=0 && index<actionStart(i))throw Error('上次发生的措施只供回查')
   if(kind==='措施'){
-    if(!action.plan.trim()||!action.cause.trim()||!action.owner)throw Error('请填写原因、对策和负责人')
+    const inline=role.qe && typeof form.inlineActual==='string'
+    if(!inline&&(!action.plan.trim()||!action.cause.trim()||!action.owner))throw Error('请填写原因、对策和负责人')
     const a={...copy(action),phase:p.stage,result:'',verifier:'',proof:[]}
     // 更新后的措施按本次填写展示，导入原文仍留在原阶段事件。
     delete a.reportedActual
     delete a.reportedVerifier
+    if(inline)a.reportedActual=form.inlineActual
+    else delete a.recordedVerifier
     if(index>=0)i.actions[index]=a
     else i.actions.push(a)
     i.owner=a.owner
@@ -160,7 +202,7 @@ export function follow(p,i,user,form){
     e.action=copy(a)
   }else if(kind==='验证'){
     const a=i.actions[index]
-    if(!a?.finished||!form.result||!e.detail)throw Error('请先记录措施完成时间，再填写验证结果及依据')
+    if(!(a?.finished||form.inlineCompleted&&a?.reportedActual?.trim())||!a.cause.trim()||!a.plan.trim()||!a.owner||!form.result||!e.detail)throw Error('请先补齐措施和完成情况，再填写验证结果及依据')
     a.result=form.result
     a.verifier=user
     a.proof=e.pictures
@@ -171,20 +213,21 @@ export function follow(p,i,user,form){
     e.action=copy(a)
   }else if(kind==='结案'){
     if(!role.lead)throw Error('仅主负责 QE 可以结案')
-    const evidence=i.events.findLast(v=>v.recurrence||v.kind==='验证'||v.kind==='措施')
+    const evidence=i.events.findLast(v=>again(v)||v.kind==='验证'||v.kind==='措施')
     if(evidence?.kind!=='验证'||evidence.control!=='有效控制'||!evidence.verified||
-      prev.status!=='待验证'||!i.actions.some(a=>a.result==='有效控制')||!e.detail)
+      prev.status!=='待验证'||!i.actions.slice(actionStart(i)).some(a=>a.result==='有效控制')||!e.detail)
       throw Error('请先验证改善有效，并填写结案依据')
     e.status='已结案'
     e.verified=evidence.verified
     e.confirmed=user
     e.control='有效控制'
     i.check=null
-  }else if(kind==='复发'){
+  }else if(kind==='复发'||kind==='再次发生'){
     if(!e.detail)throw Error('请说明复发情况')
     e.status='改善中'
-    e.recurrence=true
-    e.control='复发重开'
+    e.occurrence=true
+    e.actionStart=i.actions.length
+    if(closed){e.recurrence=true;e.control='复发重开'}
     i.check=null
   }else if(kind==='复查'){
     if(form.check==null||form.check==='')throw Error('请选择复查阶段')

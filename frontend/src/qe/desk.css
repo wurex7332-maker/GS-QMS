@@ -6,9 +6,6 @@
 .qdesk main{padding:14px 16px}
 .qdesk .qhead{background:#fff;min-height:66px;padding:8px 20px;box-shadow:0 1px #dae4ed;flex-wrap:wrap}
 .qdesk h1{font-size:22px;line-height:28px;letter-spacing:0}
-.qdesk .quick-pages{border-left:1px solid #dce5ef;padding-left:14px;gap:2px}
-.qdesk .quick-pages .el-button{color:#284b70;padding-inline:12px}
-.qdesk .quick-pages .el-button:hover{background:#edf5ff;color:#1768ab}
 .qdesk h2,.qe-detail h2{font-size:16px;line-height:24px}
 .qdesk small,.qsub,.qe-detail small,.qnote,.qentry small{font-size:13px;color:#596f86;line-height:1.55}
 .qdesk section,.qstats button{border:1px solid #dce5ef;border-radius:8px;box-shadow:0 3px 8px #17345103;background:white}
@@ -48,6 +45,7 @@
 .qcards .qfoot{border-top:1px solid #ebeff5;margin-top:12px;min-height:43px}
 .qdesk .bad{color:#c63838}
 .qwork{display:grid;grid-template-columns:minmax(0,1fr) min(28%,380px);gap:12px;margin-top:13px}
+.qwork .el-table .cell{padding-inline:7px}
 .qstrip{min-height:49px;padding:8px 16px;flex-wrap:wrap}
 .qdesk .el-table .cell,.qe-detail .el-table .cell{padding:0 10px;line-height:21px;word-break:break-word}
 .qdesk .el-table .el-scrollbar__bar.is-vertical{width:12px;background:#e1ebf5;opacity:1;z-index:4}
@@ -116,14 +114,13 @@
 .qeditor p{margin-bottom:12px}
 .qdesk button:focus-visible{outline:2px solid #287ccc}
 @container qe (max-width:1250px){
-  .qhead:has(>.el-select) .qright>.el-button{display:none}
   .qdesk .qhead{padding-inline:12px;gap:9px}
   .qdesk .qledger .qstrip:first-child{gap:10px}
   .qfiletools{gap:5px}
   .qfiletools>.el-button{padding-inline:8px}
 }
 @container qe (max-width:1134px){
-  .qhead>.el-button:first-child,.qhead>.qright>small{display:none}
+  .qhead>.qright>small{display:none}
   .qcards{grid-template-columns:repeat(2,minmax(0,1fr))}
   .qwork{grid-template-columns:1fr}
   .qstats button{padding:12px 9px;gap:9px}

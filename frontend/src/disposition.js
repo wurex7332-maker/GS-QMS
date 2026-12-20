@@ -1,0 +1,85 @@
+// 只在 IQC 演示内切换身份。签署人和时间由当前账号与保存动作决定。
+export const accounts = {
+  iqc:'IQC · 陈敏', engineering:'工程 · 张工', qe:'QE · 林悦',
+  buyer:'采购 · 李宁', manager:'品质经理 · 王峰',
+}
+// 演示人员 ID 与签署岗位分开，避免同一人员在同一张报告上完成双签。
+const people={iqc:'P01',engineering:'P02',qe:'P03',buyer:'P04',manager:'P05'}
+export const signers=['engineering','qe']
+export const advice=['特采','加工','挑选','退货']
+export const selfResults=['接受入库','加工','挑选','退货']
+export const labels={接受入库:'合格标',特采:'特采标',加工:'待加工标签',挑选:'待挑选标',退货:'不合格标'}
+export const actorKey=Symbol('iqc-demo-actor')
+export const isException=r=>r?.type==='初检' && (r.decision==='不合格'||(r.decision==='待工程判定'&&!r.engineering))
+
+export function progress(record){
+  const history=record?.actions||[]
+  const request=history.find(e=>e.type==='request')
+  const opinions=history.filter(e=>e.type==='sign')
+  const decision=history.findLast(e=>e.effective)
+  const purchase=history.findLast(e=>e.type==='apply'||e.review)
+  const application=purchase?.type==='apply'?purchase:null
+  const waiting=request&&!decision?signers.filter(id=>!opinions.some(e=>e.actor===id)):[]
+  const result=decision?.effective
+  const label=result?labels[result]:null
+  const marked=!!decision&&history.some(e=>e.type==='label'&&e.decisionId===decision.id)
+  const status=decision?result:waiting.length?'待签核':'待 IQC 处置'
+  return {history,request,opinions,decision,application,waiting,result,label,marked,status}
+}
+
+export function allowed(record,actor){
+  if(!isException(record))return []
+  const {request,decision,application,waiting,marked,opinions}=progress(record)
+  if(actor==='iqc'){
+    if(!decision&&!request)return ['self','request']
+    if(decision&&!marked)return ['label']
+  }
+  if(waiting.includes(actor)&&!opinions.some(e=>(e.personId||people[e.actor])===people[actor]))return ['sign']
+  if(actor==='buyer'&&!application)return ['apply']
+  if(actor==='manager'&&application){
+    if(decision)return ['approve','reject']
+    if(waiting.length)return ['early']
+  }
+  return []
+}
+
+// 在副本上追加事件。原始检验、签署和历史有效处置均不回写。
+export function applyAction(record,actor,input,time){
+  const {type,result='',note=''}=input
+  const reason=note.trim()
+  if(!allowed(record,actor).includes(type))throw Error('本单状态或当前账号不允许这项操作')
+  const {history,opinions,decision,application,waiting}=progress(record)
+  if(['request','self','apply','early'].includes(type)&&!reason)throw Error('请填写依据或原因')
+  const choices=type==='self'?selfResults:['sign','approve','early'].includes(type)?advice:null
+  if(choices&&!choices.includes(result))throw Error('请明确选择本人的意见或处置结果')
+  const e={id:history.length+1,actor,person:accounts[actor],personId:people[actor],type,time,note:reason}
+  if(choices)e.result=result
+  if(type==='self')e.effective=result
+  if(type==='sign'&&waiting.length===1){
+    const qe=actor==='qe'?e:opinions.find(s=>s.actor==='qe')
+    e.effective=qe.result
+    e.rule=opinions[0].result===result?'双方一致':'意见分歧，按 QE 意见'
+  }
+  if(['approve','reject','early'].includes(type)){
+    e.review=application.id
+    if(type!=='reject')e.effective=result
+  }
+  if(type==='label'){
+    e.decisionId=decision.id
+    e.label=labels[decision.effective]
+  }
+  return {...record,actions:[...history,e]}
+}
+
+export function tasksFor(batches,actor){
+  return batches.flatMap(batch=>batch.records.flatMap((record,index)=>{
+    const actions=allowed(record,actor)
+    const {decision,application,label}=progress(record)
+    let task=''
+    if(actions.includes('sign'))task='待签核'
+    if(actions.includes('approve'))task='待复核'
+    else if(actor==='manager'&&application)task=actions.includes('early')?'待签齐 · 可提前结案':'待 IQC 判断'
+    if(actions.includes('label')&&decision.type!=='self')task='贴标 · '+label
+    return task?[{batch,record,index,task,ready:actions.includes('approve')}]:[]
+  }))
+}

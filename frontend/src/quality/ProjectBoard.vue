@@ -2,19 +2,21 @@
 import {computed,ref,watch,nextTick} from 'vue'
 import {ElButton,ElTag,ElSelect,ElOption,ElDatePicker,ElTable,ElTableColumn,ElDialog,ElPagination,ElScrollbar} from 'element-plus'
 import 'element-plus/es/components/scrollbar/style/css'
-import {ArrowLeft,Filter,InfoFilled} from '@element-plus/icons-vue'
+import {Filter,InfoFilled} from '@element-plus/icons-vue'
 import 'element-plus/es/components/date-picker/style/css'
 import 'element-plus/es/components/pagination/style/css'
 import 'element-plus/es/components/empty/style/css'
 import {stages,dates,replay,atStage,tally,ratio} from './projects'
 import {db,commit} from '../qe/store'
 import {projectLabel,projectOptions} from '../qe/model'
+import {hrefFor} from './iqcMenus'
+const props=defineProps({view:{type:String,required:true}})
 const projects=computed(()=>db.projects)
 const labels=computed(()=>new Map(projects.value.map(p=>[p.code,projectLabel(p)])))
 const phases=p=>p.phases||stages
 const stageName=(code,n)=>phases(projects.value.find(p=>p.code===code)||replay)[n]
-defineEmits(['go'])
-const mode=ref('list'), selected=ref('RX'),advanced=ref(false)
+const mode=computed(()=>props.view==='qe'?'list':props.view)
+const selected=ref('RX'),advanced=ref(false)
 const filters=ref({}),rules=ref(false)
 const table=ref(),details=ref(),start=ref(0),limit=4
 const selectedProject=computed(()=>mode.value==='example'?replay:projects.value.find(p=>p.code===selected.value)||projects.value[0])
@@ -78,7 +80,7 @@ function inspect(issue){
 }
 function switchTo(next,code){
   if(code)selected.value=code
-  mode.value=next
+  location.hash=hrefFor(next==='list'?'qe':next).slice(1)
 }
 function first(){table.value?.setScrollTop(0);start.value=0}
 function scroll({scrollTop}){start.value=Math.max(0,Math.min(rows.value.length-limit,Math.round(scrollTop/43)))}
@@ -87,21 +89,21 @@ function locate(r){
   const unit=details.value?.wrapRef?.querySelector('[data-code="'+r.project.code+'"]')
   if(unit)details.value.setScrollTop(unit.offsetTop)
 }
-watch(rows,()=>nextTick(()=>{first();details.value?.setScrollTop(0)}))
+watch(rows, list=>{
+  // 由侧栏进入阶段分析时，优先保留当前筛选结果里的项目。
+  if(mode.value==='list' && list.length && !list.some(row=>row.project.code===selected.value)){
+    selected.value=list[0].project.code
+  }
+  nextTick(()=>{first();details.value?.setScrollTop(0)})
+})
 </script>
 <template>
   <div class="qe">
     <div class="qe-head">
-      <div class="inline"><ElButton :icon="ArrowLeft" @click="$emit('go','home')">品质看板</ElButton>
-        <h1>QE 项目问题</h1><ElButton @click="$emit('go','desk')">QE 工作台</ElButton>
-      </div>
+      <h1>QE 项目问题 · {{mode==='list'?'项目进度对比':mode==='phase'?'阶段分析':'跨阶段示例'}}</h1>
       <div class="inline">
-        <ElButton :type="mode==='list'?'primary':'default'" @click="switchTo('list')">项目进度对比</ElButton>
-        <ElButton :type="mode==='phase'?'primary':'default'" @click="switchTo('phase',mode==='list'?rows[0]?.project.code:selected)">阶段分析</ElButton>
         <ElButton :type="mode==='example'?'primary':'default'" @click="switchTo('example')">跨阶段示例</ElButton>
-      </div>
-      <div class="inline"><ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
-        <ElButton @click="$emit('go','B')">IQC 来料品质</ElButton>
+        <ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
       </div>
     </div>
     <div class="qe-main">
@@ -160,10 +162,10 @@ watch(rows,()=>nextTick(()=>{first();details.value?.setScrollTop(0)}))
           </template></ElTableColumn>
           <ElTableColumn label="阶段" min-width="63" show-overflow-tooltip><template #default="{row}">{{phases(row.project)[row.stage]}}</template></ElTableColumn>
           <ElTableColumn label="目标完成" width="100"><template #default="{row}">{{row.project.targets?.[row.stage]||'—'}}</template></ElTableColumn>
-          <ElTableColumn v-for="[key,name] in metrics" :key="key" :label="name" :min-width="key==='urgent'?78:70" align="center">
+          <ElTableColumn v-for="[key,name] in metrics" :key="key" :label="name" :min-width="key==='urgent'?74:64" align="center">
             <template #default="{row}"><ElButton link :type="key==='urgent'&&row.urgent.length?'danger':'primary'" @click="key==='urgent'&&row.urgent.length&&mode==='list'?locate(row):show(projectLabel(row.project)+' · '+phases(row.project)[row.stage]+' · '+name,row[key])">{{row[key].length}}</ElButton></template>
           </ElTableColumn>
-          <ElTableColumn v-for="isNew in [true,false]" :key="String(isNew)" align="center" min-width="153" :label="isNew?'阶段新增结案率':'项目累计结案率'">
+          <ElTableColumn v-for="isNew in [true,false]" :key="String(isNew)" align="center" min-width="118" :label="isNew?'阶段新增结案率':'项目累计结案率'">
             <template #default="{row}">
               <ElButton link type="primary" @click="showRate(row,isNew)">
                 {{isNew?row.doneNew.length:row.closed.length}} / {{isNew?row.fresh.length:row.list.length}}　{{isNew?ratio(row.doneNew.length,row.fresh.length):ratio(row.closed.length,row.list.length)}}

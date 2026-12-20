@@ -54,6 +54,18 @@ test('项目内短编号与跟进编号精确匹配，仍可查完整编号及�
   assert.deepEqual(find(rx,'SP-012'),['RX-001'])
 })
 
+test('主表支持中文间隔、多词跨字段、全半角及历史说明查找',()=>{
+  const row=seed().projects[0].issues[0]
+  row.title='25线轮与铁丝网干涉'
+  row.extra={extra1:'第二版样件'}
+  assert.ok(matchesIssue(row,'铁网'))
+  assert.ok(matchesIssue(row,'线轮  干涉'))
+  assert.ok(matchesIssue(row,'定位销 陈凯'))
+  assert.ok(matchesIssue(row,'ＳＰ０１２ 第二版'))
+  assert.ok(matchesIssue(row,'摩擦声'))
+  assert.equal(matchesIssue(row,'线轮 错误关键词'),false)
+})
+
 test('工作台与看板按同一组项目统计，人员分工和多型号不重复计数',()=>{
   const {projects}=seed()
   const t=tally(projects.flatMap(p=>atStage(p).list))

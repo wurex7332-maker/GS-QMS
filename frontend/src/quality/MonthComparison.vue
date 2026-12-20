@@ -1,38 +1,53 @@
 <script setup>
-import {computed} from 'vue'
-import {points,score} from './performance'
+import {computed,ref,watch} from 'vue'
+import {ElPagination} from 'element-plus'
+import {score,points} from './performance'
 const props=defineProps({groups:Array,metric:Number,weights:Array,selected:Number,compare:Boolean})
 defineEmits(['select'])
-function value(group){
-  if(!group?.n)return null
-  return props.metric===-1?score(group,props.weights):group.counts[props.metric]*100/group.n
+const page=ref(1),size=7
+const start=computed(()=>(page.value-1)*size)
+watch(()=>[props.selected,props.groups.map(g=>g.i).join(',')],()=>{
+  page.value=Math.floor(Math.max(0,props.groups.findIndex(g=>g.i===props.selected))/size)+1
+},{immediate:true})
+function value(g){
+  if(!g?.n)return null
+  return props.metric===-1?score(g,props.weights):100*g.counts[props.metric]/g.n
 }
-function format(v){return v==null?'—':props.metric===-1?points(v):v.toFixed(1)+'%'}
-const rows=computed(()=>props.groups.map((g,i)=>({
-  ...g,now:value(g),before:props.compare?value(g.before):null,x:55+(i+0.5)*798/props.groups.length
-})))
-const range=computed(()=>{
-  const values=rows.value.flatMap(r=>[r.now,r.before]).filter(v=>v!=null)
-  const min=Math.max(0,Math.floor((Math.min(100,...values)-2)/5)*5)
-  return [min,Math.min(100,Math.max(min+10,Math.ceil((Math.max(0,...values)+2)/5)*5))]
+const fmt=v=>v==null?'—':props.metric===-1?points(v):v.toFixed(1)+'%'
+const ceiling=computed(()=>{
+  if(props.metric<1)return 100
+  const max=Math.max(...props.groups.flatMap(g=>[value(g),props.compare?value(g.before):0]))
+  return Math.max(5,Math.ceil(max/5)*5)
 })
-const y=v=>140-(v-range.value[0])*108/(range.value[1]-range.value[0])
-const tick=k=>range.value[1]-(range.value[1]-range.value[0])*k/4
+const rows=computed(()=>{
+  const visible=props.groups.slice(start.value,start.value+size)
+  return visible.map((g,i)=>({...g,x:52+(i+0.5)*802/visible.length,now:value(g),before:props.compare?value(g.before):null}))
+})
+const y=v=>142-v*113/ceiling.value
 </script>
 <template>
-  <svg class="plot monthly" viewBox="0 0 870 180" aria-label="供应商月度对比">
-    <g v-for="k in [0,1,2,3,4]" :key="k">
-      <line x1="54" x2="854" :y1="y(tick(k))" :y2="y(tick(k))" stroke="#dce5ef" stroke-dasharray="4 4"/>
-      <text x="46" :y="y(tick(k))+4" text-anchor="end">{{tick(k)}}{{metric===-1?'':'%'}}</text>
+  <svg class="plot monthly" viewBox="0 0 870 180" aria-label="供应商分组柱状图">
+    <g v-for="n in [0,1,2,3,4]" :key="n">
+      <line x1="52" x2="855" :y1="y(ceiling*n/4)" :y2="y(ceiling*n/4)" stroke="#d9e4f0" stroke-dasharray="4 3"/>
+      <text x="45" :y="y(ceiling*n/4)+4" text-anchor="end">{{ceiling*n/4}}{{metric===-1?'':'%'}}</text>
     </g>
-    <g v-for="row in rows" :key="row.i" role="button" tabindex="0" style="cursor:pointer" @click="$emit('select',row.i)" @keydown.enter="$emit('select',row.i)">
-      <title>{{row.name}}　本月 {{format(row.now)}} {{compare?'上月 '+format(row.before):''}}</title>
-      <rect :x="row.x-49" width="98" height="180" rx="6" :fill="row.i===selected?'#3885e60e':'transparent'"/>
-      <line v-if="row.before!=null&&row.now!=null" :x1="row.x-12" :x2="row.x+12" :y1="y(row.before)" :y2="y(row.now)" stroke="#82a2c2" stroke-width="3"/>
-      <circle v-if="row.before!=null" :cx="row.x-12" :cy="y(row.before)" r="5" fill="white" stroke="#839fbc" stroke-width="2.5"/>
-      <circle v-if="row.now!=null" :cx="row.x+(compare?12:0)" :cy="y(row.now)" r="6" fill="#2879d8" stroke="white" stroke-width="1.5"/>
-      <text :x="row.x" :y="row.now==null?95:y(Math.max(row.now,row.before??0))-12" text-anchor="middle" class="num" style="fill:#2469b9">{{format(row.now)}}</text>
-      <text :x="row.x" y="169" text-anchor="middle" :style="{fill:row.i===selected?'#2469b9':'#213f5b'}">{{row.name}}</text>
+    <g v-for="r in rows" :key="r.i" tabindex="0" role="button" class="bar-pair" :aria-label="r.name+' '+fmt(r.now)" @click="$emit('select',r.i)" @keydown.enter="$emit('select',r.i)">
+      <title>{{r.name}} · {{r.type}}　{{fmt(r.now)}} {{compare?'上月 '+fmt(r.before):''}}</title>
+      <rect :x="r.x-52" width="104" height="180" rx="6" :fill="r.i===selected?'#eaf3ff':'transparent'"/>
+      <rect v-if="r.before!=null" :x="r.x-29" :y="y(r.before)" width="26" :height="142-y(r.before)" rx="3" fill="#a8c3e4"/>
+      <rect v-if="r.now!=null" :x="r.x+(compare?3:-17)" :y="y(r.now)" :width="compare?26:34" :height="142-y(r.now)" rx="3" fill="#2879d8"/>
+      <text :x="r.x+(compare?16:0)" :y="y(r.now??0)-7" text-anchor="middle" class="num">{{fmt(r.now)}}</text>
+      <text :x="r.x" y="162" text-anchor="middle" :style="{fill:r.i===selected?'#1766bb':'#173852'}">{{r.name}}</text>
+      <text :x="r.x" y="178" text-anchor="middle">{{r.type}}</text>
     </g>
   </svg>
+  <div class="between chart-pages">
+    <small>第 {{start+1}}–{{start+rows.length}} 家 / 共 {{groups.length}} 家　·　选柱查看单家报告</small>
+    <ElPagination v-if="groups.length>size" v-model:current-page="page" :page-size="size" :total="groups.length" size="small" layout="prev,pager,next" :pager-count="5"/>
+  </div>
 </template>
+<style scoped>
+.bar-pair{cursor:pointer}
+.bar-pair:hover rect:first-of-type{fill:#eff6ff}
+.chart-pages{padding:4px 15px}
+</style>

@@ -1,7 +1,7 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
-import {ElButton,ElDatePicker,ElSelect,ElOption,ElIcon,ElTag,ElDialog,ElRadioButton,ElRadioGroup,ElEmpty} from 'element-plus'
-import {DataAnalysis,TrendCharts,Document,Histogram,Search,InfoFilled,ArrowRight,Operation,Grid,HomeFilled} from '@element-plus/icons-vue'
+import {ElButton,ElDatePicker,ElSelect,ElOption,ElIcon,ElTag,ElDialog,ElEmpty} from 'element-plus'
+import {Search,InfoFilled,ArrowRight,Operation} from '@element-plus/icons-vue'
 import 'element-plus/es/components/date-picker/style/css'
 import 'element-plus/es/components/pagination/style/css'
 import 'element-plus/es/components/tooltip/style/css'
@@ -13,27 +13,18 @@ import SupplierOverview from './SupplierOverview.vue'
 import FitAnalysis from './FitAnalysis.vue'
 import Records from './Records.vue'
 import Picker from './PointPicker.vue'
+import InspectionActor from '../InspectionActor.vue'
 import IqcWorkbench from './IqcWorkbench.vue'
-import IqcNavigation from './IqcNavigation.vue'
+import {pageMenus as menus} from './iqcMenus'
 import './quality.css'
 import {monthRange,defaults as defaultWeights} from './performance'
 
 const props=defineProps({view:String,batches:Array})
 const emit=defineEmits(['go','inspect'])
-const menus=[
-  {id:'workbench',icon:HomeFilled,title:'IQC 工作台'},
-  {id:'home',icon:Grid,title:'品质看板'},
-  {id:'ledger',icon:Document,title:'返回来料检验台账'},
-  {id:'A',icon:TrendCharts,title:'供应商品质概览'},
-  {id:'B',icon:DataAnalysis,title:'同料号供应商对比'},
-  {id:'C',icon:Histogram,title:'尺寸分析'},
-  {id:'D',icon:Operation,title:'配合分析'},
-  {id:'qe',icon:Document,title:'QE 项目问题'},
-]
 const rules=ref(false), request=ref(null)
 const defaults=()=>({ dates:[...period],item:0,point:0,ids:[0,1,2],main:0 })
 const draft=ref(defaults()), filters=ref(defaults())
-const overview=ref({type:'',ids:vendors.map((_,i)=>i),item:-1,mode:"月度",dates:monthRange("2026-11")})
+const overview=ref({types:[],ids:vendors.map((_,i)=>i),item:-1,mode:"月度",dates:monthRange("2026-11")})
 const weights=ref([...defaultWeights]),settings=ref(false)
 const selected=ref(11)
 const focus=ref(2)
@@ -104,7 +95,7 @@ function go(view,supplier,bin){
     focus.value=supplier
     if(view==='A'){
       const mode=overview.value.dates.join()===filters.value.dates.join()?overview.value.mode:'自定义'
-      overview.value={...overview.value,mode,type:vendors[supplier].type,ids:[supplier],item:filters.value.item,dates:[...filters.value.dates]}
+      overview.value={...overview.value,mode,types:[vendors[supplier].type],ids:[supplier],item:filters.value.item,dates:[...filters.value.dates]}
     }
   } else if(view==='A' && ['B','C'].includes(props.view)){
     if(overview.value.dates.join()!==filters.value.dates.join()){
@@ -115,6 +106,7 @@ function go(view,supplier,bin){
   if(bin!==undefined) selected.value=bin
   emit('go',view)
 }
+defineExpose({go})
 watch(()=>props.view,()=>{rules.value=false;settings.value=false;request.value=null;window.scrollTo(0,0)})
 function showLots(s,j){
   const subset=j==='n'?s.done:j==='pending'?s.rows.filter(r=>r.category===null):s.done.filter(r=>r.category===j)
@@ -131,27 +123,21 @@ function pick(k){
 }
 </script>
 <template>
-<div class="kb">
-  <IqcNavigation :menus="menus" :view="view" @select="go"/>
+<div class="kb iqc-surface">
   <div class="shell">
     <div class="title">
       <div class="row">
         <div><div class="crumb">GS QMS　/　{{view==='workbench'?'来料检验':'IQC 来料品质'}}</div><h1>{{view==='C'?point.name+'实测值分布':menus.find(m=>m.id===view)?.title}}</h1></div>
         <ElTag type="info">模拟数据</ElTag>
       </div>
-      <ElRadioGroup :model-value="view" @change="v=>go(v)" aria-label="切换视图">
-        <ElRadioButton value="workbench">IQC 工作台</ElRadioButton>
-        <ElRadioButton value="A">供应商趋势</ElRadioButton><ElRadioButton value="B">同料号对比</ElRadioButton><ElRadioButton value="C">尺寸分析</ElRadioButton><ElRadioButton value="D">配合分析</ElRadioButton>
-      </ElRadioGroup>
       <div v-if="view==='workbench'" class="row">
-        <ElButton :icon="Grid" @click="go('home')">品质看板</ElButton>
-        <div class="identity"><div class="badge">陈</div>IQC · 陈敏</div>
+        <InspectionActor/>
       </div>
       <div v-else class="row"><ElButton v-if="view==='A'" :icon="Operation" @click="settings=true">评分设置</ElButton><span v-else class="mut cutoff">统计截至 {{period[1]}}</span><ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
         <div class="identity"><div class="badge">王</div>品质经理 · 王峰</div>
       </div>
     </div>
-    <KeepAlive><IqcWorkbench v-if="view==='workbench'" :batches="batches" :weights="weights" :scope="overview" @go="go" @inspect="batch=>emit('inspect',batch)"/></KeepAlive>
+    <KeepAlive><IqcWorkbench v-if="view==='workbench'" :batches="batches" :weights="weights" :scope="overview" @go="go" @inspect="(batch,id)=>emit('inspect',batch,id)"/></KeepAlive>
     <SupplierOverview v-if="view==='A'" v-model="overview" v-model:weights="weights" v-model:settings="settings" @compare="go('B')"/>
     <KeepAlive><FitAnalysis v-if="view==='D'"/></KeepAlive>
     <template v-if="view==='B'||view==='C'">

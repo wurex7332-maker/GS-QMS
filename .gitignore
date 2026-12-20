@@ -5,6 +5,8 @@
 /backup/
 /uploads/
 /exports/
+# 本机导出的检验报告可能带有业务样板数据
+/docs/testing/output testing report/
 *.xls
 *.xlsx
 *.xlsm

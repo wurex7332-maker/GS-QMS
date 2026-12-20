@@ -1,4 +1,4 @@
-import {issueNumber,register,responsibilities,copy,current,allowed} from './model.js'
+import {issueNumber,register,responsibilities,copy,current,allowed,occurrenceNo,actionStart,again} from './model.js'
 
 // 字段名与表格、模板、打印共用。旧栏位配置只迁移布局，保留自定义值。
 const definitions=[
@@ -35,26 +35,46 @@ export function inputHeaders(columns){
     (c[0].startsWith('extra')||definitions.slice(10).some(d=>d[0]===c[0]))).map(c=>c[1])]
 }
 export function ledgerRow(i,p){
-  const e=current(i),a=i.actions.at(-1)
-  return {...i,serial:issueNumber(i),phase:p.phases[e.stage],state:i.voided?'已作废':e.status,
+  const e=current(i),a=i.actions.length>actionStart(i)?i.actions.at(-1):null
+  return {...i,serial:occurrenceNo(i),phase:p.phases[e.ledgerStage??e.stage],state:i.voided?'已作废':e.status,
     cause:a?.cause,plan:a?.plan,due:a?.due,actual:a?.reportedActual||a?.finished,
-    verifier:a?.verifier||a?.reportedVerifier}
+    verifier:a?.recordedVerifier??(a?.verifier||a?.reportedVerifier)}
+}
+// 只在显示时展开。每一行仍关联原问题，旧表中的子号并不证明发生过复发。
+export function occurrenceRows(i,p){
+  const rows=[]
+  let start=0
+  for(const [index,event] of i.events.entries()){
+    if(!index||!again(event))continue
+    const previous=i.events[index-1]
+    const action=previous.action
+    // 旧版明确复发但没有编辑前快照时，仅展示有依据的历史措施。
+    const before=event.before??{
+      phase:p.phases[previous.ledgerStage??previous.stage],state:previous.status,
+      owner:previous.owner,cause:action?.cause,plan:action?.plan,due:action?.due,
+      actual:action?.reportedActual||action?.finished,verifier:action?.verifier||previous.verified
+    }
+    rows.push({...i,...before,serial:issueNumber(i,rows.length),historical:true,records:i.events.slice(start,index)})
+    start=index
+  }
+  rows.push({...ledgerRow(i,p),historical:false,records:i.events.slice(start)})
+  return rows
 }
 export function ledgerTable(rows,columns){
   const visible=columns.filter(c=>!c[3]&&!c[4])
   return {
     titles:['NO','问题点说明',...visible.map(c=>c[1])],
     widths:[8,32,...visible.map(c=>Math.min(42,Math.max(10,Math.round(c[2]/8))))],
-    values:rows.map(i=>[issueNumber(i),i.title,...visible.map(([k])=>k==='models'?i.models.join('、'):i.extra[k]??i[k]??'')])
+    values:rows.map(i=>[i.serial??issueNumber(i),i.title,...visible.map(([k])=>k==='models'?i.models.join('、'):i.extra[k]??i[k]??'')])
   }
 }
 export function historyTable(rows,p){
   return {
-    titles:['编号','阶段','日期','跟进内容','记录人','负责人','状态','验证人','结案人','原表 NO','原表实际完成','原表验证人'],
-    widths:[10,11,15,55,12,12,12,12,12,12,24,14],
-    values:rows.flatMap(i=>i.events.map((e,n)=>[String(issueNumber(i,n)),p.phases[e.stage],e.date,e.detail,
+    titles:['旧履历号','阶段','日期','跟进内容','记录人','负责人','状态','验证人','结案人','原表 NO','原表实际完成','原表验证人','发生编号','操作'],
+    widths:[12,11,15,55,12,12,12,12,12,12,24,14,12,14],
+    values:[...new Map(rows.map(i=>[i.id,i])).values()].flatMap(i=>i.events.map((e,n)=>[e.inlineVersion?'':String(issueNumber(i,n)),p.phases[e.stage],e.date,e.detail,
       e.author||e.verified||i.createdBy,e.owner||'',e.status,e.verified||'',e.confirmed||'',
-      e.imported?.no||'',e.imported?.actual||'',e.imported?.verifier||'']))
+      e.imported?.no||'',e.imported?.actual||'',e.imported?.verifier||'',String(occurrenceNo(i,n+1)),e.kind||(again(e)?'复发':n?'跟进':'登记')]))
   }
 }
 

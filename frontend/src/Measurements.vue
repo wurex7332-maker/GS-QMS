@@ -1,12 +1,20 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 import { ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessageBox, ElOption, ElSelect, ElTable, ElTableColumn } from 'element-plus'
-import { Plus, Upload, EditPen } from '@element-plus/icons-vue'
-import { point, clone, excelRows, fileName, fillExample, requirements, judge, issues, abnormal, validatePoint } from './iqc'
+import { ElAutocomplete } from 'element-plus'
+import 'element-plus/es/components/autocomplete/style/css'
+import PointImport from './PointImport.vue'
+import UnitPicker from './UnitPicker.vue'
+import ThreadReading from './ThreadReading.vue'
+import ToolPicker from './ToolPicker.vue'
+import { Plus, Upload, EditPen, ArrowDown } from '@element-plus/icons-vue'
+import { point, clone, fillExample, requirements, judge, issues, abnormal, validatePoint, rowResult, readingText, pointUnit } from './iqc'
 const props = defineProps({ batch:Object, report:Object, editing:Boolean, attempted:Boolean })
 const points = computed(() => props.report.points)
 const sampleCount = computed(() => Math.max(5,...points.value.map(p => p.values.length)))
-const imported = computed(() => excelRows(props.batch))
+function appearanceOptions(query,done){
+  done([{value:'正常'},{value:'异常'}])
+}
 const importing = ref(false)
 const editor = ref(false)
 const draft = ref(point(1))
@@ -32,11 +40,12 @@ async function removePoint(){
     editor.value=false
   } catch { /* 取消移除 */ }
 }
-function importRows() {
+function importRows(rows,source) {
   const r=props.report
-  r.points=clone(imported.value)
-  r.source=fileName(props.batch)
-  if (!r.basis) r.basis=props.batch.drawing
+  let id=Math.max(0,...r.points.map(p=>p.id))
+  r.points.push(...rows.map(p=>({...p,id:++id})))
+  r.source=[r.source,source].filter(Boolean).join(' · ')
+  if(!r.basis)r.basis=props.batch.drawing
   importing.value=false
 }
 async function addSample(p) {
@@ -47,6 +56,8 @@ async function addSample(p) {
   input?.scrollIntoView({block:'nearest',inline:'center'})
 }
 function nextInput(event) {
+  if(event.isComposing||event.keyCode===229)return
+  event.preventDefault()
   const inputs = [...table.value.$el.querySelectorAll('input.measure-value, .measure-value input')]
   inputs[inputs.indexOf(event.target)+1]?.focus()
 }
@@ -64,7 +75,7 @@ function cellState(p,v){
       <span>{{ points.length }} 个检验点</span>
       <div class="actions" v-if="editing">
         <ElButton v-if="points.length && empty" @click="fillExample(points,!batch.records.length)">填入演示读数</ElButton>
-        <ElButton v-if="!batch.isNew && !points.length" type="primary" :icon="Upload" @click="importing=true">从 Excel 导入检验点</ElButton>
+        <ElButton :type="points.length?'default':'primary'" :icon="Upload" @click="importing=true">导入检验点</ElButton>
         <ElButton :icon="Plus" :type="!points.length && batch.isNew?'primary':'default'" @click="open()">新增检验点</ElButton>
       </div>
     </div>
@@ -84,6 +95,7 @@ function cellState(p,v){
       </div>
     </div>
     <ElTable v-else ref="table" class="readings" :data="points" row-key="id">
+      <ElTableColumn label="点号" width="66" fixed><template #default="{row}">{{row.no||'—'}}</template></ElTableColumn>
       <ElTableColumn label="检验项目 / 要求" min-width="184" fixed>
         <template #default="{row}">
           <ElButton v-if="editing" link type="primary" :icon="EditPen" @click="open(row)">{{ row.name }}</ElButton>
@@ -91,61 +103,61 @@ function cellState(p,v){
         </template>
       </ElTableColumn>
       <ElTableColumn label="量具" min-width="90" prop="tool"/>
-      <ElTableColumn v-for="i in sampleCount" :key="i" :label="'样品 '+i" min-width="102" align="center">
+      <ElTableColumn v-for="i in sampleCount" :key="i" :label="'样板 '+i" min-width="102" align="center">
         <template #default="{row}">
-          <span v-if="i>row.values.length">—</span>
-          <span v-else-if="!editing" :class="{danger:abnormal(row,row.values[i-1])}">{{ row.values[i-1] }}</span>
-          <ElSelect v-else-if="row.kind==='外观'" v-model="row.values[i-1]" :class="cellState(row,row.values[i-1])" placeholder="选择" :aria-label="row.name+' 样品'+i">
-            <ElOption v-for="item in ['正常','异常']" :key="item" :value="item"/>
-          </ElSelect>
-          <ElInput v-else v-model="row.values[i-1]" :id="'sample-'+row.id+'-'+i" :aria-label="row.name+' 样品'+i"
-            class="measure-value" :class="cellState(row,row.values[i-1])" inputmode="decimal" placeholder="—" @keydown.enter.prevent="nextInput"/>
+          <span v-if="editing && validatePoint(row)" class="warning">—</span>
+          <ThreadReading v-else-if="editing&&row.kind==='螺纹'&&i<=row.values.length" v-model:value="row.values[i-1]"
+            :id="'sample-'+row.id+'-'+i" :label="row.name+' 样板'+i" @keydown.enter="nextInput"/>
+          <ElAutocomplete v-else-if="editing && row.kind==='外观'" :id="'sample-'+row.id+'-'+i"
+            :model-value="row.values[i-1]||''" @update:model-value="v=>row.values[i-1]=v"
+            :class="cellState(row,row.values[i-1]??'')" :fetch-suggestions="appearanceOptions"
+            :debounce="0" :suffix-icon="ArrowDown" placeholder="选或填" :aria-label="row.name+' 样板'+i" clearable/>
+          <span v-else-if="i>row.values.length">—</span>
+          <span v-else-if="!editing" :class="{danger:abnormal(row,row.values[i-1])}">{{ readingText(row,row.values[i-1]) }}</span>
+          <ElInput v-else v-model="row.values[i-1]" :id="'sample-'+row.id+'-'+i" :aria-label="row.name+' 样板'+i"
+            class="measure-value" :class="cellState(row,row.values[i-1])" inputmode="decimal" placeholder="—" @keydown.enter="nextInput"/>
         </template>
       </ElTableColumn>
       <ElTableColumn label="判别" align="center" min-width="94">
         <template #default="{row}">
-          <b v-if="row.values.some(v=>judge(row,v)==='无效')" class="danger">格式错误</b>
-          <b v-else-if="issues(row)" class="danger">{{ row.kind==='尺寸'?'超差':'异常' }} {{ issues(row) }}</b>
-          <span v-else-if="row.values.some(v=>!String(v).trim())">待录入</span>
-          <b v-else class="success">正常</b>
+          <b :class="{danger:issues(row),success:rowResult(row)==='正常',warning:rowResult(row)==='人工判读'||validatePoint(row)}">{{rowResult(row)}}</b>
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="editing" width="85" align="center" fixed="right" label="样品">
+      <ElTableColumn v-if="editing" width="85" align="center" fixed="right" label="样板">
         <template #default="{row}">
-          <ElButton v-if="row.kind==='尺寸'" type="primary" link :icon="Plus" @click="addSample(row)">加测</ElButton>
+          <ElButton v-if="validatePoint(row)" type="primary" link @click="open(row)">核对标准</ElButton>
+          <ElButton v-else type="primary" link :icon="Plus" @click="addSample(row)">加测</ElButton>
         </template>
       </ElTableColumn>
     </ElTable>
     <div class="hint" v-if="points.length">
-      {{ report.source || '按图纸手工建立' }}<span v-if="editing">　·　点击项目修改要求，按 Enter 连续录入，每个尺寸可单独加测。</span>
+      {{ report.source || '按图纸手工建立' }}<span v-if="editing">　·　点击项目修改要求，按 Enter 连续录入，可单项加测。外观可逐格选择或填写，描述由 IQC 人工判读。</span>
+      <div v-if="editing&&points.some(p=>p.kind==='螺纹')">通止规可输入数字或文字，由 IQC 人工判定。</div>
     </div>
   </section>
 
-  <ElDialog v-model="importing" title="从历史 Excel 导入检验点" width="min(660px, 94vw)">
-    <b>{{ fileName(batch) }}</b>
-    <p>内置模拟报告 · {{ batch.drawing }}。请核对图纸版本。仅导入项目、要求和量具，实测值及结论留空。</p>
-    <ElTable :data="imported" row-key="id">
-      <ElTableColumn label="项目" prop="name"/>
-      <ElTableColumn label="检验要求" min-width="160"><template #default="{row}">{{ requirements(row) }}</template></ElTableColumn>
-      <ElTableColumn label="量具" prop="tool"/>
-    </ElTable>
-    <template #footer><ElButton @click="importing=false">取消</ElButton><ElButton type="primary" @click="importRows">导入 4 个检验点</ElButton></template>
-  </ElDialog>
-  <ElDialog v-model="editor" :title="existing?'编辑检验点':'新增检验点'" width="min(450px, 94vw)">
-    <p>{{ batch.drawing }} · 外径 {{ batch.diameter }}±0.02，总长 50±0.10，内孔 5±0.02 mm</p>
+  <PointImport v-if="importing" :batch="batch" :points="points" @cancel="importing=false" @confirm="importRows"/>
+  <ElDialog v-model="editor" class="point-editor" :title="existing?'编辑检验点':'新增检验点'" width="min(450px, 94vw)">
+    <p>{{ batch.drawing }}<template v-if="draft.original"> · 原要求 {{draft.original}}</template></p>
     <ElForm label-width="88px" @submit.prevent="applyPoint">
       <ElFormItem label="项目类型">
-        <ElSelect v-model="draft.kind" :disabled="!!existing" @change="draft.values=Array(draft.kind==='尺寸'?5:1).fill('')">
-          <ElOption value="尺寸"/><ElOption value="外观"/>
+        <ElSelect v-model="draft.kind" :disabled="!!existing && existing.values.some(Boolean)" @change="draft.values=Array(5).fill('')">
+          <ElOption value="尺寸"/><ElOption value="螺纹"/><ElOption value="外观"/>
         </ElSelect>
       </ElFormItem>
+      <ElFormItem label="点号"><ElInput v-model="draft.no" placeholder="图纸或报告编号（选填）"/></ElFormItem>
       <ElFormItem label="检验项目"><ElInput v-model="draft.name" placeholder="如外径"/></ElFormItem>
       <template v-if="draft.kind==='尺寸'">
-        <ElFormItem label="下限 (mm)"><ElInput v-model="draft.low" inputmode="decimal"/></ElFormItem>
-        <ElFormItem label="上限 (mm)"><ElInput v-model="draft.high" inputmode="decimal"/></ElFormItem>
+        <ElFormItem label="下限"><ElInput v-model="draft.low" inputmode="decimal" placeholder="仅有上限时留空" clearable/></ElFormItem>
+        <ElFormItem label="上限"><ElInput v-model="draft.high" inputmode="decimal" placeholder="仅有下限时留空" clearable/></ElFormItem>
+        <ElFormItem label="单位"><UnitPicker :model-value="pointUnit(draft)" aria-label="检验点单位" @update:model-value="v=>draft.unit=v" placeholder="按图纸填写，如 mm、HRB、μm"/></ElFormItem>
+        <ElFormItem label="判定要求">
+          <b>{{validatePoint(draft)||requirements(draft)}}</b>
+        </ElFormItem>
       </template>
-      <ElFormItem v-else label="外观要求"><ElInput v-model="draft.spec"/></ElFormItem>
-      <ElFormItem label="量具"><ElInput v-model="draft.tool" placeholder="选填"/></ElFormItem>
+      <ElFormItem v-else-if="draft.kind==='螺纹'" label="判定要求">逐件填写数字或文字，无需上下限，由 IQC 人工判定。</ElFormItem>
+      <ElFormItem v-else label="外观要求"><ElInput v-model="draft.spec" placeholder="选填"/></ElFormItem>
+      <ElFormItem label="量具"><ToolPicker v-model="draft.tool" aria-label="检验点量具" placeholder="下拉选择或自定义输入（选填）"/></ElFormItem>
       <span class="danger" role="alert">{{ error }}</span>
     </ElForm>
     <template #footer><ElButton v-if="existing" type="danger" link style="float:left" @click="removePoint">移除检验点</ElButton>

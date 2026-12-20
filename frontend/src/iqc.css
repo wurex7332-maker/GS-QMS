@@ -10,6 +10,10 @@
 }
 * { box-sizing: border-box }
 .container { width: min(1340px,94%) }
+@media screen {
+  .iqc-surface > main.container {padding-bottom:16px}
+  .iqc-surface > main .page-title {margin:18px 0}
+}
 .brand .el-button,.brand .el-button:hover { color: white }
 .brand .el-button:hover { background: #ffffff22 }
 .page-title,.tools,.bar,.part,.history,.actions,.drawing,.facts,.save {
@@ -42,6 +46,9 @@ small { display:block; line-height:1.6 }
 footer { font-family:inherit }
 .back.el-button { padding-left:0; margin-top:14px; color:var(--muted) }
 .report-title { margin: 8px 0 16px }
+.point-editor .el-dialog__header,.import-points .el-dialog__header {background:white;color:var(--ink)}
+.batches .el-tag + small {margin-top:4px;font-size:12px;white-space:nowrap}
+.save .el-button+.el-button {margin-left:0}
 .screen section { margin-bottom:var(--gap) }
 .history { margin-bottom:var(--gap); gap:10px }
 .history .el-button+.el-button,.actions .el-button+.el-button { margin:0 }
@@ -66,7 +73,7 @@ footer { font-family:inherit }
 .tip { margin-left:12px }
 .verdict,.save { padding:16px var(--pad); border-bottom:1px solid var(--line); overflow-wrap:anywhere; white-space:pre-wrap }
 .save { justify-content:flex-end; padding-top:6px; border:none }
-.paper { display:none }
+.preview-tools {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;padding:12px}
 @media(max-width:900px){
   :root { --pad:14px; --gap:12px }
   .page-title { margin:16px 0 }
@@ -94,12 +101,9 @@ footer { font-family:inherit }
 }
 @media print {
   :root,body { background:white; color:black }
-  .top,.screen,.back.el-button,.el-overlay,.el-message { display:none!important }
+  .iqc-nav,.top,.screen,.back.el-button,.el-overlay,.el-message { display:none!important }
   .container { width:100% }
-  .paper { display:block; font-size:10pt; overflow-wrap:anywhere }
-  .paper p { color:black; margin:12px 0 }
-  .paper table { width:100%; border-collapse:collapse }
-  .paper th,.paper td { padding:6px; border:1px solid black }
-  .paper tr { break-inside:avoid }
-  .paper span { display:inline-block }
 }
+
+.readings .el-autocomplete {width:100%}
+.readings .el-autocomplete input {font-family:inherit;font-size:14px}

@@ -72,11 +72,27 @@ function shuffled(values,seed){
   return values
 }
 
-export const vendorsFor=part=>vendors.flatMap((v,i)=>v.type===(parts[part].type||'机加工')?[i]:[])
+// 追加模拟供应商，各自关联独立料号组，原五种零件和配合样本不变。
+const baseCount=vendors.length
+const prefixes=['云帆','新海','汇源','宏泰','永新','铭诚','瑞达','嘉禾','海恒','晨光','旭升','锦程','长源','志远','天泽','景新','恒川','清源']
+for(const [category,source,count,suffix] of [['机加工',0,17,'精工'],['电镀',3,18,'表面'],['包材',4,18,'包装']]){
+  for(let start=0;start<count;start+=3){
+    const ids=[]
+    for(let k=start;k<Math.min(start+3,count);k++){
+      const i=vendors.length
+      ids.push(i)
+      vendors.push({name:prefixes[k]+suffix,type:category,color:['#3874dc','#0d9488','#8658c7'][k%3],light:['#6bb1ff','#49dcc7','#c1a2ff'][k%3]})
+    }
+    const template=parts[source]
+    parts.push({code:'GS-'+(2000+parts.length),name:template.name+' '+(start/3+1),version:'A',type:category,ids,
+      points:template.points.map(({fit,...p})=>p)})
+  }
+}
+export const vendorsFor=part=>parts[part].ids??vendors.slice(0,baseCount).flatMap((v,i)=>v.type===(parts[part].type||'机加工')?[i]:[])
 
 function buildLots(vendor,part){
   const plan=plans[vendor%plans.length]
-  const perWeek=part?5:[25,20,10][vendor]
+  const perWeek=vendor>=baseCount?5+vendor%8:part?5:[25,20,10][vendor]
   let cursor=0
   const lots=[]
   for(let week=0;week<10;week++){

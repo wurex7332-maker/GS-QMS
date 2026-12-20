@@ -1,0 +1,68 @@
+<script setup>
+import {computed} from 'vue'
+import {ElButton,ElImage,ElTag} from 'element-plus'
+import {issueNumber,eventLabel} from './model.js'
+
+const props=defineProps(['project','group','selected','tones','disabled'])
+defineEmits(['inspect'])
+const latest=computed(()=>props.group.at(-1))
+const active=computed(()=>props.group.find(r=>r.serial===props.selected)||latest.value)
+const evidence=computed(()=>latest.value.records.findLast(e=>e.kind==='验证'||e.verified))
+const history=computed(()=>{
+  let occurrence=0
+  return props.group.flatMap(row=>row.records.map(e=>({
+    event:e,no:row.serial,label:eventLabel(row,occurrence++)
+  }))).reverse()
+})
+</script>
+
+<template>
+  <section class="qe-trail">
+    <div class="qflex">
+      <h2>问题 {{issueNumber(latest)}} 的操作履历</h2>
+      <small>点击 NO 切换问题</small>
+      <span class="qright">当前状态</span><ElTag :type="tones[latest.state]">{{latest.state}}</ElTag>
+      <ElButton link type="primary" :disabled="disabled" @click="$emit('inspect',latest)">措施与图片</ElButton>
+    </div>
+    <div class="qe-trace">
+      <article v-for="row in group" :key="row.serial" :class="{chosen:row.serial===active.serial}">
+        <b>{{row.serial}}　{{row.phase}} · {{row.serial===issueNumber(row)?'首次发现':'再次发生'}}</b>
+        <span>{{row.cause||row.title}}</span>
+        <small>{{row.plan||'尚未填写对策'}}</small>
+      </article>
+      <article class="proof">
+        <b>最近验证 · {{evidence?.control||'待验证'}}</b>
+        <span>{{evidence?.detail||'暂无验证依据'}}</span>
+        <small>{{evidence?.verified||latest.verifier||'待指定验证人'}}</small>
+      </article>
+    </div>
+    <details :key="latest.id" class="qe-logs">
+      <summary>全部操作记录（{{history.length}}）　{{history[0].event.detail}}</summary>
+      <div v-for="({event:e,no,label},n) in history" :key="n" class="log">
+        <b>{{no}}　{{e.kind||(!n&&history.length===1?'登记':'阶段记录')}}</b>
+        <small>{{e.date}} · {{project.phases[e.stage]}} · {{e.author||e.verified||latest.createdBy}}</small>
+        <div>
+          {{e.detail}}
+          <small v-if="String(label).startsWith('旧履历')">{{label}}</small>
+          <small v-if="e.before">修改前　{{e.before.serial}} · {{e.before.phase}} · {{e.before.title}} · {{e.before.cause||'—'}} · {{e.before.plan||'—'}} · {{e.before.state}}</small>
+          <small v-if="e.imported">{{e.source}}　原表 NO {{e.imported.no||'—'}}　实际完成 {{e.imported.actual||'—'}}　验证人 {{e.imported.verifier||'—'}}</small>
+          <ElImage v-for="(url,k) in e.pictures" :key="k" class="qthumb" :src="url" :preview-src-list="e.pictures" :initial-index="k" preview-teleported fit="cover"/>
+        </div>
+        <ElTag :type="tones[e.status]">{{e.status}}</ElTag>
+      </div>
+    </details>
+  </section>
+</template>
+
+<style scoped>
+.qe-trail{margin-top:12px;padding:11px 16px}
+.qe-trace{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));gap:10px;margin-top:10px}
+article{padding:3px 10px;display:grid;gap:3px;border-left:3px solid #82afe9;align-content:start;overflow-wrap:anywhere;font-size:13px}
+article.chosen{border-color:#307edb;background:#f6faff}
+article.proof{border-color:#08a58b}
+.qe-logs{border-top:1px solid #e1eaf3;margin-top:10px;padding-top:6px;font-size:13px}
+summary{cursor:pointer;color:#496684;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log{display:grid;grid-template-columns:130px 210px minmax(0,1fr) 80px;align-items:start;gap:12px;padding:9px 0;border-bottom:1px solid #e6ecf4;overflow-wrap:anywhere}
+.log small{display:block}
+@media(max-width:900px){.log{grid-template-columns:1fr 2fr}}
+</style>

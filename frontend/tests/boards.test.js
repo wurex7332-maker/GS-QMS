@@ -10,8 +10,10 @@ const inputs=side=>samplesOf(side).entries
 
 test('三类供应商合计按批数加权，未定案单列，不混料号',()=>{
   assert.deepEqual([...new Set(vendors.map(v=>v.type))],['机加工','电镀','包材'])
+  const original=batchSummary(lots.filter(l=>l.vendor<7))
+  assert.deepEqual([original.n,original.pending,...original.counts],[1050,40,912,50,33,29,26])
   const all=batchSummary(lots)
-  assert.deepEqual([all.n,all.pending,...all.counts],[1050,40,912,50,33,29,26])
+  assert.deepEqual([all.n,all.pending,...all.counts],[5510,198,4839,214,171,149,137])
   const subset=batchSummary(lots.filter(r=>r.part===0 && [0,2].includes(r.vendor)))
   assert.deepEqual([subset.n,subset.pending,subset.rates[0]],[350,7,'90.3%'])
   assert.deepEqual(vendorsFor(3),[3,4])

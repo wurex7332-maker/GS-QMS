@@ -49,7 +49,7 @@ function switchMode(value){
 const emit=defineEmits(['compare'])
 const types=[...new Set(vendors.map(v=>v.type))]
 const metric=ref(-1),request=ref(null),highlight=ref(null),selected=ref(0)
-const filteredParts=computed(()=>parts.flatMap((p,i)=>!scope.value.type||scope.value.type===(p.type||'机加工')?[i]:[]))
+const filteredParts=computed(()=>parts.flatMap((p,i)=>!scope.value.types.length||scope.value.types.includes(p.type||'机加工')?[i]:[]))
 const available=computed(()=>[...new Set((scope.value.item===-1?filteredParts.value:[scope.value.item]).flatMap(vendorsFor))])
 function within([start,end]){
   return lots.filter(r=>scope.value.ids.includes(r.vendor)&&
@@ -68,9 +68,9 @@ const primary=computed(()=>groups.value.length===1?groups.value[0]:scored({
 },batchSummary(oldRows.value)))
 const active=computed(()=>groups.value.find(g=>g.i===selected.value)||groups.value[0])
 const all=computed(()=>scope.value.ids.length===available.value.length)
-const trend=computed(()=>groups.value.length>1?[primary.value,...groups.value]:groups.value)
+const trend=computed(()=>groups.value.length>7?[primary.value,active.value]:groups.value.length>1?[primary.value,...groups.value]:groups.value)
 const title=computed(()=>scope.value.ids.length===1?primary.value.name:
-  (scope.value.type||'')+(all.value?'全部':'已选')+' '+groups.value.length+' 家')
+  (all.value?'全部':'已选')+' '+groups.value.length+' 家')
 async function report(print){
   const item=parts[scope.value.item]
   try{
@@ -80,7 +80,7 @@ async function report(print){
   }catch{ElMessage.error('生成报告失败，请重试')}
 }
 function byType(type){
-  scope.value.type=type
+  scope.value.types=type
   scope.value.item=-1
   selectAll()
 }
@@ -90,7 +90,7 @@ function byPart(){
   scope.value.ids=subset.length?subset:[...available.value]
 }
 function reset(){
-  scope.value={mode:'月度',dates:monthRange('2026-11'),item:-1,ids:vendors.map((_,i)=>i),type:''}
+  scope.value={mode:'月度',dates:monthRange('2026-11'),item:-1,ids:vendors.map((_,i)=>i),types:[]}
   metric.value=-1;selected.value=0
 }
 function show(s,j){
@@ -112,15 +112,16 @@ function show(s,j){
     <ElDatePicker v-else-if="mode==='多月'" :model-value="scope.dates.map(v=>v.slice(0,7))" type="monthrange" value-format="YYYY-MM" format="YYYY-MM" range-separator="至" :clearable="false" style="width:235px" @update:model-value="v=>scope.dates=monthRange(...v)"/>
     <ElDatePicker v-else-if="mode==='年度'" :model-value="month.slice(0,4)" type="year" value-format="YYYY" format="YYYY 年" :clearable="false" style="width:148px" @update:model-value="v=>scope.dates=[v+'-01-01',v+'-12-31']"/>
     <ElDatePicker v-else v-model="scope.dates" type="daterange" value-format="YYYY-MM-DD" range-separator="至" :clearable="false" style="width:248px"/>
-    <div class="row"><small>工艺 / 品类</small><ElSelect :model-value="scope.type" aria-label="工艺或品类" placeholder="全部类别" @change="byType" style="width:124px">
-      <ElOption value="" label="全部类别"/><ElOption v-for="t in types" :key="t" :label="t" :value="t"/>
+    <div class="row"><small>工艺 / 品类</small><ElSelect :model-value="scope.types" multiple clearable collapse-tags collapse-tags-tooltip aria-label="工艺或品类" placeholder="全部类别" @change="byType" style="width:152px">
+      <template #header><ElButton link type="primary" @click="byType([])">全部类别</ElButton></template>
+      <ElOption v-for="t in types" :key="t" :label="t" :value="t"/>
     </ElSelect></div>
-    <div class="row"><small>供应商</small><ElSelect v-model="scope.ids" multiple collapse-tags collapse-tags-tooltip aria-label="供应商多选" style="width:150px">
+    <div class="row"><small>供应商</small><ElSelect v-model="scope.ids" filterable multiple :reserve-keyword="false" collapse-tags collapse-tags-tooltip aria-label="供应商多选" placeholder="搜索供应商" style="width:177px">
       <template #tag><span class="supplier-label">{{scope.ids.length===1?title:(all?'全部':'已选')+' '+scope.ids.length+' 家'}}</span></template>
       <template #header><div class="between"><ElButton link type="primary" @click="selectAll">全选</ElButton><ElButton link @click="scope.ids=[]">清空</ElButton></div></template>
-      <ElOption v-for="i in available" :key="i" :label="vendors[i].name" :value="i"/>
+      <ElOption v-for="i in available" :key="i" :label="vendors[i].name+' · '+vendors[i].type" :value="i"/>
     </ElSelect></div>
-    <div class="row"><small>料号</small><ElSelect v-model="scope.item" aria-label="概览料号" style="width:155px" @change="byPart">
+    <div class="row"><small>料号</small><ElSelect v-model="scope.item" filterable aria-label="概览料号" style="width:155px" @change="byPart">
       <ElOption :value="-1" label="全部料号"/>
       <ElOption v-for="i in filteredParts" :key="i" :value="i" :label="parts[i].code+' · '+parts[i].name"/>
     </ElSelect></div>
@@ -151,8 +152,8 @@ function show(s,j){
       <div class="panel trend-panel">
         <div class="section"><h2>{{mode==='月度'?'供应商月度对比':title+(mode==='自定义'?' · 每周趋势':' · 每月趋势')}}</h2><div class="row">
           <template v-if="mode==='月度'">
-            <small v-if="compare" :title="coverageText(previous)"><span class="previous">○</span> {{monthCaption(previous)}}</small>
-            <small><span class="a">●</span> {{monthCaption(scope.dates)}}</small>
+            <small v-if="compare" :title="coverageText(previous)"><span class="previous">■</span> {{monthCaption(previous)}}</small>
+            <small><span class="a">■</span> {{monthCaption(scope.dates)}}</small>
           </template>
           <ElSelect v-model="metric" aria-label="趋势指标" style="width:142px">
             <ElOption label="综合得分" :value="-1"/>
@@ -163,12 +164,14 @@ function show(s,j){
         <template v-else>
           <div class="legend"><span v-for="s in trend" :key="s.i" tabindex="0" @mouseenter="highlight=s.i" @mouseleave="highlight=null"
             @focus="highlight=s.i" @blur="highlight=null" :class="{active:highlight===s.i}">
-            <i class="dot" :style="{background:s.color}"/>{{s.i===-1?'合计':s.name}}</span></div>
+            <i class="dot" :style="{background:s.color}"/>{{s.i===-1?'所选合计':s.name}}</span></div>
           <SupplyTrend :groups="trend" :metric="metric" :weights="weights" :monthly="mode!=='自定义'" :highlight="highlight"/>
         </template>
       </div>
       <div class="panel single-report">
-        <div class="section"><h2>供应商绩效报告</h2><span class="chip">单家 · A4 一页</span></div>
+        <div class="section"><h2>供应商绩效报告</h2><ElSelect :model-value="active.i" @change="i=>selected=i" filterable aria-label="报告供应商" style="width:191px">
+          <ElOption v-for="g in groups" :key="g.i" :value="g.i" :label="g.name+' · '+g.type"/>
+        </ElSelect></div>
         <div class="report-summary">
           <div class="between">
             <div><h2>{{active.name}}</h2><small>{{label}} · {{active.n}} 批已定案</small></div>
@@ -177,7 +180,7 @@ function show(s,j){
           <div class="report-rates"><div v-for="(c,i) in categories" :key="c"><small>{{c}}率</small><b>{{active.rates[i]}}</b></div></div>
         </div>
         <div class="between report-actions">
-          <small>仅含本供应商数据</small>
+          <small>单家 · A4 一页</small>
           <div><ElButton :icon="Printer" @click="report(true)">打印</ElButton><ElButton :icon="Download" type="primary" @click="report(false)">下载 PDF</ElButton></div>
         </div>
       </div>
@@ -223,16 +226,16 @@ function show(s,j){
 .legend span{cursor:default}
 .legend .active{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .kb .trend-panel .plot {height:155px}
-.kb .trend-panel .monthly {height:174px;margin-top:3px}
+.kb .trend-panel .monthly {height:163px;margin-top:3px}
 .supplier-label {color:var(--text);font-size:14px}
 .kb .overview-filter {gap:12px;flex-wrap:wrap;height:auto;min-height:60px;padding:12px 16px}
 .overview-filter :deep(.el-radio-button__inner){padding-inline:11px}
-.kb .a-board {grid-template-rows:100px 236px auto auto;gap:12px}
+.kb .a-board {grid-template-rows:100px minmax(252px,auto) auto auto;gap:12px}
 .kb .a-head{grid-template-columns:235px repeat(5,minmax(0,1fr))}
 .kb .a-head>div {padding:0 16px}
-.kb .a-head .score-card{min-width:0;background:#163854;color:white;flex-direction:row;align-items:center;gap:14px;height:100%}
+.kb .trend-panel{min-width:0}.kb .a-head .score-card{min-width:0;background:#163854;color:white;flex-direction:row;align-items:center;gap:14px;height:100%}
 .kb .overview{grid-template-columns:minmax(0,1fr) minmax(425px,34%)}
-.previous{font-size:18px;color:#7792af}
+.previous{font-size:18px;color:#a8c3e4}
 .report-summary{margin:0 16px;background:#f6faff;border:1px solid #d5e5fb;border-radius:7px;padding:9px 13px}
 .report-summary .b{text-align:right}
 .report-summary strong{font:600 27px/1.1 'Segoe UI'}

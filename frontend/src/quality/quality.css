@@ -1,4 +1,4 @@
-.kb { font: 14px/1.5 "Microsoft YaHei UI","Microsoft YaHei",sans-serif; color: var(--text); background: #f1f5fa; --mut: #506981; --line: #dce6ef; --ink: #142e47; --teal: #107c6a; --warn: #a05a09; --red: #be4140; --blue: #1d669c; font-variant-numeric: tabular-nums; margin: 0; --first: #286cce; --accept: #087e74; --text: #132e4a; --dim: #526a83; --mint: #119486; --grid: #e0e8f0; --amber: #a9620a; --a: #3874dc; --b: #0d9488; --c: #8658c7; letter-spacing: .03px }
+.kb { font: 14px/1.5 "Microsoft YaHei UI","Microsoft YaHei",sans-serif; color: var(--text); background: #f1f5fa; --mut: #506981; --line: #dce6ef; --ink: #142e47; --teal: #107c6a; --warn: #a05a09; --red: #be4140; --blue: #1d669c; font-variant-numeric: tabular-nums; --first: #286cce; --accept: #087e74; --text: #132e4a; --dim: #526a83; --mint: #119486; --grid: #e0e8f0; --amber: #a9620a; --a: #3874dc; --b: #0d9488; --c: #8658c7; letter-spacing: .03px }
 .kb h1 { margin: 0; font-size: 23px; line-height: 30px }
 .kb h2 { margin: 0; font-size: 17px; line-height: 24px; letter-spacing: .01em }
 .kb p { margin: 0 }
@@ -10,10 +10,7 @@
 .kb small { font-size: 13px; color: var(--dim); display: block; font-weight: 400 }
 .kb .mut { font-size: 13px; color: var(--dim); font-weight: 400 }
 .kb em { font-style: normal; font-family: Consolas,monospace; font-size: 15px; letter-spacing: .15px }
-.kb { --iqc-rail-width:56px; --iqc-menu-width:240px }
-/* 仅固定时为菜单让出整列。横向滚动限制在右侧工作区内。 */
-.kb .shell { margin-left:var(--iqc-rail-width); container:iqc / inline-size; overflow-x:auto }
-.kb .iqc-nav.is-pinned + .shell { margin-left:var(--iqc-menu-width) }
+.kb .shell { container:iqc / inline-size; overflow-x:auto }
 .kb .shell > :is(.title,.controls,.board,.fit,.footer) { min-width:1000px }
 .kb .row { display: flex; align-items: center; gap: 10px }
 .kb .title { display: flex; align-items: center; gap: 12px; justify-content: space-between; height: 67px; background: white; border-bottom: 1px solid var(--line); padding: 0 20px; position: relative }

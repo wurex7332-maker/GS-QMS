@@ -1,13 +1,23 @@
 <script setup>
-import {computed, nextTick, onDeactivated, ref} from 'vue'
+import {computed, nextTick, onDeactivated, ref, watch} from 'vue'
 import {ElButton, ElIcon} from 'element-plus'
-import {Expand, Fold, Lock} from '@element-plus/icons-vue'
+import {Expand, Fold, Lock, ArrowDown} from '@element-plus/icons-vue'
 
-defineProps({menus:Array, view:String, label:{type:String,default:'IQC 左侧导航'}})
+const props=defineProps({menus:Array, view:String, label:{type:String,default:'IQC 左侧导航'}})
 defineEmits(['select'])
+const group=ref('')
+const parent=computed(()=>props.menus.find(m=>m.sections?.some(section=>section.pages.some(page=>page.id===props.view))))
 const mode=ref('collapsed')
 const expanded=computed(()=>mode.value!=='collapsed')
 const pinned=computed(()=>mode.value==='pinned')
+
+watch([parent,expanded],([current,open])=>{
+  if(open && current)group.value=current.id
+})
+function toggleGroup(id){
+  if(!expanded.value){mode.value='pinned';group.value=id}
+  else group.value=group.value===id?'':id
+}
 
 // 手动收起后，即使图标切换触发额外的 mouseenter，也要等离开窄栏后才允许悬停。
 let waitForExit=false
@@ -42,11 +52,25 @@ onDeactivated(leave)
       <ElButton v-if="mode==='preview'" plain class="collapse" :icon="Fold" @click="collapse">收起导航</ElButton>
     </div>
     <div class="nav-items">
-      <ElButton v-for="item in menus" :key="item.id" text class="nav-item"
-        :aria-label="item.title" :aria-current="view===item.id?'page':undefined" @click="$emit('select',item.id)">
-        <ElIcon><component :is="item.icon"/></ElIcon>
-        <span v-if="expanded">{{item.title}}</span>
-      </ElButton>
+      <template v-for="item in menus" :key="item.id">
+        <ElButton text class="nav-item" :class="{'current-group':parent===item}"
+          :aria-expanded="item.sections?expanded&&group===item.id:undefined"
+          :aria-label="item.title" :aria-current="view===item.id?'page':undefined"
+          @click="item.sections?toggleGroup(item.id):$emit('select',item.id)">
+          <ElIcon><component :is="item.icon"/></ElIcon>
+          <span v-if="expanded">{{item.title}}</span>
+          <ElIcon v-if="expanded&&item.sections" class="chevron" :class="{up:group===item.id}"><ArrowDown/></ElIcon>
+        </ElButton>
+        <div v-if="item.sections&&expanded&&group===item.id" class="subnav">
+          <div v-for="section in item.sections" :key="section.title" role="group" :aria-label="section.title">
+            <div class="section-title">{{section.title}}</div>
+            <ElButton v-for="child in section.pages" :key="child.id" text class="nav-item"
+              :aria-current="view===child.id?'page':undefined" @click="$emit('select',child.id)">
+              <ElIcon><component :is="child.icon"/></ElIcon>{{child.title}}
+            </ElButton>
+          </div>
+        </div>
+      </template>
     </div>
     <div class="nav-logo"><img src="/gs.svg" width="32" alt="GS QMS"><strong v-if="expanded">GS QMS</strong></div>
   </nav>
@@ -81,8 +105,8 @@ onDeactivated(leave)
 .collapse.el-button:hover {background:#fff}
 .nav-items {flex:1;min-height:0;overflow:auto;padding:8px 6px;scrollbar-width:thin;scrollbar-color:#577694 transparent}
 .nav-item.el-button {
-  display:flex;justify-content:flex-start;width:100%;height:45px;
-  padding:0;margin:0 0 8px;color:#cfdfef;background:transparent;font-size:15px;
+  position:relative;display:flex;justify-content:flex-start;width:100%;height:39px;
+  padding:0;margin:0 0 3px;color:#cfdfef;background:transparent;font-size:15px;
 }
 .nav-item .el-icon {width:44px;font-size:21px}
 .nav-item :deep(> span) {gap:6px}
@@ -90,4 +114,11 @@ onDeactivated(leave)
 .nav-item.el-button[aria-current] {color:#74f0d8;background:#21496a;box-shadow:inset 3px 0 #68dfc4;font-weight:600}
 .iqc-nav .el-button:focus-visible {outline:2px solid white;outline-offset:-3px}
 .nav-logo {display:flex;align-items:center;gap:14px;padding:12px 12px 15px;font-size:18px;white-space:nowrap}
+.nav-item.el-button.current-group {color:#74f0d8;background:#21496a}
+.nav-item .chevron{position:absolute;right:12px;font-size:14px}
+.nav-item .up{transform:rotate(180deg)}
+.subnav{padding:1px 0 1px 16px;margin-bottom:8px;border-left:1px solid #365671}
+.section-title{padding:8px 0 4px 10px;color:#88c5de;font-size:12px;font-weight:600;letter-spacing:.06em}
+.subnav .nav-item.el-button{height:34px;margin:2px 0;font-size:14px}
+.subnav .el-icon{font-size:17px;width:34px}
 </style>

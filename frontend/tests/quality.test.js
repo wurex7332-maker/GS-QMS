@@ -72,7 +72,8 @@ test('月度、跨年上月、闰月和年度覆盖范围',()=>{
 })
 
 test('月度计分按原始批数，汇总不平均各家，未定案单列，分值可调',()=>{
-  const [oct,nov,dec]=monthlyStats(lots)
+  // 保留原 7 家的对照值，扩展样本另测全量与跨类别筛选。
+  const [oct,nov,dec]=monthlyStats(lots.filter(l=>l.vendor<7))
   assert.deepEqual([nov.n,...nov.counts],[445,388,18,12,12,15])
   assert.equal(points(score(nov,defaults)),'92.58')
   assert.equal(delta(score(nov,defaults),score(oct,defaults)),'-0.92')
