@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/gs.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>组件预览 · GS-QMS</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createApp } from 'vue'
+      import 'element-plus/es/components/button/style/css'
+      import 'element-plus/es/components/form/style/css'
+      import 'element-plus/es/components/input/style/css'
+      import 'element-plus/es/components/select/style/css'
+      import 'element-plus/es/components/switch/style/css'
+      import 'element-plus/es/components/table/style/css'
+      import 'element-plus/es/components/tag/style/css'
+      import './src/style.css'
+      import App from './src/App.vue'
+
+      createApp(App).mount('#app')
+    </script>
+  </body>
+</html>

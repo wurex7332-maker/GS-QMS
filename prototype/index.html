@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>来料检验台账 · GS QMS</title>
+<link rel="stylesheet" href="iqc.css">
+<header>
+  <div class="wrap row">
+    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path d="M16 2 29 9v14L16 30 3 23V9Z" stroke="#53d8c2" stroke-width="3"/>
+      <path d="m9 16 5 5 10-11" stroke="white" stroke-width="3"/>
+    </svg>
+    <strong>GS QMS</strong><span class="module">IQC　来料检验</span>
+    <span class="spacer"></span><span class="demo">本地演示</span>
+    <button id="reset">重置演示</button>
+  </div>
+</header>
+<main id="app" class="wrap"></main>
+<dialog id="popup"></dialog>
+<div role="status" id="toast" hidden></div>
+<section id="paper"></section>
+<script src="iqc.js"></script>
+</html>

@@ -1,0 +1,142 @@
+.qdesk,.qe-detail,.qeditor{font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;color:#162e48}
+.qdesk{min-height:100vh;background:#f2f6fa}
+.qflex{display:flex;align-items:center;gap:12px}
+.qflex .el-button+.el-button{margin-left:0}
+.qflex .qright,.qdesk .el-button.qright{margin-left:auto}
+.qdesk main{padding:14px 16px}
+.qdesk .qhead{background:#fff;min-height:66px;padding:8px 20px;box-shadow:0 1px #dae4ed;flex-wrap:wrap}
+.qdesk h1{font-size:22px;line-height:28px;letter-spacing:0}
+.qdesk .quick-pages{border-left:1px solid #dce5ef;padding-left:14px;gap:2px}
+.qdesk .quick-pages .el-button{color:#284b70;padding-inline:12px}
+.qdesk .quick-pages .el-button:hover{background:#edf5ff;color:#1768ab}
+.qdesk h2,.qe-detail h2{font-size:16px;line-height:24px}
+.qdesk small,.qsub,.qe-detail small,.qnote,.qentry small{font-size:13px;color:#596f86;line-height:1.55}
+.qdesk section,.qstats button{border:1px solid #dce5ef;border-radius:8px;box-shadow:0 3px 8px #17345103;background:white}
+.qstats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.qstats button,.qcheck,.qtab,.qtitle{font:inherit;text-align:left;background:none;padding:0;cursor:pointer;color:inherit;border:0}
+.qstats button{display:flex;align-items:center;gap:14px;padding:9px 17px;color:#3e5873;background:white;border:1px solid #dce5ef}
+.qstats button:hover,.qdesk .qcards section:hover{border-color:var(--accent)}
+.qstats button b{display:block;color:var(--accent);font:650 29px/34px "Segoe UI",sans-serif}
+.qstats .el-icon:first-child{width:44px;height:44px;border-radius:12px;font-size:23px;background:color-mix(in srgb,var(--accent) 10%,white);color:var(--accent)}
+.qstats .el-icon:last-child{margin-left:auto;color:#95a9bc}
+.qdesk .qlabel{height:46px}
+.qcards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.qdesk .qcards section{border-top:3px solid var(--accent);padding:12px 16px 3px;font-size:13px}
+.qcards .qflex{gap:7px;min-height:30px;flex-wrap:wrap}
+.qcards h2{display:flex;align-items:center;gap:9px}
+.qcards h2,.qcards small{overflow-wrap:anywhere;max-width:100%}
+.qprojectname{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.qe-project .el-autocomplete{width:100%}
+.qe-project .el-dialog__body{max-height:calc(92vh - 125px);overflow:auto;padding:0 4px}
+.qe-project .el-form-item{margin-bottom:9px}
+.qe-project .el-form-item__label{margin-bottom:4px}
+.qtarget{display:block;color:#1768ab}
+.qplan{margin:4px 0 12px;overflow:auto}
+.qplan>.qflex{padding:3px 0 8px}
+.qphase{display:grid;grid-template-columns:42px 1fr 164px 125px 110px;gap:10px;align-items:center;font-size:13px;min-width:625px;min-height:36px;padding:4px 10px;border-bottom:1px solid #e5ebf2}
+.qphase-label{color:#415a73;background:#f1f5fa;font-weight:600;min-height:31px}
+.qphase.current{background:#edf6ff}
+.qphase .el-date-editor.el-input{width:100%}
+.qphase .el-tag{justify-self:start}
+.qphase .el-input__inner{font-size:13px}
+.qphase-tools{display:flex;gap:10px}
+.qphase-tools .el-button+.el-button{margin:0}
+.qcards i{width:9px;height:9px;background:var(--accent);border-radius:3px}
+.qcards strong{font:650 20px/26px "Segoe UI",sans-serif;color:var(--accent)}
+.qtrack{height:7px;background:#ecf2f8;border-radius:6px;overflow:hidden;margin-top:3px}
+.qtrack div{height:100%;background:var(--accent);border-radius:6px}
+.qcards .qfoot{border-top:1px solid #ebeff5;margin-top:12px;min-height:43px}
+.qdesk .bad{color:#c63838}
+.qwork{display:grid;grid-template-columns:minmax(0,1fr) min(28%,380px);gap:12px;margin-top:13px}
+.qstrip{min-height:49px;padding:8px 16px;flex-wrap:wrap}
+.qdesk .el-table .cell,.qe-detail .el-table .cell{padding:0 10px;line-height:21px;word-break:break-word}
+.qdesk .el-table .el-scrollbar__bar.is-vertical{width:12px;background:#e1ebf5;opacity:1;z-index:4}
+.qdesk .el-table .el-scrollbar__bar.is-vertical .el-scrollbar__thumb{background:#537da6;border:2px solid #e1ebf5;border-radius:6px;opacity:1}
+.qdesk .el-table .el-scrollbar__wrap{overscroll-behavior:contain}
+.qdesk .el-table td:first-child .cell,.qdesk .el-table th:first-child .cell{padding-left:16px}
+.qdesk .el-table th.el-table__cell,.qe-detail .el-table th.el-table__cell{height:37px;font-size:13px;padding-block:4px}
+.qdesk .el-table td.el-table__cell,.qe-detail .el-table td.el-table__cell{height:50px;padding-block:5px}
+.qdesk .el-tag,.qe-detail .el-tag{font-size:12px}
+.qdesk .qthumb{width:55px;height:35px;border-radius:5px;flex:none;object-fit:cover;border:1px solid #d4dfeb;background:#f0f5fa}
+.qcheck{display:flex;width:calc(100% - 32px);align-items:center;margin:auto;gap:13px;min-height:72px;border-top:1px solid #e6ecf2;font-weight:600}
+.qcheck:hover{background:#f5faff}
+.qcheck b{font:600 14px/38px "Segoe UI",sans-serif;text-align:center;min-width:55px;color:#306398;background:#eaf3ff;border-radius:6px}
+.qcheck small{font-weight:400;margin-top:4px}
+.qcheck .el-icon{margin-left:auto;color:#6682a0}
+.qnote{margin-top:10px;font-size:12px}
+.qledger .qstrip:first-child{padding-block:0;gap:24px}
+.qtab{line-height:49px;border-bottom:3px solid transparent;color:#4b6580}
+.qtab b{padding:2px 6px;border-radius:5px;font-weight:500;margin-left:4px;background:#edf3fa}
+.qtab.active{border-color:#409eff;color:#1472ce;font-weight:600}
+.qfilters{border-top:1px solid var(--line);padding-block:13px}
+.qfilters>.el-input{width:270px}
+.qfilters>.el-select{flex:1;min-width:112px}
+.qdesk .qledger td.el-table__cell{height:57px}
+.qtitle{color:#166ac1;font-weight:600}
+.qtitle:hover{text-decoration:underline}
+.qhistory{position:sticky;left:0;max-width:calc(100cqw - 48px);padding:0 26px;border-left:3px solid #469afd;background:#f5faff}
+.qhistory .qflex{display:grid;grid-template-columns:90px 112px 86px minmax(0,1fr) 85px 90px;padding:12px 0;border-bottom:1px solid #dce8f1;overflow-wrap:anywhere}
+.qhistory .qflex:last-child{border:0}
+.qcol{padding:4px 10px;border-bottom:1px solid #e8edf2;cursor:grab}
+.qcolumnlist{max-height:46vh;overflow:auto;margin-bottom:12px;overflow-wrap:anywhere}
+.qcolumnlist .el-checkbox{flex:none}
+.qfiletools{padding-block:6px;gap:8px;flex-wrap:wrap}
+.qfiletools .el-button{padding-inline:11px}
+.qe-import p{margin:10px 0}
+.qe-import .el-table td.el-table__cell{height:42px}
+.qe-import .el-dialog__body{max-height:calc(96vh - 133px);overflow:auto;padding:0 3px}
+.qfield,.qe-import .cell{white-space:pre-wrap;overflow-wrap:anywhere}
+.qdesk .qledger .el-table .cell{padding-inline:8px}
+.qdesk .qledger .qstrip:first-child{gap:16px}
+.qdesk .qledger .qtab{white-space:nowrap}
+.qgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:18px}
+.qgrid .el-form-item{margin-bottom:14px}
+.qwide{grid-column:1/-1}
+.qentry{display:grid;grid-template-columns:minmax(0,1fr) 284px;gap:22px}
+.qsimilar{background:#f4f8fc;border-radius:8px;padding:17px}
+.qsimilar h2,.qsimilar p{margin:0 0 12px}
+.qsimilar>div{border-top:1px solid #dae7f2;padding:12px 0}
+.qdesk .el-dialog,.qe-detail,.qeditor{overflow-wrap:anywhere}
+.qdesk .el-dialog__header,.qe-detail .el-dialog__header,.qe-edit-dialog .el-dialog__header{background:#fff;color:#162e48}
+.qdesk .el-dialog__footer,.qe-detail .el-dialog__footer,.qe-edit-dialog .el-dialog__footer{margin:0}
+.qdesk .el-dialog__footer span,.qe-detail .el-dialog__footer span,.qe-edit-dialog .el-dialog__footer span{margin:0}
+.qdesk .el-dialog,.qe-detail,.qe-edit-dialog{max-width:96vw}
+.qdesk .el-message-box__header{background:white}
+.qe-detail .el-dialog__body{max-height:73vh;overflow:auto;padding-right:6px}
+.qe-detail .qstrip{padding-inline:0}
+.qdesc{font-size:13px;color:#536b84;margin-bottom:12px}
+.qvoid{padding:10px;color:#bf413f;background:#fff2f0}
+.qcompare{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.qcompare>div{border-radius:7px;background:#f3f7fc;position:relative;min-height:100px}
+.qcompare small{padding:5px 10px}
+.qcompare .el-image{width:100%;height:160px;display:block}
+.qcompare span{display:block;color:#738598;text-align:center;padding:35px 0}
+.qevents>.qflex{border-top:1px solid #e0e9f1;display:grid;grid-template-columns:65px 100px 1fr 72px 158px;padding:11px 6px}
+.qevents .el-image{width:70px;height:40px;margin-right:8px}
+.qeditor p{margin-bottom:12px}
+.qdesk button:focus-visible{outline:2px solid #287ccc}
+@container qe (max-width:1250px){
+  .qhead:has(>.el-select) .qright>.el-button{display:none}
+  .qdesk .qhead{padding-inline:12px;gap:9px}
+  .qdesk .qledger .qstrip:first-child{gap:10px}
+  .qfiletools{gap:5px}
+  .qfiletools>.el-button{padding-inline:8px}
+}
+@container qe (max-width:1134px){
+  .qhead>.el-button:first-child,.qhead>.qright>small{display:none}
+  .qcards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .qwork{grid-template-columns:1fr}
+  .qstats button{padding:12px 9px;gap:9px}
+  .qstats .el-icon:last-child{display:none}
+}
+@container qe (max-width:704px){
+  .qdesk .qflex{flex-wrap:wrap;gap:6px}
+  .qstats{grid-template-columns:1fr 1fr;gap:6px}
+  .qcards,.qgrid,.qentry,.qcompare{grid-template-columns:1fr}
+  .qdesk .el-dialog,.el-dialog.qe-detail{max-width:96vw}
+  .qhistory .qflex,.qevents>.qflex{grid-template-columns:1fr 1fr}
+  .qdesk .qlabel{height:auto;padding:10px 0}
+  .qledger .qstrip:first-child{gap:10px}
+  .qtab{line-height:34px}
+  .qdesk main{padding:8px}
+}
