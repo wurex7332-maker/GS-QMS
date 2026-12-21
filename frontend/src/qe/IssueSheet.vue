@@ -5,6 +5,7 @@ import {Plus} from '@element-plus/icons-vue'
 import 'element-plus/es/components/date-picker/style/css'
 import {copy,current,allowed,follow,ownerOptions,projectLabel,responsibilities,issueNumber,eventLabel,occurrenceNo,actionStart,again} from './model'
 import {commit} from './store'
+import {completion,isComplete} from './trial'
 import {snapshot} from './inline.js'
 import {ledgerRow} from './ledger.js'
 import Pictures from './Pictures.vue'
@@ -18,6 +19,7 @@ const closed=computed(()=>event.value.status==='已结案')
 const form=ref(null),pics=ref()
 const compare=computed(()=>[
   ['问题图',props.issue.pictures],
+  ['原因图',props.issue.actions.flatMap(a=>a.causeImages||[])],
   ['对策图',props.issue.actions.flatMap(a=>a.images)],
   ['验证图',[...props.issue.actions.flatMap(a=>a.proof),...props.issue.events.flatMap(e=>e.priorProof||[])]]
 ])
@@ -25,8 +27,8 @@ function edit(kind,index=-1){
   const i=props.issue
   const a=i.actions[index]
   form.value={kind,index,owner:i.owner,detail:'',status:closed.value?'改善中':current(i).status,
-    resp:i.resp,check:null,pictures:[],extra:copy(i.extra),
-    action:a?copy(a):{kind:'永久',owner:i.owner,cause:'',plan:'',due:'',finished:'',images:[]}}
+    resp:i.resp,check:null,pictures:kind==='验证'?copy(a?.proof||[]):[],extra:copy(i.extra),
+    action:a?{causeImages:[],...copy(a),finished:completion(a).actual,note:completion(a).note}:{causeImages:[],note:'',kind:'永久',owner:i.owner,cause:'',plan:'',due:'',finished:'',images:[]}}
 }
 if(props.editing)edit(closed.value?'复查':'跟进')
 function submit(){
@@ -50,7 +52,7 @@ function submit(){
     <span class="qright">登记人 {{issue.createdBy}}　主负责 {{project.lead}}</span>
   </div>
   <div class="qvoid" v-if="issue.voided">已作废　{{issue.voided.by}}　{{issue.voided.at}}　{{issue.voided.reason}}</div>
-  <div class="qcompare" v-if="compare.some(c=>c[1].length)">
+  <div class="qcompare" style="grid-template-columns:repeat(4,1fr)" v-if="compare.some(c=>c[1].length)">
     <div v-for="[name,urls] in compare" :key="name">
       <small>{{name}}　{{urls.length}} 张</small>
       <ElImage v-if="urls.length" :src="urls.at(-1)" :preview-src-list="urls" :initial-index="urls.length-1" fit="contain" preview-teleported/>
@@ -67,12 +69,13 @@ function submit(){
     <ElTableColumn label="改善措施" prop="plan" min-width="170"/>
     <ElTableColumn label="负责人" prop="owner" width="79"/>
     <ElTableColumn label="预计完成" prop="due" width="113"/>
-    <ElTableColumn label="实际完成" width="132"><template #default="{row}">{{row.reportedActual||row.finished||'未完成'}}</template></ElTableColumn>
+    <ElTableColumn label="实际完成日期" width="132"><template #default="{row}">{{completion(row).actual||'未完成'}}<small>{{completion(row).note}}</small></template></ElTableColumn>
     <ElTableColumn label="验证结果" width="117"><template #default="{row}">{{row.result||(row.finished?'待验证':'—')}}<small>{{row.verifier||(row.reportedVerifier?'原表 · '+row.reportedVerifier:'')}}</small><small v-if="row.recordedVerifier&&row.recordedVerifier!==row.verifier">填写 · {{row.recordedVerifier}}</small></template></ElTableColumn>
     <ElTableColumn label="操作" width="133"><template #default="{row,$index}">
+      <small v-if="$index<actionStart(issue)">上次发生 · 只读</small>
       <template v-if="!issue.voided&&!closed&&$index>=actionStart(issue)">
         <ElButton v-if="access.qe||access.engineer&&row.owner===user" link type="primary" @click="edit('措施',$index)">更新</ElButton>
-        <ElButton v-if="access.qe&&row.finished" link type="primary" @click="edit('验证',$index)">验证</ElButton>
+        <ElButton v-if="access.qe" link type="primary" :disabled="!isComplete(row)" :title="isComplete(row)?'填写验证结果':'请先更新原因、对策、负责人及实际完成日期'" @click="edit('验证',$index)">验证</ElButton>
       </template>
     </template></ElTableColumn>
   </ElTable>
@@ -92,12 +95,13 @@ function submit(){
   </div>
   <template #footer><div class="qflex">
     <ElButton @click="emit('close')">返回</ElButton>
-    <small v-if="!access.lead">仅主负责 QE 可确认结案</small>
+    <small v-if="!access.qe">仅项目主负责或协助 QE 可确认结案</small>
     <div class="qright qflex" v-if="access.qe&&!issue.voided">
+      <ElButton v-if="issue.check!=null" @click="edit('取消安排')">取消验证安排</ElButton>
       <template v-if="closed"><ElButton @click="edit('复查')">安排复查</ElButton><ElButton type="danger" plain @click="edit('复发')">复发重开</ElButton></template>
       <template v-else>
         <ElButton @click="edit('跟进')" :icon="Plus">增加跟进</ElButton>
-        <ElButton v-if="access.lead" type="primary" @click="edit('结案')">确认结案</ElButton>
+        <ElButton v-if="access.qe" type="primary" @click="edit('结案')">确认结案</ElButton>
       </template>
     </div>
   </div></template>
@@ -111,7 +115,8 @@ function submit(){
           <ElFormItem label="原因分析"><ElInput type="textarea" :rows="3" v-model="form.action.cause"/></ElFormItem>
           <ElFormItem label="改善措施"><ElInput type="textarea" :rows="3" v-model="form.action.plan"/></ElFormItem>
           <ElFormItem label="预计完成"><ElDatePicker v-model="form.action.due" value-format="YYYY-MM-DD"/></ElFormItem>
-          <ElFormItem label="实际完成"><ElDatePicker v-model="form.action.finished" placeholder="留空表示未完成" value-format="YYYY-MM-DD"/></ElFormItem>
+          <ElFormItem label="实际完成日期"><ElDatePicker v-model="form.action.finished" placeholder="留空表示未完成" value-format="YYYY-MM-DD"/></ElFormItem>
+          <ElFormItem class="qwide" label="完成备注"><ElInput v-model="form.action.note"/></ElFormItem>
           <ElFormItem v-if="access.qe" class="qwide" label="责任类别"><ElSelect v-model="form.resp"><ElOption v-for="v in responsibilities" :key="v" :value="v"/></ElSelect></ElFormItem>
           <small v-if="form.index>=0" class="qwide">修改后需重新验证，历史结果保留在跟进记录中。</small>
         </template>
@@ -125,15 +130,15 @@ function submit(){
           <ElFormItem v-if="form.kind==='验证'" :label="'验证结果 · '+form.action.plan" class="qwide">
             <ElSelect v-model="form.result"><ElOption v-for="v in ['有效控制','暂时控制','无效']" :key="v" :value="v"/></ElSelect>
           </ElFormItem>
-          <ElFormItem class="qwide" :label="({验证:'验证依据、样品及不良数量',复查:'复查说明',复发:'复发情况',结案:'有效控制及结案依据',跟进:'跟进内容'})[form.kind]">
+          <ElFormItem class="qwide" :label="({验证:'验证依据、样品及不良数量',取消安排:'取消原因',复查:'复查说明',复发:'复发情况',结案:'有效控制及结案依据',跟进:'跟进内容'})[form.kind]">
             <ElInput type="textarea" :rows="3" v-model="form.detail"/>
           </ElFormItem>
         </template>
-        <ElFormItem v-if="access.qe&&!['复发','结案'].includes(form.kind)" class="qwide" label="安排验证阶段">
+        <ElFormItem v-if="access.qe&&!['取消安排','复发','结案'].includes(form.kind)" class="qwide" label="安排验证阶段">
           <ElSelect v-model="form.check" clearable placeholder="选择本阶段或后续阶段"><ElOption v-for="(x,n) in project.phases" :label="x" :key="x" :value="n" :disabled="n<project.stage"/></ElSelect>
         </ElFormItem>
       </ElForm>
-      <Pictures v-if="form.kind==='措施'" ref="pics" v-model="form.action.images"/>
+      <template v-if="form.kind==='措施'"><small>原因图</small><Pictures v-model="form.action.causeImages"/><small>对策图</small><Pictures ref="pics" v-model="form.action.images"/></template>
       <Pictures v-else ref="pics" v-model="form.pictures"/>
     </div>
     <template #footer><ElButton @click="form=null">取消</ElButton><ElButton type="primary" @click="submit">保存{{form?.kind}}</ElButton></template>

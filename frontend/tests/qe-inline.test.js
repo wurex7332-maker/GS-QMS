@@ -34,10 +34,10 @@ test('编辑最新措施保留旧图和先前措施，普通编辑与追加履�
   assert.equal(current(i).detail,'联系试装')
 })
 
-test('手填姓名不签核，协助 QE 不结案，复发不复用签核，未结再次发生仍归原问题',()=>{
+test('手填姓名不签核，工程人员不可结案，复发不复用签核，未结再次发生仍归原问题',()=>{
   const p=seed().projects[0],i=p.issues[0]
   const close={state:'已结案',result:'有效控制',verifier:'记录姓名',proof:'抽样 30 件通过'}
-  assert.throws(()=>saveInline(p,i,p.assist[0],{...startEdit(p,ledgerRow(i,p)),...close}),/主负责/)
+  assert.throws(()=>saveInline(p,i,p.engineer,{...startEdit(p,ledgerRow(i,p)),...close}),/仅项目/)
   assert.throws(()=>edit(p,i,{state:'已结案',proof:'只有说明'}),/验证/)
   edit(p,i,close)
   assert.equal(current(i).verified,p.lead)
@@ -68,7 +68,8 @@ test('跨阶段记录进展不回写前期结案状态，导入原文和阶段�
   assert.equal(occurrenceNo(i),9)
   assert.equal(current(i).stage,p.stage)
   assert.equal(ledgerRow(i,p).phase,'TR')
-  assert.equal(ledgerRow(i,p).actual,'试装3件')
+  assert.equal(ledgerRow(i,p).actual,'')
+  assert.equal(ledgerRow(i,p).note,'试装3件')
   assert.equal(ledgerRow(i,p).verifier,'乙')
   assert.deepEqual(p.targets,['','','2027-01-03'])
   assert.equal(atStage(p,1).list.at(-1).events.length,2)

@@ -22,10 +22,10 @@ const fields=computed(()=>props.columns.filter(([k,,,hidden])=>{
 }))
 // 默认列按可用宽度分配，保留用户拖动保存的宽度。
 const defaults=Object.fromEntries(ledgerColumns().map(([k,,width])=>[k,width]))
-const compact={grade:59,phase:64,cause:115,plan:115,owner:75,due:100,actual:100,verifier:75}
+const compact={note:94,grade:59,phase:64,cause:115,plan:115,owner:75,due:100,actual:124,verifier:75}
 function columnWidth(k,width){
   const min=width===defaults[k]&&compact[k]?compact[k]:width
-  return Math.max(min,draft.value?(k==='due'?144:86):0)
+  return Math.max(min,draft.value?(['actual','due'].includes(k)?149:86):0)
 }
 const states=['待分析','改善中','待验证','暂时控制','已结案']
 const choices=computed(()=>({grade:['A','B','C'],phase:props.project.phases.slice(0,props.project.stage+1),
@@ -53,6 +53,7 @@ const suggestions=key=>(text,done)=>{
 const rowKey=row=>row===draft.value?'edit-'+row.serial:String(row.serial)
 function rowClass({row}){
   if(row===draft.value)return 'qe-writing'
+  if(row.voided)return 'qe-voided'
   return [row.historical?'qe-old':'',props.selected===row.serial?'qe-selected':''].join(' ')
 }
 watch(()=>draft.value?.draftId,async key=>{
@@ -76,6 +77,7 @@ async function edit(r,key,repeat=false,state){
   emit('pick',r.serial)
   const next=startEdit(props.project,r,repeat)
   if(state)next.state=state
+  if(state==='已结案'&&!next.verifier)next.verifier=props.user
   draft.value=next
   await nextTick()
   const root=table.value.$el
@@ -85,11 +87,12 @@ async function edit(r,key,repeat=false,state){
   ;(field||row)?.scrollIntoView({block:'nearest',inline:'nearest'})
   field?.focus()
   reveal(field)
-  if(key==='due')field?.click()
+  if(['due','actual'].includes(key))field?.click()
 }
 function setState(row,state){
   if(row===draft.value){
     draft.value.state=state
+    if(state==='已结案'&&!row.verifier)row.verifier=props.user
     if(state==='已结案')nextTick(()=>reveal(table.value.$el.querySelector('.edit-verifier input')))
   }
   else edit(row,'state',false,state)
@@ -117,7 +120,10 @@ function save(){
     <ElTableColumn min-width="158" fixed>
       <template #header><LedgerFilter label="问题点说明" :values="options.title" :filter="filters.title" :disabled="!!draft" @apply="apply('title',$event)"/></template>
       <template #default="{row}">
-        <ElInput v-if="row===draft" v-model="draft.title" aria-label="问题点说明" class="edit-title" type="textarea" placeholder="填写问题点说明" :autosize="{minRows:2,maxRows:6}"/>
+        <div v-if="row===draft" class="qflex">
+          <ElImage v-if="draft.pictures?.length" class="qthumb" :src="draft.pictures[0]" :preview-src-list="draft.pictures" preview-teleported fit="cover"/>
+          <ElInput v-model="draft.title" aria-label="问题点说明" class="edit-title" type="textarea" placeholder="填写问题点说明" :autosize="{minRows:2,maxRows:6}"/>
+        </div>
         <div v-else class="qflex qe-description">
           <ElImage v-if="photo(row)" class="qthumb" :src="photo(row)" fit="cover" :preview-src-list="row.pictures.length?row.pictures:[photo(row)]" preview-teleported/>
           <button class="qtitle" :disabled="!!draft" :title="editable(row)?'点击编辑问题点说明':'查看操作履历'" @click="editable(row)?edit(row,'title'):emit('pick',row.serial)">{{row.title}}</button>
@@ -129,7 +135,7 @@ function save(){
       <template #header><LedgerFilter :label="name" :values="options[k]" :filter="filters[k]" :disabled="!!draft" @apply="apply(k,$event)"/></template>
       <template #default="{row}">
         <div v-if="row===draft" :class="'edit-'+k">
-          <ElDatePicker v-if="k==='due'" v-model="draft.due" type="date" value-format="YYYY-MM-DD" size="small" :aria-label="name" placeholder="选择日期" style="width:100%"/>
+          <ElDatePicker v-if="['due','actual'].includes(k)" v-model="draft[k]" type="date" value-format="YYYY-MM-DD" size="small" :aria-label="name" placeholder="选择日期" style="width:100%"/>
           <ElAutocomplete v-else-if="['owner','verifier'].includes(k)" v-model="draft[k]" :aria-label="name" :fetch-suggestions="suggestions(k)" :debounce="0" size="small" :placeholder="name"/>
           <ElSelect v-else-if="choices[k]" v-model="draft[k]" :aria-label="name" size="small" :multiple="k==='models'">
             <ElOption v-for="(v,n) in choices[k]" :key="v" :value="v" :disabled="k==='phase'&&n<project.phases.indexOf(source?.phase??project.phases[project.stage])"/>
@@ -138,6 +144,8 @@ function save(){
           <ElInput v-else v-model="draft[k]" :aria-label="name" size="small" type="textarea" :autosize="{minRows:2,maxRows:6}" :placeholder="name"/>
         </div>
         <button v-else class="qfield qe-cell" :aria-label="row.serial+' '+name+' '+cellText(row,k)" :disabled="!!draft||!editable(row)" @click="edit(row,k)">
+          <small v-if="k==='cause'&&row.causeImages?.length">图 {{row.causeImages.length}}　</small>
+          <small v-if="k==='plan'&&row.images?.length">图 {{row.images.length}}　</small>
           <ElTag v-if="k==='grade'" size="small" :type="row.grade==='A'?'danger':row.grade==='B'?'warning':'info'">{{row.grade}}</ElTag>
           <template v-else>{{cellText(row,k)||'—'}}</template>
         </button>
@@ -147,7 +155,7 @@ function save(){
       <template #header><LedgerFilter label="结案状态" :values="options.state" :filter="filters.state" :disabled="!!draft" @apply="apply('state',$event)"/></template>
       <template #default="{row}">
         <ElSelect v-if="row===draft||editable(row)" size="small" :aria-label="row.serial+' 结案状态'" :model-value="row.state" :disabled="!!draft&&row!==draft" @change="setState(row,$event)">
-          <ElOption v-for="s in states" :key="s" :value="s" :disabled="s==='已结案'&&(!access.lead||row.repeat||!!row.draftId)"/>
+          <ElOption v-for="s in states" :key="s" :value="s" :disabled="s==='已结案'&&(!access.qe||row.repeat||!!row.draftId)"/>
         </ElSelect>
         <ElTag v-else :type="tones[row.state]">{{row.state}}</ElTag>
       </template>
@@ -175,13 +183,15 @@ function save(){
     </div>
     <div class="qflex">
       <span>验证结果</span>
-      <ElSelect v-model="draft.result" aria-label="验证结果" style="width:136px">
+      <ElSelect v-model="draft.result" @change="draft.verifier ||= user" aria-label="验证结果" style="width:136px">
         <ElOption v-for="v in ['待验证','暂时控制','无效','有效控制']" :key="v" :value="v"/>
       </ElSelect>
       <span>验证依据</span>
       <ElInput v-model="draft.proof" aria-label="验证依据" placeholder="填写验证条件、数量和实际结果，结案时必填"/>
       <small>签核身份 · {{user}}</small>
     </div>
+    <small v-if="draft.state==='已结案'">补齐实际完成日期与验证人，选择「有效控制」并填写依据。已有有效验证可直接填写结案依据。</small>
+    <small v-else-if="draft.repeat">请先填本次情况或原因并保存。完成措施后点击最新行填写验证结果。</small>
   </div>
 </template>
 <style scoped>
@@ -192,6 +202,7 @@ function save(){
 .qe-no{min-height:32px}
 .qe-description{gap:6px}
 .qe-description .qthumb{width:43px;flex:none}
+:deep(.el-table__body tr.qe-voided td),:deep(.qe-voided button){background:#f1f3f6;color:#798594}
 :deep(.el-table__body tr.qe-old){color:#60768e;--el-table-tr-bg-color:#fafcff}
 :deep(.el-table__body tr.qe-selected){--el-table-tr-bg-color:#edf6ff}
 :deep(.el-table__body tr.qe-selected td:first-child){box-shadow:inset 3px 0 #2684eb}

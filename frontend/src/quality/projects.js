@@ -19,7 +19,7 @@ const responsible=['设计','零件加工','组装工艺','供应商','待判定
 const types=['组装','可靠性测试','客户反馈','结构检查']
 const leads=['林悦','孙妍','陈静','周辰']
 export function isClosed(event,project){
-  return event.control==='有效控制' && event.verified && event.confirmed===project.lead && !event.recurrence
+  return event.control==='有效控制' && event.verified && (event.confirmed===project.lead || project.assist?.includes(event.confirmed)===true) && !event.recurrence
 }
 function snapshot(project,stage,status,recurrence=false){
   const done=status==='已结案'

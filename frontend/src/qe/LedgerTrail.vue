@@ -8,10 +8,14 @@ defineEmits(['inspect'])
 const latest=computed(()=>props.group.at(-1))
 const active=computed(()=>props.group.find(r=>r.serial===props.selected)||latest.value)
 const evidence=computed(()=>latest.value.records.findLast(e=>e.kind==='验证'||e.verified))
+function relatedPictures(e){
+  return [...new Set([...(e.pictures||[]),...(e.action?.causeImages||[]),...(e.action?.images||[]),...(e.action?.proof||[]),
+    ...(e.priorAction?.causeImages||[]),...(e.priorAction?.images||[]),...(e.priorAction?.proof||[]),...(e.priorProof||[])])]
+}
 const history=computed(()=>{
   let occurrence=0
   return props.group.flatMap(row=>row.records.map(e=>({
-    event:e,no:row.serial,label:eventLabel(row,occurrence++)
+    event:e,photos:relatedPictures(e),no:row.serial,label:eventLabel(row,occurrence++)
   }))).reverse()
 })
 </script>
@@ -38,7 +42,7 @@ const history=computed(()=>{
     </div>
     <details :key="latest.id" class="qe-logs">
       <summary>全部操作记录（{{history.length}}）　{{history[0].event.detail}}</summary>
-      <div v-for="({event:e,no,label},n) in history" :key="n" class="log">
+      <div v-for="({event:e,photos,no,label},n) in history" :key="n" class="log">
         <b>{{no}}　{{e.kind||(!n&&history.length===1?'登记':'阶段记录')}}</b>
         <small>{{e.date}} · {{project.phases[e.stage]}} · {{e.author||e.verified||latest.createdBy}}</small>
         <div>
@@ -46,7 +50,14 @@ const history=computed(()=>{
           <small v-if="String(label).startsWith('旧履历')">{{label}}</small>
           <small v-if="e.before">修改前　{{e.before.serial}} · {{e.before.phase}} · {{e.before.title}} · {{e.before.cause||'—'}} · {{e.before.plan||'—'}} · {{e.before.state}}</small>
           <small v-if="e.imported">{{e.source}}　原表 NO {{e.imported.no||'—'}}　实际完成 {{e.imported.actual||'—'}}　验证人 {{e.imported.verifier||'—'}}</small>
-          <ElImage v-for="(url,k) in e.pictures" :key="k" class="qthumb" :src="url" :preview-src-list="e.pictures" :initial-index="k" preview-teleported fit="cover"/>
+          <div v-if="e.before" class="before-images">
+            <template v-for="[field,label] in [['pictures','问题图'],['causeImages','原因图'],['images','对策图'],['proofImages','验证图']]" :key="field">
+              <span v-if="e.before[field]?.length">{{label}}
+                <ElImage v-for="(url,k) in e.before[field]" :key="k" class="qthumb" :src="url" :preview-src-list="e.before[field]" :initial-index="k" preview-teleported fit="cover"/>
+              </span>
+            </template>
+          </div>
+          <ElImage v-for="(url,k) in photos" :key="k" class="qthumb" :src="url" :preview-src-list="photos" :initial-index="k" preview-teleported fit="cover"/>
         </div>
         <ElTag :type="tones[e.status]">{{e.status}}</ElTag>
       </div>

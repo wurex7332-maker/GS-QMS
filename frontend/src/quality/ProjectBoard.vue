@@ -8,8 +8,10 @@ import 'element-plus/es/components/pagination/style/css'
 import 'element-plus/es/components/empty/style/css'
 import {stages,dates,replay,atStage,tally,ratio} from './projects'
 import {db,commit} from '../qe/store'
+import {lanes} from '../qe/trial.js'
 import {projectLabel,projectOptions} from '../qe/model'
 import {hrefFor} from './iqcMenus'
+const trial=import.meta.env.DEV&&location.port==='5176'
 const props=defineProps({view:{type:String,required:true}})
 const projects=computed(()=>db.projects)
 const labels=computed(()=>new Map(projects.value.map(p=>[p.code,projectLabel(p)])))
@@ -45,10 +47,11 @@ const rows=computed(()=>{
     return phases(p).slice(0,p.stage+1).map((_,i)=>atStage(p,i,mode.value==='example'?{}:filters.value))
   }
   const f=filters.value
-  return projects.value.filter(p=>['group','lead','engineer','spec','code'].every(k=>!f[k]||f[k]===p[k]))
+  const matched=projects.value.filter(p=>['group','lead','engineer','spec','code'].every(k=>!f[k]||f[k]===p[k]))
     .filter(p=>!f.stage||phases(p).slice(0,p.stage+1).includes(f.stage))
     .map(p=>atStage(p,f.stage?phases(p).indexOf(f.stage):p.stage,f))
     .filter(s=>s.list.length)
+  return lanes(matched).flatMap(lane=>lane.items)
 })
 const populations=computed(()=>mode.value==='list'?rows.value:rows.value.slice(-1))
 const summary=computed(()=>tally(populations.value.flatMap(r=>r.list)))
@@ -100,7 +103,7 @@ watch(rows, list=>{
 <template>
   <div class="qe">
     <div class="qe-head">
-      <h1>QE 项目问题 · {{mode==='list'?'项目进度对比':mode==='phase'?'阶段分析':'跨阶段示例'}}</h1>
+      <h1><ElTag v-if="trial" type="warning" effect="dark">QE 试改版</ElTag> QE 项目问题 · {{mode==='list'?'项目进度对比':mode==='phase'?'阶段分析':'跨阶段示例'}}</h1>
       <div class="inline">
         <ElButton :type="mode==='example'?'primary':'default'" @click="switchTo('example')">跨阶段示例</ElButton>
         <ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
@@ -147,6 +150,17 @@ watch(rows, list=>{
           <span>{{name}}</span><b :class="{urgent:k==='urgent'}">{{summary[k].length}}</b>
         </button>
         <button @click="showRate(summary,false)"><span>累计结案率</span><b class="good">{{ratio(summary.closed.length,summary.list.length)}}</b></button>
+      </div>
+      <div v-if="mode==='list'" class="board-lanes">
+        <div v-for="lane in lanes(rows)" :key="lane.name" class="board-lane">
+          <b>{{lane.name}}　{{lane.items.length}}</b>
+          <div>
+            <small v-if="!lane.items.length">暂无项目</small>
+            <button v-for="s in lane.items" :key="s.key" @click="switchTo('phase',s.project.code)">
+              <span>{{projectLabel(s.project)}}</span><small>{{phases(s.project)[s.stage]}} · 未结 {{s.pending.length}}</small>
+            </button>
+          </div>
+        </div>
       </div>
       <div class="q-panel">
         <div class="q-row">
@@ -227,7 +241,7 @@ watch(rows, list=>{
       <template #footer><ElButton v-if="active" @click="active=null">返回明细</ElButton><ElButton @click="dialog=false">返回看板</ElButton></template>
     </ElDialog>
     <ElDialog title="项目统计口径" v-model="rules" width="550px">
-      <p>阶段新增按本阶段首次登记的问题统计，累计按截至该阶段全部问题统计。分子只计在相应时点已验证有效且由主负责 QE 确认结案的问题。暂时控制仍为未结。</p>
+      <p>阶段新增按本阶段首次登记的问题统计，累计按截至该阶段全部问题统计。分子只计在相应时点已验证有效且由项目主负责或协助 QE 确认结案的问题。暂时控制仍为未结。</p>
       <p>按首次登记的模拟日期筛选。项目工程师、主负责 QE 和改善负责人分开筛选。跨阶段复发沿用原编号，曾复发按问题去重。分母为 0 显示 —。</p>
       <p>「跨阶段示例」单独演练问题甲、乙，不计入项目对比。示例均为只读数据，不接入正式业务。</p>
     </ElDialog>
@@ -285,4 +299,11 @@ watch(rows, list=>{
 .qe :deep(.el-dialog__footer){font-family:inherit;margin:0}
 .qe :deep(.el-dialog td.el-table__cell){height:48px}
 @container qe (max-width:1300px){.q-row{gap:5px}.q-groups{grid-template-columns:1fr 1fr 1.6fr}.q-row h2{font-size:15px}.qe .total button{padding-inline:10px}}
+.board-lanes{display:flex;overflow-x:auto;gap:10px;margin-bottom:12px}
+.board-lane{flex:1 0 236px;background:#fff;padding:8px 12px;border:1px solid #dae6f5;border-radius:7px}
+.board-lane>b{font-size:14px;color:#244e7c}
+.board-lane>div{max-height:98px;overflow-y:auto;margin-top:4px}
+.board-lane button{cursor:pointer;width:100%;display:flex;justify-content:space-between;background:#f4f8fe;color:#1468b8;border:0;border-radius:4px;padding:6px;margin:2px 0;gap:4px;text-align:left}
+.board-lane small{color:#516b88;white-space:nowrap}
+.board-lane button:hover{background:#e1efff}
 </style>
