@@ -21,14 +21,15 @@ export function progress(record){
   const application=purchase?.type==='apply'?purchase:null
   const waiting=request&&!decision?signers.filter(id=>!opinions.some(e=>e.actor===id)):[]
   const result=decision?.effective
-  const label=result?labels[result]:null
-  const marked=!!decision&&history.some(e=>e.type==='label'&&e.decisionId===decision.id)
+  // 正常合格直接关联检验报告，不虚构异常处置或改写检验结论。
+  const label=result?labels[result]:record?.decision==='合格'?'合格标':null
+  const marked=!!label&&history.some(e=>e.type==='label'&&e.decisionId===(decision?.id??record.id))
   const status=decision?result:waiting.length?'待签核':'待 IQC 处置'
   return {history,request,opinions,decision,application,waiting,result,label,marked,status}
 }
 
 export function allowed(record,actor){
-  if(!isException(record))return []
+  if(!isException(record))return actor==='iqc'&&record?.decision==='合格'&&!progress(record).marked?['label']:[]
   const {request,decision,application,waiting,marked,opinions}=progress(record)
   if(actor==='iqc'){
     if(!decision&&!request)return ['self','request']
@@ -65,8 +66,8 @@ export function applyAction(record,actor,input,time){
     if(type!=='reject')e.effective=result
   }
   if(type==='label'){
-    e.decisionId=decision.id
-    e.label=labels[decision.effective]
+    e.decisionId=decision?.id??record.id
+    e.label=progress(record).label
   }
   return {...record,actions:[...history,e]}
 }
@@ -79,7 +80,7 @@ export function tasksFor(batches,actor){
     if(actions.includes('sign'))task='待签核'
     if(actions.includes('approve'))task='待复核'
     else if(actor==='manager'&&application)task=actions.includes('early')?'待签齐 · 可提前结案':'待 IQC 判断'
-    if(actions.includes('label')&&decision.type!=='self')task='贴标 · '+label
+    if(actions.includes('label')&&decision&&decision.type!=='self'&&index===batch.records.length-1&&!batch.draft)task='贴标 · '+label
     return task?[{batch,record,index,task,ready:actions.includes('approve')}]:[]
   }))
 }

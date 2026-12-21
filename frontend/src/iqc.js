@@ -1,23 +1,60 @@
-import {isException,progress} from './disposition.js'
+import {applyAction,isException,progress} from './disposition.js'
 import {classifyPoint} from './matchPoints.mjs'
 export const key = 'gs-qms.iqc.demo.v1'
 export const clone = data => JSON.parse(JSON.stringify(data))
 export const pending = '待工程判定'
 export const last = batch => batch.records.at(-1)
+// 加工、挑选后复检的改贴规则尚未确认，不自动新发合格标。
+export function needsRelabelRule(batch){
+  return batch.records.length>1 && last(batch).decision==='合格' &&
+    ['加工','挑选'].includes(progress(batch.records[0]).result)
+}
+export function pendingLabel(batch){
+  const record=last(batch)
+  if(!record||batch.draft||needsRelabelRule(batch))return null
+  const {label,marked,decision}=progress(record)
+  if(!label||marked)return null
+  return {id:batch.id,reportId:record.id,decisionId:decision?.id??record.id,label}
+}
+// 先核对整组选中的报告与有效结论，再一次性保存，避免部分批次被提前移出。
+export function stageLabels(batches,targets,actor,time,note=''){
+  const pending=new Map(targets.map(t=>[t.id,t]))
+  if(!pending.size||pending.size!==targets.length)throw Error('请选择未重复的待贴标批次')
+  const next=batches.map(batch=>{
+    const selected=pending.get(batch.id)
+    if(!selected)return batch
+    const current=pendingLabel(batch)
+    if(!current||['reportId','decisionId','label'].some(k=>current[k]!==selected[k]))
+      throw Error('待贴标状态已变化，请重新核对批次')
+    pending.delete(batch.id)
+    const record=applyAction(last(batch),actor,{type:'label',note},time)
+    return {...batch,records:[...batch.records.slice(0,-1),record]}
+  })
+  if(pending.size)throw Error('未找到所选批次，请重新核对')
+  return next
+}
 export function statusOf(batch){
   const r=last(batch)
   if(batch.draft)return '草稿'
   if(!r)return '未检'
-  if(!isException(r))return '已检'
   const s=progress(r)
+  if(s.marked)return '已贴标'
+  if(pendingLabel(batch))return '待贴标'
+  if(!isException(r))return '已检'
   if(s.application)return '采购复核中'
-  if(s.result)return s.marked?'已贴标':'待贴标'
   return s.waiting.length?'待签核':'待处置'
 }
 export const finalOf = report => report?.engineering?.result || report?.decision
 export const tone = value => ({ 合格: 'success', 不合格: 'danger', 未检: 'info', 草稿: 'warning', [pending]: 'warning' })[value] || 'primary'
 export const inspectionAction = batch => batch.draft ? '继续检验' : !last(batch) ? '开始检验' : isException(last(batch))?'查看处置':'查看记录'
 export const inspectionTabs = ['全部','未检','草稿','待处置','待签核','采购复核中','待贴标','已贴标','已检']
+export const workTabs=inspectionTabs.filter(t=>!['已贴标','已检'].includes(t))
+export function workMatches(batch,tab){
+  const status=statusOf(batch)
+  if(!workTabs.includes(status))return false
+  if(tab==='采购复核中')return !batch.draft&&!!progress(last(batch)).application
+  return tab==='全部'||tab===status
+}
 export const labelOf = i => i ? '复检 ' + i : '初检'
 export const stamp = () => new Date().toLocaleString('sv-SE').slice(0,16)
 // 旧模板把点号拼在项目名前。仅整理编辑副本，不回写历史报告或改变已有读数。
@@ -33,6 +70,21 @@ export function resumeReport(batch){
   const draft=clone(batch.draft.record)
   draft.points=draft.points.map(editablePoint)
   return draft
+}
+
+// 历史只取已保存的来料批次，目录只提供候选名称，不读写看板批次或统计。
+export function supplierOptions(batches,code,directory,query=''){
+  const history=new Set(batches.filter(b=>b.code===code).map(b=>b.supplier.trim()))
+  const names=new Set([...history,...batches.map(b=>b.supplier.trim()),...directory])
+  const keyword=query.trim().toLowerCase()
+  return [...names].filter(name=>name&&name.toLowerCase().includes(keyword))
+    .map(value=>({value,history:history.has(value)}))
+}
+
+export function receiptBatch(template,{lot,qty,supplier}){
+  const {code,name,shape,diameter,drawing,isNew}=template
+  return {code,name,shape,diameter,drawing,isNew,id:lot.trim(),qty:Number(qty),
+    supplier:supplier.trim(),date:stamp().slice(0,10),records:[]}
 }
 
 // 先生成下一份完整快照，写入成功后再切换页面数据。每批最多保留一份进行中的检验。

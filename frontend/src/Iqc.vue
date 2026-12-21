@@ -4,7 +4,7 @@ import { ElButton, ElConfigProvider, ElForm, ElFormItem, ElInput, ElMessage, ElM
   ElTable, ElTableColumn, ElTabs, ElTabPane, ElTag } from 'element-plus'
 import { RefreshLeft, Search, ArrowLeft } from '@element-plus/icons-vue'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { demoBatches, key, last, finalOf, tone, statusOf, clone, stageInspection, inspectionAction, inspectionTabs } from './iqc'
+import { demoBatches, key, last, finalOf, tone, statusOf, clone, stageInspection, inspectionAction, inspectionTabs, pendingLabel, stageLabels } from './iqc'
 import Report from './Report.vue'
 import InspectionActor from './InspectionActor.vue'
 import {actorKey,applyAction,tasksFor,accounts,progress,isException} from './disposition'
@@ -120,9 +120,20 @@ function save(record){
   incoming.value=null
   filter.value='全部'
   report.value.view(active.value.records.length-1)
-  ElMessage.success(record.type+'已另存，可在记录中回查')
+  ElMessage.success(record.type+'已另存'+(pendingLabel(active.value)?'，已转待贴标':'，可在记录中回查'))
+}
+function markLabels(targets,note=''){
+  try{
+    const next=stageLabels(batches.value,targets,actor.value,new Date().toLocaleString('sv-SE'),note)
+    if(persist(next))ElMessage.success('已确认 '+targets.length+' 批贴标，可在来料检验台账查询')
+  }catch(err){ElMessage.warning(err.message)}
 }
 function handleAction(reportId,input){
+  if(input.type==='label'){
+    const target=pendingLabel(active.value)
+    if(target?.reportId!==reportId)return ElMessage.warning('请核对最新待贴标报告')
+    return markLabels([target],input.note)
+  }
   const next=clone(batches.value)
   const batch=next.find(b=>b.id===selected.value)
   const index=batch.records.findIndex(r=>r.id===reportId)
@@ -161,7 +172,7 @@ async function reset() {
     <AppFrame :view="board" @select="navigate">
       <KeepAlive>
         <QeShell ref="qeShell" v-if="isQeView(board)" :path="board"/>
-        <QualityBoard ref="quality" v-else-if="board" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
+        <QualityBoard ref="quality" v-else-if="board" :view="board" :batches="batches" @inspect="inspect" @go="go" @mark-labels="markLabels"/>
       </KeepAlive>
       <div v-if="!board" class="iqc-surface">
       <main class="container">
@@ -175,7 +186,7 @@ async function reset() {
           <section class="ledger">
             <div class="tools">
               <ElTabs v-model="filter" aria-label="检验状态">
-                <ElTabPane v-for="tab in inspectionTabs.filter(t=>['全部','草稿','未检','已检',filter].includes(t)||batches.some(b=>statusOf(b)===t))" :key="tab" :name="tab">
+                <ElTabPane v-for="tab in inspectionTabs.filter(t=>['全部','草稿','未检','已贴标',filter].includes(t)||batches.some(b=>statusOf(b)===t))" :key="tab" :name="tab">
                   <template #label>{{ tab }}<span class="count">{{ byStatus(tab).length }}</span></template>
                 </ElTabPane>
               </ElTabs>

@@ -20,7 +20,7 @@ import './quality.css'
 import {monthRange,defaults as defaultWeights} from './performance'
 
 const props=defineProps({view:String,batches:Array})
-const emit=defineEmits(['go','inspect'])
+const emit=defineEmits(['go','inspect','mark-labels'])
 const rules=ref(false), request=ref(null)
 const defaults=()=>({ dates:[...period],item:0,point:0,ids:[0,1,2],main:0 })
 const draft=ref(defaults()), filters=ref(defaults())
@@ -137,7 +137,7 @@ function pick(k){
         <div class="identity"><div class="badge">王</div>品质经理 · 王峰</div>
       </div>
     </div>
-    <KeepAlive><IqcWorkbench v-if="view==='workbench'" :batches="batches" :weights="weights" :scope="overview" @go="go" @inspect="(batch,id)=>emit('inspect',batch,id)"/></KeepAlive>
+    <KeepAlive><IqcWorkbench v-if="view==='workbench'" :batches="batches" :weights="weights" :scope="overview" @go="go" @inspect="(batch,id)=>emit('inspect',batch,id)" @mark-labels="targets=>emit('mark-labels',targets)"/></KeepAlive>
     <SupplierOverview v-if="view==='A'" v-model="overview" v-model:weights="weights" v-model:settings="settings" @compare="go('B')"/>
     <KeepAlive><FitAnalysis v-if="view==='D'"/></KeepAlive>
     <template v-if="view==='B'||view==='C'">

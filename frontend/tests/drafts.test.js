@@ -56,7 +56,7 @@ test('复检暂存不影响原始不合格，正式复检仅追加一次',()=>{
   fillExample(restored.points,false)
   const done=stageInspection(next,next[5],restored,false)[5]
   assert.deepEqual(done.records,[original,restored])
-  assert.equal(statusOf(done),'已检')
+  assert.equal(statusOf(done),'待贴标')
   assert.equal(done.draft,undefined)
   assert.deepEqual(next[5].records,[original])
 })

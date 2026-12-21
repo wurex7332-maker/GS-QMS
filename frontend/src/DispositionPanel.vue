@@ -2,11 +2,12 @@
 import {ref,computed,inject,watch} from 'vue'
 import {ElButton,ElInput,ElTag,ElRadioGroup,ElRadioButton,ElMessage} from 'element-plus'
 import {accounts,actorKey,signers,advice,selfResults,progress,allowed} from './disposition'
-const props=defineProps({record:Object})
+const props=defineProps({record:Object,canLabel:Boolean})
+const normal=computed(()=>props.record.decision==='合格')
 const emit=defineEmits(['act'])
 const actor=inject(actorKey)
 const state=computed(()=>progress(props.record))
-const options=computed(()=>allowed(props.record,actor.value))
+const options=computed(()=>allowed(props.record,actor.value).filter(a=>a!=='label'||props.canLabel))
 const names={
   self:'IQC 自主处置', request:'提交工程和 QE', sign:'提交本人建议', apply:'采购特别申请',
   approve:'批准并明确处置',reject:'不批准，维持原处置',early:'提前结案',label:'确认已贴标'
@@ -14,7 +15,7 @@ const names={
 const titles={iqc:'IQC 处置判断',engineering:'工程判定',qe:'QE 判定',buyer:'采购特别申请',manager:'品质经理复核'}
 const entries={self:'IQC 自主处置',request:'IQC 提交异常',sign:'签署建议',apply:'采购特别申请',approve:'经理批准',reject:'经理不批准',early:'经理提前结案',label:'贴标记录'}
 const mode=ref(''),result=ref(''),note=ref('')
-watch([actor,()=>props.record],()=>{
+watch([actor,()=>props.record,()=>props.canLabel],()=>{
   mode.value=options.value.length===1&&options.value[0]!=='early'?options.value[0]:''
   result.value='';note.value=''
 },{immediate:true})
@@ -33,10 +34,10 @@ function submit(){
 <template>
 <section class="case-panel">
   <div class="case-head">
-    <h2>{{titles[actor]}}</h2>
-    <ElTag :type="state.result?'success':'warning'">{{state.result?'有效处置 · '+state.result:state.status}}</ElTag>
+    <h2>{{normal?'贴标记录':titles[actor]}}</h2>
+    <ElTag v-if="!normal" :type="state.result?'success':'warning'">{{state.result?'有效处置 · '+state.result:state.status}}</ElTag>
     <ElTag v-if="state.application" type="warning">采购申请待复核</ElTag>
-    <b v-if="state.label">{{state.marked?'已贴标 · ':state.result==='特采'?'可贴':'应贴 · '}}{{state.label}}</b>
+    <b v-if="state.label&&(state.marked||canLabel)">{{state.marked?'已贴标 · ':state.result==='特采'?'可贴':'待贴标 · '}}{{state.label}}</b>
     <small>未放行 · 模拟签核</small>
   </div>
   <small v-if="record.decision==='待工程判定'&&!state.request&&!state.result">历史报告尚未线上提交。由 IQC 选择处置方式，保留原检验记录。</small>
@@ -76,8 +77,8 @@ function submit(){
       </div>
     </form>
   </template>
-  <small v-else-if="!state.decision&&!state.request">等待 IQC 判断并提交异常，尚无签核待办。</small>
-  <small v-if="actor==='iqc' && !state.application">生产急用等特殊事项由采购另提申请，品质经理复核。可在页首切换演示账号。</small>
+  <small v-else-if="!normal&&!state.decision&&!state.request">等待 IQC 判断并提交异常，尚无签核待办。</small>
+  <small v-if="!normal&&actor==='iqc' && !state.application">生产急用等特殊事项由采购另提申请，品质经理复核。可在页首切换演示账号。</small>
 </section>
 </template>
 <style scoped>

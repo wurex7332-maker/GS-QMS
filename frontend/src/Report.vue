@@ -2,7 +2,7 @@
 import { computed, ref, inject, onMounted, onUnmounted } from 'vue'
 import { ElButton, ElForm, ElFormItem, ElInput, ElMessageBox, ElRadioButton, ElRadioGroup, ElTag } from 'element-plus'
 import { Printer, Plus, Document } from '@element-plus/icons-vue'
-import { resumeReport, stamp, summary, tone } from './iqc'
+import { resumeReport, stamp, summary, tone, pendingLabel } from './iqc'
 import IqcPaper from './IqcPaper.vue'
 import Measurements from './Measurements.vue'
 import DispositionPanel from './DispositionPanel.vue'
@@ -17,6 +17,7 @@ const draft=ref(resumeReport(props.batch))
 const record=computed(()=>editing.value ? draft.value : props.batch.records[index.value])
 const attempted=ref(false)
 const state=computed(()=>progress(record.value))
+const canLabel=computed(()=>!editing.value&&pendingLabel(props.batch)?.reportId===record.value.id)
 const totals=computed(()=>summary(record.value.points))
 const needReason=computed(()=>record.value.decision==='合格' && totals.value.over>0)
 const reasonError=computed(()=>needReason.value && !record.value.note.trim() ? '尺寸超差判合格，必须填写原因' : '')
@@ -154,7 +155,7 @@ const printReport=()=>window.print()
       </div>
 
     </section>
-    <DispositionPanel v-if="!editing&&isException(record)" :key="record.id" :record="record" @act="input=>emit('act',record.id,input)"/>
+    <DispositionPanel v-if="!editing&&(isException(record)||canLabel||state.marked)" :key="record.id" :record="record" :can-label="canLabel" @act="input=>emit('act',record.id,input)"/>
   </div>
   <IqcPaper v-if="!editing" :batch="batch" :record="record"/>
   </div>
