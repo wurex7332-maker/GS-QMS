@@ -25,6 +25,13 @@ v0.2 保存了 `frontend/` 的 5173 集成原型。首次基线 `8391f6c` 和隔
 
 ## 验收入口
 
+**本地短期分支例外**　[QE 试改版](http://127.0.0.1:5176/#/qe) 从 `2cdd96f` 建立，分支为 `codex/qe-trial-20261221`。5173 仍为主工程，5176 使用独立的浏览器模拟数据。仅试改服务停止后，在该工作树内重启。
+
+```powershell
+Set-Location 'D:\Codex\GS-QMS\tmp\qe-trial-20261221\frontend'
+node .\node_modules\vite\bin\vite.js --host 127.0.0.1 --port 5176 --strictPort
+```
+
 | 验证对象 | 本机入口 | 版本与边界 |
 | --- | --- | --- |
 | 主工程 | [IQC 工作台](http://127.0.0.1:5173/#/iqc/workbench) · [台账](http://127.0.0.1:5173/) · [QE 工作台](http://127.0.0.1:5173/#/qe) | 5173 对应 `frontend/`。IQC 异常处置、双方签核和采购复核从原检验报告进入。IQC 台账与看板样本独立。QE 工作台与 QE 看板共用本机模拟记录。 |

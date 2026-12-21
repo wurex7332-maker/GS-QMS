@@ -20,6 +20,8 @@ import Pictures from './Pictures.vue'
 import './desk.css'
 
 const props=defineProps({path:{type:String,required:true}})
+const trialLabel=import.meta.env.DEV&&location.port==='5176'?'QE 试改版':''
+const titlePrefix=trialLabel?trialLabel+' · ':''
 const people=[...testers,'品质主管',...engineers]
 const identityKey='gs-qms:qe-demo:identity'
 let initialUser
@@ -71,7 +73,7 @@ function changePage(path){
   if(target)code.value=target
   issueId.value=''
   view.value=next
-  document.title=(next==='工作台'?'QE 工作台':next==='问题台账'?projectLabel(p.value)+' · 问题台账':next)+' · GS-QMS'
+  document.title=titlePrefix+(next==='工作台'?'QE 工作台':next==='问题台账'?projectLabel(p.value)+' · 问题台账':next)+' · GS-QMS'
 }
 watch(user,()=>{
   try{sessionStorage.setItem(identityKey,user.value)}catch{}
@@ -151,7 +153,7 @@ function saveProject(){
   })
   if(ok){
     showProject.value=false
-    if(!newProject.value)document.title=projectLabel(r)+' · 问题台账 · GS-QMS'
+    if(!newProject.value)document.title=titlePrefix+projectLabel(r)+' · 问题台账 · GS-QMS'
     navigate('问题台账',r.code)
   }
 }
@@ -271,6 +273,7 @@ defineExpose({navigate,reset})
 <div class="qdesk">
   <div class="qhead qflex">
     <div><small>GS QMS　/　新产品质量</small><h1>{{view==='工作台'?'QE 工作台':view==='问题台账'?'问题点跟进主表':view}}</h1></div>
+    <ElTag v-if="trialLabel" type="warning" effect="dark">{{trialLabel}}</ElTag>
     <template v-if="view==='问题台账'&&p">
       <ElTag type="info" size="small">S03-R2</ElTag>
       <ElSelect :disabled="!!inlineDraft" aria-label="当前项目" :model-value="p.code" filterable style="width:200px" :title="projectLabel(p)" @change="navigate('问题台账',$event)"><ElOption v-for="x in visible" :key="x.code" :value="x.code" :label="projectLabel(x)"/></ElSelect>
