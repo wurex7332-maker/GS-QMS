@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import Excel from 'exceljs'
-import {seed,follow,current,copy} from '../src/qe/model.js'
+import {seed,follow,current,copy,phasePlan,applyPlan} from '../src/qe/model.js'
 import {ledgerRow,occurrenceRows,insertRows,previewRows} from '../src/qe/ledger.js'
 import {startEdit,saveInline} from '../src/qe/inline.js'
-import {lanes,verificationGroup,completion} from '../src/qe/trial.js'
+import {lanes,verificationGroup,completion,nextTrial,stageLane} from '../src/qe/trial.js'
 import {atStage} from '../src/quality/projects.js'
 import {readExcel,readSheets} from '../src/qe/workbook.js'
 
@@ -24,7 +24,22 @@ test('2C 协助 QE 有效签核，主表与看板一致，日期与依据缺失�
 
 test('3B 泳道内保留输入顺序，自定义阶段在量产前',()=>{
   const rows=['量产','TR2','FOT','SS','TR','自定义','FOT'].map((key,id)=>({id,stage:0,project:{phases:[key]}}))
-  assert.deepEqual(lanes(rows).map(l=>[l.name,l.items.map(x=>x.id)]),[['FOT',[2,6]],['试装',[1,4]],['销售样',[3]],['自定义',[5]],['量产',[0]]])
+  assert.deepEqual(lanes(rows).map(l=>[l.name,l.items.map(x=>x.id)]),[['FOT',[2,6]],['试产',[1,4]],['销售样',[3]],['自定义',[5]],['量产',[0]]])
+})
+
+test('试产按需追加，保留原阶段目标日期和复查安排',()=>{
+  const p={phases:['FOT','TR','SS','量产'],targets:['','2027-01-05','2027-03-12',''],stage:1,issues:[{check:2}]}
+  const plan=phasePlan(p)
+  const next=nextTrial(plan,p.stage+1)
+  assert.deepEqual(next,{name:'TR2',index:2})
+  plan.splice(next.index,0,{name:next.name,target:'2027-02-10',origin:'new'})
+  applyPlan(p,plan)
+  assert.deepEqual(p.phases,['FOT','TR','TR2','SS','量产'])
+  assert.deepEqual(p.targets,['','2027-01-05','2027-02-10','2027-03-12',''])
+  assert.equal(p.issues[0].check,3)
+  assert.deepEqual(nextTrial(plan,2),{name:'TR3',index:3})
+  assert.equal(nextTrial(plan,4),null)
+  for(const name of ['TR','TR2','试产','试产2','试装'])assert.equal(stageLane(name),'试产')
 })
 
 test('验证暂缓与取消留痕，取消复查不撤销结案',()=>{

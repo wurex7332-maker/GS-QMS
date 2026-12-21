@@ -17,7 +17,7 @@ import LedgerFiles from './LedgerFiles.vue'
 import {reservedHeader,ledgerColumns,occurrenceRows} from './ledger.js'
 import IssueSheet from './IssueSheet.vue'
 import PhotoEditor from './PhotoEditor.vue'
-import {lanes,verificationGroup} from './trial.js'
+import {lanes,verificationGroup,nextTrial} from './trial.js'
 import './desk.css'
 
 const props=defineProps({path:{type:String,required:true}})
@@ -176,11 +176,17 @@ const suggestSpec=suggestions('spec'),suggestGroup=suggestions('group')
 const tokens=s=>[...new Set(s.split(/[,，、\n]+/).map(x=>x.trim()).filter(Boolean))]
 function manage(existing){
   newProject.value=!existing
-  const rec=existing||{name:'',spec:'',group:'',engineer:'',lead:testers.includes(user.value)?user.value:testers[0],assist:[],stage:0,phases:['FOT','TR','TR2','SS','量产'],models:[],categories,issues:[],dates:[]}
+  const rec=existing||{name:'',spec:'',group:'',engineer:'',lead:testers.includes(user.value)?user.value:testers[0],assist:[],stage:0,phases:['FOT','TR','SS','量产'],models:[],categories,issues:[],dates:[]}
   project.value={...copy(rec),name:existing?projectName(rec):'',spec:rec.spec||'',modelText:rec.models.join('，'),schedule:phasePlan(rec),catText:rec.categories.join('，')}
   showProject.value=true
 }
 const firstEditable=computed(()=>newProject.value?0:project.value.stage+1)
+const extraTrial=computed(()=>nextTrial(project.value.schedule||[],firstEditable.value))
+function addTrial(){
+  if(!extraTrial.value)return
+  const {name,index}=extraTrial.value
+  project.value.schedule.splice(index,0,{name,target:'',origin:crypto.randomUUID()})
+}
 function addPhase(){
   project.value.schedule.push({name:'',target:'',origin:crypto.randomUUID()})
 }
@@ -509,7 +515,8 @@ defineExpose({navigate,reset})
       <ElFormItem class="qwide" label="适用型号（多个用逗号分隔）"><ElInput v-model="project.modelText" :disabled="!newProject" placeholder="例如 RX-100，RX-200"/></ElFormItem>
       <div class="qwide qplan">
         <div class="qflex"><b>项目阶段与时间目标</b><small>已开始阶段保留名称和顺序</small>
-          <ElButton class="qright" type="primary" link :icon="Plus" @click="addPhase">增加阶段</ElButton>
+          <ElButton v-if="extraTrial" class="qright" type="primary" link :icon="Plus" @click="addTrial">增加试产 {{extraTrial.name}}</ElButton>
+          <ElButton :class="{'qright':!extraTrial}" type="primary" link :icon="Plus" @click="addPhase">增加阶段</ElButton>
         </div>
         <div class="qphase qphase-label"><span>顺序</span><span>阶段名称</span><span>目标完成日期</span><span>实际结束日期</span><span>操作</span></div>
         <div v-for="(step,n) in project.schedule" :key="step.origin" class="qphase" :class="{current:!newProject&&n===project.stage}">
