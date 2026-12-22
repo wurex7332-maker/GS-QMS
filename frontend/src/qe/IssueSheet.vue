@@ -14,8 +14,10 @@ import ProgressEntry from './ProgressEntry.vue'
 import PhotoEditor from './PhotoEditor.vue'
 import Pictures from './Pictures.vue'
 
-const props=defineProps(['issue','project','user','intent'])
-const emit=defineEmits(['close'])
+import {report,locate} from './feedback'
+import {measureGap} from './formChecks'
+const props=defineProps(['issue','project','user','intent','source'])
+const emit=defineEmits(['close','home'])
 
 const access=computed(()=>allowed(props.project,props.user))
 const event=computed(()=>current(props.issue))
@@ -53,7 +55,10 @@ defineExpose({hasInput})
 async function requestClose(done){
   if(!await discardChanges(hasInput()))return
   if(typeof done==='function')done()
-  else emit('close')
+  else {
+    emit('close')
+    if(done==='home')emit('home')
+  }
 }
 function choose(row,kind){
   decision.value={kind,index:row.index,replacement:null,detail:''}
@@ -61,9 +66,18 @@ function choose(row,kind){
   rememberForm()
   reveal('.el-table__expanded-cell')
 }
-function completeMissingFields(){
-  const row=blocker.value||rows.value.find(r=>r.index>=first.value&&!r.a.disposition)
-  if(row)edit(row,!blocker.value?'cause':!row.a.plan?'plan':!row.a.owner?'owner':'finished')
+const blockingText=computed(()=>{
+  if(pendingImages.value)return '正在处理图片，请稍候'
+  if(busy.value)return '请先保存或取消当前操作'
+  if(!blocker.value)return reason.value
+  const {index,a}=blocker.value
+  return '措施 '+number(index)+' '+measureGap({...a,...completion(a)})+(outstanding.value.length>1?'，共 '+outstanding.value.length+' 条待处理':'')
+})
+function locateBlocker(){
+  if(!actions.value.length)return edit()
+  if(!blocker.value)return edit(rows.value.find(r=>r.index>=first.value&&!r.a.disposition),'cause')
+  const index=blocker.value.index
+  locate('[data-measure="'+index+'"]',table.value.$el,false)
 }
 onMounted(()=>{
   if(!authorization.value)return
@@ -112,11 +126,12 @@ function edit(row,key){
 }
 function saveAction(){
   const d=draft.value
-  if(!d.action.plan.trim())return error.value='请填写改善措施'
+  if(!d.action.plan.trim())return report(error,'措施 '+number(d.index)+' 请填写改善措施','.writing .measure-plan',table.value.$el)
   submit({kind:'措施',detail:'',action:d.action,index:d.adding?-1:d.index,resp:d.resp,check:d.check})
 }
 function openCheck(row){
   if(busy.value)return
+  if(progress.value?.dirty)return report(error,'请先记录或放弃当前进展，再验证措施','.qe-detail .progress-entry textarea')
   verify.value=row.index
   reveal('.el-table__expanded-cell')
 }
@@ -127,9 +142,9 @@ function begin(kind){
 function submit(form){
   if(!form)return
   error.value=''
-  if(form.kind==='复查'&&form.check==null)return error.value='请选择复查阶段'
-  if(form.kind==='替代措施'&&form.replacement==null)return error.value='请选择另一条在用措施'
-  if(form.kind!=='措施'&&!form.detail.trim())return error.value='请填写'+form.kind+'说明'
+  if(form.kind==='复查'&&form.check==null)return report(error,'请选择复查阶段','.qe-detail [aria-label="复查阶段"]')
+  if(form.kind==='替代措施'&&form.replacement==null)return report(error,'请选择另一条在用措施','.disposition [aria-label="替代措施"]')
+  if(form.kind!=='措施'&&!form.detail.trim())return report(error,'请填写'+form.kind+'说明',decision.value?'.disposition input[aria-label="处理原因"]':'.qe-detail .el-dialog__footer textarea')
   const ok=commit(db=>{
     const p=db.projects.find(x=>x.code===props.project.code)
     const i=p.issues.find(x=>x.id===props.issue.id)
@@ -137,10 +152,14 @@ function submit(form){
     follow(p,i,props.user,form)
     if(before)current(i).before=before
   },msg=>error.value=msg)
-  if(ok){reset();ElMessage.success(form.kind==='结案'?'已确认结案':'已保存'+form.kind)}
+  if(ok){
+    reset()
+    const done={'结案':'已确认结案','复查通过':'复查结果已保存，问题保持已结案','复发':'已重开问题，原结案记录保留','取消安排':'复查安排已取消','替代措施':'已标记替代，原措施保留在履历','取消措施':'措施已取消，处理原因已记录'}
+    ElMessage.success(done[form.kind]||'已保存'+form.kind)
+  }
 }
 function closeIssue(){
-  if(progress.value?.dirty){error.value='请先记录进展或清空未保存的进展';return}
+  if(progress.value?.dirty)return report(error,'请先记录或放弃当前进展','.qe-detail .progress-entry textarea')
   const detail=actions.value.map(a=>number(props.issue.actions.indexOf(a))+' '+a.plan+' · '+a.result+' · '+(a.evidence||'见验证记录')).join('\n')
   submit({kind:'结案',detail})
 }
@@ -172,14 +191,13 @@ function logImages(e){
       <div>{{reason||'请核对整项验证结果和依据，确认后问题将结案。'}}<span v-if="blocker&&actions.length>1">　无需继续执行时，使用措施行的「更多」标记替代或取消。</span></div>
     </div>
     <span class="qright">有效控制　<b>{{count}} / {{actions.length}}</b> 条在用措施</span>
-    <ElButton v-if="reason&&!busy&&actions.length&&(!blocker||!isComplete(blocker.a))" type="primary" plain @click="completeMissingFields">{{blocker?'补齐措施':'补充原因'}}</ElButton>
   </div>
   <div class="qflex qstrip"><h2>原因与改善措施</h2>
     <small>责任类别　{{issue.resp}}</small>
-    <small v-if="canAdd" class="qright">点击已有单元格直接编辑</small>
+    <small v-if="canAdd" class="qright">{{pendingImages?'正在处理图片':busy?'请先保存或取消当前操作':'点击已有单元格直接编辑'}}</small>
     <ElButton v-if="canAdd" type="primary" plain :disabled="busy||!!pendingImages" :icon="Plus" @click="edit()">添加措施</ElButton>
   </div>
-  <div class="measure-wrap">
+  <div class="measure-wrap" @input="error=''">
   <ElTable ref="table" :data="rows" empty-text="暂无措施，可添加改善措施" row-key="index" border scrollbar-always-on
     :expand-row-keys="expanded==null?[]:[expanded]" :row-class-name="({row})=>row.writing?'writing':''" max-height="360">
     <ElTableColumn type="expand" width="1" class-name="hidden-toggle" label-class-name="hidden-toggle">
@@ -190,7 +208,7 @@ function logImages(e){
         <div v-else-if="decision?.index===row.index" class="measure-verify disposition">
           <div class="qflex">
             <b>处理措施 {{number(row.index)}}</b>
-            <ElButton size="small" :type="decision.kind==='替代措施'?'primary':'default'" :disabled="!targets.length" @click="decision.kind='替代措施'">标记为已被替代</ElButton>
+            <ElButton size="small" :type="decision.kind==='替代措施'?'primary':'default'" v-if="targets.length" @click="decision.kind='替代措施'">标记为已被替代</ElButton>
             <ElButton size="small" :type="decision.kind==='取消措施'?'primary':'default'" @click="decision.kind='取消措施'">取消措施</ElButton>
           </div>
           <div class="qflex">
@@ -199,7 +217,7 @@ function logImages(e){
             </ElSelect>
             <ElInput v-model="decision.detail" style="flex:1 1 250px;width:auto;min-width:200px" aria-label="处理原因" :placeholder="decision.kind==='替代措施'?'填写替代原因（必填）':'填写取消原因（必填）'"/>
             <ElButton @click="cancelEdit">取消本次操作</ElButton>
-            <ElButton type="primary" @click="submit(decision)">{{decision.kind==='替代措施'?'确认替代':'确认取消措施'}}</ElButton>
+            <ElButton type="danger" plain @click="submit(decision)">{{decision.kind==='替代措施'?'确认替代':'确认取消措施'}}</ElButton>
           </div>
           <small v-if="error" role="alert">{{error}}</small>
           <small v-else>原措施和处理原因保留在履历中，不再单独验证。确认后不可直接修改原措施。</small>
@@ -233,18 +251,18 @@ function logImages(e){
         <Pictures readonly label="验证依据" :model-value="row.a.proof||[]"/>
       </template>
     </template></ElTableColumn>
-    <ElTableColumn label="操作" width="158" fixed="right" align="center"><template #default="{row}">
-      <ElButton v-if="row.writing" link type="primary" @click="cancelEdit">取消</ElButton>
+    <ElTableColumn label="操作" width="178" fixed="right"><template #default="{row}">
+      <ElButton v-if="row.writing" size="small" class="qe-row-action" @click="cancelEdit">取消</ElButton>
       <small v-else-if="row.index<first">只读</small>
-      <ElButton v-else-if="row.a.disposition" link type="primary" @click="showAll=true;revealLog(row.index)">查看原因</ElButton>
+      <ElButton v-else-if="row.a.disposition" size="small" class="qe-row-action" @click="showAll=true;revealLog(row.index)">查看原因</ElButton>
       <small v-else-if="row.index===expanded">已展开</small>
-      <div v-else-if="canVerify" class="qflex">
-        <ElButton v-if="isComplete(row.a)" type="primary" size="small" link :disabled="busy" @click="openCheck(row)">{{row.a.result?'查看验证':'验证'}}</ElButton>
-        <ElButton v-else type="primary" link size="small" :disabled="busy" @click="edit(row)">{{!row.a.plan?'补措施':!row.a.owner?'补负责人':'补完成日期'}}</ElButton>
+      <div v-else-if="canVerify" class="qe-actions">
+        <ElButton :data-measure="row.index" v-if="isComplete(row.a)" :type="row.a.result?'default':'primary'" size="small" :disabled="busy" @click="openCheck(row)">{{row.a.result?'查看验证':'验证'}}</ElButton>
+        <ElButton v-else :data-measure="row.index" type="warning" plain size="small" :disabled="busy" @click="edit(row,!row.a.plan?.trim()?'plan':!row.a.owner?.trim()?'owner':'finished')">{{!row.a.plan?'补措施':!row.a.owner?'补负责人':'补完成日期'}}</ElButton>
         <ElDropdown trigger="click" :disabled="busy" @command="choose(row,$event)">
-          <ElButton link :disabled="busy" :aria-label="'措施 '+number(row.index)+' 更多'">更多<ElIcon><ArrowDown/></ElIcon></ElButton>
+          <ElButton size="small" :disabled="busy" :aria-label="'措施 '+number(row.index)+' 更多'">更多<ElIcon><ArrowDown/></ElIcon></ElButton>
           <template #dropdown><ElDropdownMenu>
-            <ElDropdownItem command="替代措施" :disabled="!rows.some(r=>r.index>=first&&r.index!==row.index&&!r.a.disposition&&r.a.plan?.trim())">标记为已被替代</ElDropdownItem>
+            <ElDropdownItem command="替代措施" v-if="rows.some(r=>r.index>=first&&r.index!==row.index&&!r.a.disposition&&r.a.plan?.trim())">标记为已被替代</ElDropdownItem>
             <ElDropdownItem command="取消措施">取消措施</ElDropdownItem>
           </ElDropdownMenu></template>
         </ElDropdown>
@@ -256,6 +274,7 @@ function logImages(e){
   <div v-if="draft" class="qflex action-save">
     <b>{{draft.adding?'新增':'编辑'}}措施 {{number(draft.index)}}</b>
     <small v-if="error" role="alert">{{error}}</small>
+    <small v-else-if="pendingImages">正在处理图片，请稍候</small>
     <small v-else-if="!draft.action.owner">负责人可后补，验证前须指定</small>
     <small v-else>{{draft.shared?'已带出本次已有原因，可清空或另填':draft.adding?'原因选填，结案前至少保留一条明确原因':'修改措施后需要重新验证'}}</small>
     <template v-if="access.qe">
@@ -273,7 +292,7 @@ function logImages(e){
   <div class="qflex trail-heading"><h2>操作履历</h2><small>记录进展不增加措施或发生次数</small>
     <small v-if="issue.resumeOn&&issue.resumeOn>today()">延期至 {{issue.resumeOn}} · {{issue.deferred}}</small>
     <small v-else-if="issue.check!=null">计划验证　{{project.phases[issue.check]}}</small>
-    <ElButton class="qright" link type="primary" @click="showAll=!showAll">{{showAll?'收起记录':'全部记录（'+issue.events.length+'）'}}</ElButton>
+    <ElButton class="qright" size="small" @click="showAll=!showAll">{{showAll?'收起记录':'全部记录（'+issue.events.length+'）'}}</ElButton>
   </div>
   <ProgressEntry ref="progress" v-if="canVerify" :issue="issue" :project="project" :user="user" :disabled="busy" schedule/>
   <div ref="logRoot" class="qevents">
@@ -291,7 +310,8 @@ function logImages(e){
   </div>
   <template #footer>
     <div v-if="operation" class="qflex action-save">
-      <ElButton @click="requestClose()">返回</ElButton>
+      <ElButton v-if="source!=='工作台'" size="small" @click="requestClose('home')">‹ 返回工作台</ElButton>
+      <ElButton size="small" @click="requestClose()">‹ 返回{{source}}</ElButton>
       <b>{{operation.kind}}</b>
       <ElButton v-if="operation.kind==='复查通过'" link type="danger" @click="operation.kind='复发'">复查发现再次发生</ElButton>
       <ElSelect v-if="operation.kind==='复查'" v-model="operation.check" aria-label="复查阶段" placeholder="选择复查阶段" style="width:158px">
@@ -299,19 +319,21 @@ function logImages(e){
       </ElSelect>
       <PhotoEditor v-model="operation.detail" v-model:images="operation.pictures" :label="operation.kind+'说明'" compact/>
       <ElButton @click="cancelEdit">取消</ElButton>
-      <ElButton type="primary" :disabled="!!pendingImages" @click="submit(operation)">保存{{operation.kind}}</ElButton>
+      <ElButton :type="operation.kind==='复查通过'?'success':operation.kind==='复查'?'primary':'danger'" :plain="['取消安排','复发'].includes(operation.kind)" :disabled="!!pendingImages" @click="submit(operation)">{{operation.kind==='复发'?'确认复发重开':operation.kind==='取消安排'?'确认取消复查':'保存'+operation.kind}}</ElButton>
       <small v-if="error" role="alert">{{error}}</small>
     </div>
     <div v-else class="qflex">
-      <ElButton @click="requestClose()">返回</ElButton>
+      <ElButton v-if="source!=='工作台'" size="small" @click="requestClose('home')">‹ 返回工作台</ElButton>
+      <ElButton size="small" @click="requestClose()">‹ 返回{{source}}</ElButton>
       <small v-if="error&&!busy" role="alert">{{error}}</small>
       <small v-if="!access.qe">仅项目主负责或协助 QE 可确认结案</small>
       <div class="qright qflex" v-if="access.qe&&!issue.voided">
-        <ElButton v-if="issue.check!=null&&closed" link :disabled="busy" @click="begin('取消安排')">取消复查安排</ElButton>
+        <ElButton v-if="issue.check!=null&&closed" type="danger" plain :disabled="busy" @click="begin('取消安排')">取消复查安排</ElButton>
         <template v-if="closed"><ElButton v-if="issue.check!=null&&issue.check<=project.stage" type="primary" @click="begin('复查通过')">复查通过</ElButton><ElButton @click="begin('复查')">{{issue.check!=null?'调整复查':'安排复查'}}</ElButton><ElButton type="danger" plain @click="begin('复发')">复发重开</ElButton></template>
         <template v-else-if="verify===null">
-          <small>{{reason?'处理完以上措施后可结案':'请综合确认，结案后保留本次记录'}}</small>
-          <ElButton type="primary" :disabled="busy||!!reason||!!pendingImages" @click="closeIssue">确认结案</ElButton>
+          <small :class="{blocked:!!blockingText}" role="status">{{blockingText||'在用措施均已有效控制，可确认结案'}}</small>
+          <ElButton v-if="reason&&!busy&&actions.length" type="warning" plain size="small" @click="locateBlocker">{{blocker?'定位措施 '+number(blocker.index):'补充原因'}}</ElButton>
+          <ElButton type="success" :disabled="!!blockingText" @click="closeIssue">确认结案</ElButton>
         </template>
       </div>
     </div>
@@ -332,6 +354,8 @@ function logImages(e){
 .action-cell:enabled:hover{background:#edf6ff;box-shadow:inset 0 -1px #3594f4}
 .action-save{flex-wrap:wrap;gap:10px;background:#f4f9ff;padding:9px 12px;border:1px solid #dae8f5}
 .action-save b{color:#1565b2}
+.blocked{color:#92520b}
+.measure-wrap :deep([data-measure]:focus){outline:2px solid #e6a23c;outline-offset:2px}
 em,small[role=alert]{color:#bd362f}
 .trail-heading{margin-top:15px;padding:8px 0 2px;border-top:1px solid #dce7f2}
 .event-detail{white-space:pre-line}

@@ -12,9 +12,10 @@ import VerificationPanel from './VerificationPanel.vue'
 import {discardChanges} from './discard'
 import {activeActions,isComplete} from './trial.js'
 import {commit} from './store'
+import {report} from './feedback'
 import LedgerFilter from './LedgerFilter.vue'
 
-const props=defineProps(['project','user','rows','base','columns','tones','resize','selected','ownerFilter'])
+const props=defineProps(['project','user','rows','base','columns','tones','resize','selected','ownerFilter','notes'])
 const emit=defineEmits(['inspect','void','sort','pick','saved'])
 const filters=defineModel('filters')
 const draft=defineModel('draft')
@@ -32,11 +33,12 @@ async function cancelInline(){
   if(await discardChanges(hasInput()||pendingImages.value))draft.value=null
 }
 function primary(row){
-  if(!closureBlock(row))return '结案'
+  if(!closureBlock(row))return '核对'
   return ['待分析','改善中'].includes(row.state)?'处理':'验证'
 }
 function verify(r){
   if(draft.value||!editable(r))return
+  if(props.notes.has(r.id))return emit('inspect',r)
   emit('pick',r.serial)
   if(r.actions.length-actionStart(r)!==1||!isComplete(activeActions(r)[0])){
     emit('inspect',r)
@@ -126,6 +128,7 @@ function reveal(field){
 }
 async function edit(r,key,repeat=false){
   if(draft.value||(!repeat&&!editable(r)))return
+  if(repeat&&props.notes.has(r.id))return emit('inspect',r)
   emit('pick',r.serial)
   const next=startEdit(props.project,r,repeat)
   before=JSON.stringify(next)
@@ -141,6 +144,10 @@ async function edit(r,key,repeat=false){
 }
 function save(){
   const d=draft.value
+  const problem=(text,key)=>report(error,text,'.qe-writing .edit-'+key,table.value.$el)
+  if(!d.title.trim())return problem('请填写问题点说明','title')
+  if(!d.models.length)return problem('请选择适用型号','models')
+  if(d.repeat&&!d.cause.trim())return problem('请填写本次情况或原因，尚未查明可填「待分析」','cause')
   const ok=commit(db=>{
     const p=db.projects.find(x=>x.code===props.project.code)
     saveInline(p,p.issues.find(i=>i.id===d.id),props.user,d)
@@ -150,7 +157,7 @@ function save(){
 </script>
 
 <template>
-  <div class="ledger-wrap">
+  <div class="ledger-wrap" @input="error=''">
   <ElTable ref="table" :expand-row-keys="expanded" :data="visible" :row-key="rowKey" :row-class-name="rowClass" @focusin="draft&&reveal($event.target)"
     :max-height="draft?.draftId?'clamp(165px, calc(100vh - 510px), 440px)':draft?'clamp(280px, calc(100vh - 332px), 560px)':'clamp(220px, calc(100vh - 435px), 570px)'"
     scrollbar-always-on border @header-dragend="resize" @sort-change="emit('sort',$event.order)" empty-text="暂无匹配问题">
@@ -161,6 +168,7 @@ function save(){
           <div v-else-if="row===draft" class="qe-save qflex">
             <b>{{draft.serial}} · {{draft.repeat?'再次发生':'编辑'}}</b>
             <small v-if="error" class="err" role="alert">{{error}}</small>
+            <small v-else-if="pendingImages">正在处理图片，请稍候</small>
             <small v-else-if="draft.repeat">{{source.state==='已结案'?'保存后重开，原结案依据保留':'记录本次情况或原因，保留上次处理记录'}}</small>
             <template v-else>
               <small>{{actionCount?'当前措施 '+String(actionCount).padStart(2,'0'):'当前问题'}}</small>
@@ -223,7 +231,7 @@ function save(){
         </div>
       </template>
     </ElTableColumn>
-    <ElTableColumn width="137" fixed="right">
+    <ElTableColumn width="148" fixed="right">
       <template #header><LedgerFilter label="结案状态" :values="options.state" :filter="filters.state" :disabled="!!draft" @apply="apply('state',$event)"/></template>
       <template #default="{row}">
         <template v-if="!row.parent">
@@ -232,23 +240,23 @@ function save(){
             <small v-if="row===draft">保存后自动判断</small>
             <template v-else>
               <ElTag :type="tones[row.state]" size="small">{{row.state}}</ElTag>
-              <ElButton :disabled="!!draft" type="primary" link :aria-label="row.serial+' '+primary(row)" @click="verify(row)">{{primary(row)}}</ElButton>
+              <ElButton :disabled="!!draft" size="small" :type="primary(row)==='处理'?'warning':'primary'" :plain="primary(row)==='处理'" :aria-label="row.serial+' '+primary(row)" @click="verify(row)">{{primary(row)}}</ElButton>
             </template>
           </div>
           <ElTag v-else :type="tones[row.state]">{{row.state}}</ElTag>
         </template>
       </template>
     </ElTableColumn>
-    <ElTableColumn width="103" fixed="right" label="再次发生">
+    <ElTableColumn width="148" fixed="right" label="操作">
       <template #default="{row}">
         <template v-if="!row.parent">
           <small v-if="row===draft">编辑中</small>
           <small v-else-if="row.historical">历史</small>
           <template v-else-if="!row.voided&&access.qe">
-            <ElButton :icon="Plus" type="primary" plain size="small" :disabled="!!draft" :aria-label="row.serial+' 再次发生'" title="同一问题再次发生" @click="edit(row,'cause',true)"/>
-            <ElButton v-if="access.lead" link type="danger" :disabled="!!draft" @click="emit('void',row)">作废</ElButton>
+            <ElButton :icon="Plus" type="primary" plain size="small" :disabled="!!draft" :aria-label="row.serial+' 再次发生'" title="同一问题再次发生" @click="edit(row,'cause',true)">再次发生</ElButton>
+            <ElButton v-if="access.lead" plain size="small" type="danger" :disabled="!!draft" @click="emit('void',row)">作废</ElButton>
           </template>
-          <ElButton v-else link @click="emit('inspect',row)">查阅</ElButton>
+          <ElButton v-else size="small" @click="emit('inspect',row)">查阅</ElButton>
         </template>
       </template>
     </ElTableColumn>
@@ -281,7 +289,9 @@ function save(){
 .qe-save b,.verifying{color:#1564ac}
 .qe-save .err{color:#bd3228}
 .qe-save .el-icon{vertical-align:middle}
-.state-cell{display:flex;align-items:center;gap:6px}
+.state-cell{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.ledger-wrap :deep(.el-button--small:not(.is-link)){padding-inline:6px;height:26px}
+.ledger-wrap :deep(.el-button+.el-button){margin-left:4px}
 .state-cell .el-select{min-width:0;flex:1}
 .state-cell .el-select :deep(.el-select__wrapper){padding-inline:5px}
 .state-cell .el-button{font-size:13px}

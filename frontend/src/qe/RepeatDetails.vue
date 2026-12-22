@@ -24,7 +24,7 @@ const output=computed(()=>[...props.columns.filter(c=>c[0]!=='state'),['state','
     <ElTable :data="rows" row-key="serial" max-height="380" scrollbar-always-on
       :row-class-name="({row})=>row.id===active?.[0].id&&!row.historical?'highlight':''" @row-click="row=>selected=row.id"
       empty-text="本项目尚无再次发生记录">
-      <ElTableColumn label="NO" width="84" fixed><template #default="{row}"><ElButton link type="primary">{{row.serial===issueNumber(row)?row.serial:'↳ '+row.serial}}</ElButton></template></ElTableColumn>
+      <ElTableColumn label="NO" width="84" fixed><template #default="{row}"><ElButton size="small" link>{{row.serial===issueNumber(row)?row.serial:'↳ '+row.serial}}</ElButton></template></ElTableColumn>
       <ElTableColumn label="发生类型" width="104"><template #default="{row}"><ElTag :type="row.serial===issueNumber(row)?'info':'primary'">{{row.serial===issueNumber(row)?'首次发现':'再次发生'}}</ElTag></template></ElTableColumn>
       <ElTableColumn label="问题点说明" min-width="185"><template #default="{row}"><div class="qflex">
         <ElImage v-if="row.pictures?.length" class="qthumb" :src="row.pictures[0]" fit="cover" :preview-src-list="row.pictures" preview-teleported/><b>{{row.title}}</b>
@@ -33,7 +33,7 @@ const output=computed(()=>[...props.columns.filter(c=>c[0]!=='state'),['state','
         :key="key" :label="label" :min-width="width"><template #default="{row}">{{row[key]||'—'}}</template></ElTableColumn>
       <ElTableColumn label="当时状态" width="110"><template #default="{row}"><ElTag :type="tones[row.state]">{{row.state}}</ElTag></template></ElTableColumn>
       <ElTableColumn label="操作" width="118" fixed="right"><template #default="{row}">
-        <small v-if="row.historical">历史 · 只读</small><ElButton v-else link type="primary" @click="$emit('inspect',row)">查看履历</ElButton>
+        <small v-if="row.historical">历史 · 只读</small><ElButton v-else size="small" @click="$emit('inspect',row)">查看履历</ElButton>
       </template></ElTableColumn>
     </ElTable>
     <div class="qstrip qflex"><small>含当前已结案的问题。按最新一次状态统计，历史行仅供对照。</small></div>

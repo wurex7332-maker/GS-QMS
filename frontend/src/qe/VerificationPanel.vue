@@ -1,4 +1,5 @@
 <script setup>
+import {report} from './feedback'
 import {computed,ref} from 'vue'
 import {ElButton,ElRadioGroup,ElRadioButton,ElAutocomplete,ElSelect,ElOption,ElMessage,ElIcon,ElTag} from 'element-plus'
 import {CircleCheckFilled,Check,ArrowDown} from '@element-plus/icons-vue'
@@ -12,6 +13,7 @@ const props=defineProps(['project','issue','user','index'])
 const emit=defineEmits(['done','cancel'])
 const action=computed(()=>props.issue.actions[props.index])
 const actions=computed(()=>activeActions(props.issue))
+const panel=ref()
 const single=computed(()=>props.issue.actions.length-actionStart(props.issue)===1)
 const num=computed(()=>String(props.index-actionStart(props.issue)+1).padStart(2,'0'))
 const previous=action.value
@@ -37,11 +39,12 @@ function suggest(query,done){
 function submit(close){
   error.value=''
   if(pendingImages.value)return
+  const problem=(text,selector)=>report(error,text,selector,panel.value)
   if(!viewing.value){
     if(!isComplete(action.value))return error.value='请先补齐改善措施、负责人和实际完成日期'
-    if(!result.value)return error.value='请选择验证结果'
-    if(!verifier.value.trim())return error.value='请填写验证人'
-    if(!detail.value.trim())return error.value='请填写验证依据，例如样本数量与实际结果'
+    if(!result.value)return problem('请选择验证结果','.el-radio-group')
+    if(!verifier.value.trim())return problem('请填写验证人','input[aria-label="验证人"]')
+    if(!detail.value.trim())return problem('请填写验证依据，例如样本数量与实际结果','textarea')
   }
   const ok=commit(db=>{
     const p=db.projects.find(x=>x.code===props.project.code)
@@ -50,11 +53,11 @@ function submit(close){
     else saveVerification(p,i,props.user,props.index,{result:result.value,verifier:verifier.value,detail:detail.value,
       pictures:copy(photos.value),check:close?null:check.value},close)
   },message=>error.value=message)
-  if(ok){ElMessage.success(close?'已确认结案':'已保存验证结果');emit('done')}
+  if(ok){ElMessage.success(close?'已确认结案':single.value&&result.value==='有效控制'?'已保存验证结果，请核对结案条件':'已保存验证结果');emit('done')}
 }
 </script>
 <template>
-  <div class="verify-box">
+  <div ref="panel" class="verify-box" @input="error=''">
     <div class="qflex">
       <b>验证措施 {{num}}</b><ElTag size="small">{{single?'单条措施':'多条措施'}}</ElTag>
       <span class="plan">{{action.plan}}</span><small class="qright">实际完成日期　{{completion(action).actual||'未完成'}}</small>
@@ -75,16 +78,17 @@ function submit(close){
       <div><label>验证依据 <em>*</em></label><PhotoEditor compact v-model="detail" v-model:images="photos" label="验证依据" placeholder="填写验证条件、样本数量与实际结果"/></div>
     </div>
     <div class="qflex verify-actions">
-      <small v-if="error" role="alert" class="error">{{error}}</small>
+      <small v-if="pendingImages">图片处理中，请稍候</small>
+      <small v-else-if="error" role="alert" class="error">{{error}}</small>
       <small v-else :class="{pass:canClose}"><ElIcon v-if="canClose"><CircleCheckFilled/></ElIcon> {{hint}}</small>
       <div class="qright qflex">
         <ElSelect v-if="!viewing&&result&&result!=='有效控制'" v-model="check" clearable size="small" aria-label="安排验证阶段" placeholder="安排下次验证" style="width:142px">
           <ElOption v-for="(name,n) in project.phases" :key="name" :value="n" :label="name" :disabled="n<project.stage"/>
         </ElSelect>
         <ElButton @click="emit('cancel')">{{viewing?'收起记录':'取消'}}</ElButton>
-        <ElButton v-if="viewing" @click="viewing=false">重新验证</ElButton>
+        <ElButton v-if="viewing" type="primary" plain @click="viewing=false">重新验证</ElButton>
         <ElButton v-else :type="canClose?'default':'primary'" :disabled="!!pendingImages" @click="submit(false)">{{canClose?'仅保存验证':'保存验证'}}</ElButton>
-        <ElButton v-if="canClose" type="primary" :icon="Check" :disabled="!!pendingImages" @click="submit(true)">确认结案</ElButton>
+        <ElButton v-if="canClose" type="success" :icon="Check" :disabled="!!pendingImages" @click="submit(true)">确认结案</ElButton>
       </div>
     </div>
   </div>

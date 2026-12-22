@@ -3,7 +3,8 @@ import {ref,computed} from 'vue'
 import {ElDialog,ElButton,ElDatePicker,ElSelect,ElOption,ElInput,ElForm,ElFormItem,ElAlert,ElMessage,ElAutocomplete} from 'element-plus'
 import 'element-plus/es/components/alert/style/css'
 import {ArrowRight} from '@element-plus/icons-vue'
-import {follow,testers,projectLabel} from './model.js'
+import {report} from './feedback'
+import {follow,testers,projectLabel,today} from './model.js'
 import {verificationGroup,activeActions,effective} from './trial.js'
 import {commit} from './store'
 import {discardChanges} from './discard'
@@ -34,10 +35,17 @@ function suggest(text,done){
 }
 const values=()=>JSON.stringify([date.value,phase.value,person.value,reason.value])
 const initial=values()
+const dirty=computed(()=>values()!==initial)
+defineExpose({dirty})
 async function close(){
-  if(await discardChanges(values()!==initial))emit('close')
+  if(await discardChanges(dirty.value))emit('close')
 }
 function save(){
+  const problem=(text,label)=>report(error,text,'.schedule-dialog [aria-label="'+label+'"]')
+  if(delay.value&&(!date.value||date.value<=today()))return problem('请选择明天或以后的恢复验证日期','恢复验证日期')
+  if(scheduling.value&&!delay.value&&phase.value==null)return problem('请选择计划验证阶段','计划验证阶段')
+  if(scheduling.value&&!person.value.trim())return problem('请填写验证人','验证人')
+  if(!reason.value.trim())return problem('请填写'+(delay.value?'延期':scheduling.value?'安排':kind.value==='恢复验证'?'提前恢复':'取消')+'原因','安排说明')
   const ok=commit(db=>{
     const p=db.projects.find(y=>y.code===x.code)
     const issue=p.issues.find(r=>r.id===i.id)
@@ -64,7 +72,7 @@ function save(){
       </template>
     </div>
     <div v-if="oldPlan" class="prior">原安排　{{i.resumeOn||x.phases[i.check]}}　{{i.assignedVerifier}}　{{i.scheduleReason||i.deferred}}</div>
-    <ElForm label-position="top">
+    <ElForm @input="error=''" @change="error=''" label-position="top">
       <div v-if="scheduling" class="schedule-fields">
         <ElFormItem v-if="delay" label="恢复验证日期" required>
           <ElDatePicker v-model="date" aria-label="恢复验证日期" type="date" value-format="YYYY-MM-DD" :disabled-date="d=>d<=new Date()" placeholder="选择明天或以后" style="width:100%"/>
@@ -88,7 +96,7 @@ function save(){
       <div class="qflex">
         <ElButton v-if="scheduling&&future.length" link type="primary" @click="kind=delay?'安排验证':'延期验证';error=''">{{delay?'改为安排到后续阶段':'改为按日期延期'}}</ElButton>
         <ElButton class="qright" @click="close">{{kind==='取消安排'?'保留安排':'取消'}}</ElButton>
-        <ElButton type="primary" @click="save">{{delay?'保存延期':scheduling?'保存安排':kind==='恢复验证'?'提前恢复':destination?'取消预约并返回待验证':'确认取消安排'}}</ElButton>
+        <ElButton :type="kind==='取消安排'?'danger':'primary'" :plain="kind==='取消安排'" @click="save">{{delay?'保存延期':scheduling?'保存安排':kind==='恢复验证'?'提前恢复':destination?'取消预约并返回待验证':'确认取消安排'}}</ElButton>
       </div>
     </template>
   </ElDialog>

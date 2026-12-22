@@ -11,7 +11,8 @@ import ScheduleCheck from './ScheduleCheck.vue'
 const props=defineProps(['projects','items','user','day'])
 const emit=defineEmits(['inspect'])
 const tab=defineModel('tab'),query=defineModel('query'),filters=defineModel('filters'),extra=defineModel('extra')
-const request=ref(null)
+const request=ref(null),scheduleRef=ref()
+defineExpose({dirty:computed(()=>!!scheduleRef.value?.dirty)})
 const all=computed(()=>props.items.map(i=>{
   const p=props.projects.find(x=>x.code===i.project)
   const group=verificationGroup(i,p,props.day)
@@ -40,7 +41,7 @@ const hints=['措施已完成，等待 QE 验证','到期自动返回，也可�
 function primary(r){
   if(!r.editable)return '查看详情'
   if(r.group==='已结案待复查'&&r.i.check>r.p.stage)return '查看安排'
-  return ['立即验证','提前恢复','调整安排','确认结案','执行复查'][queues.indexOf(r.group)]
+  return ['立即验证','提前恢复','调整安排','核对结案','执行复查'][queues.indexOf(r.group)]
 }
 function run(r,task){
   if(['延期验证','安排验证','恢复验证','取消安排'].includes(task))request.value={row:r,mode:task}
@@ -73,7 +74,7 @@ function reset(){filters.value={};query.value='';extra.value=false}
     </div>
     <ElTable :key="tab" :data="rows" :max-height="extra?'calc(100vh - 360px)':'calc(100vh - 295px)'" row-key="id" scrollbar-always-on :empty-text="'暂无符合条件的'+tab+'问题'">
       <ElTableColumn label="问题编号" width="106" fixed>
-        <template #default="{row}"><ElButton link type="primary" @click="run(row,'查看履历')">{{row.id}}</ElButton></template>
+        <template #default="{row}"><ElButton size="small" link @click="run(row,'查看履历')">{{row.id}}</ElButton></template>
       </ElTableColumn>
       <ElTableColumn label="问题点说明" min-width="184" fixed><template #default="{row}"><div class="qflex"><ElImage v-if="row.i.pictures?.length" :src="row.i.pictures[0]" :preview-src-list="row.i.pictures" preview-teleported fit="cover" class="qthumb"/><b>{{row.title}}</b></div></template></ElTableColumn>
       <ElTableColumn label="项目" prop="name" min-width="134"/>
@@ -92,10 +93,10 @@ function reset(){filters.value={};query.value='';extra.value=false}
       <ElTableColumn v-if="!delayed" label="验证人" width="90" prop="verifier"/>
       <ElTableColumn label="操作" fixed="right" width="201">
         <template #default="{row}">
-          <div class="qflex">
-            <ElButton type="primary" plain size="small" @click="handle(row)">{{primary(row)}}</ElButton>
+          <div class="qe-actions">
+            <ElButton :type="primary(row).startsWith('查看')?'default':'primary'" size="small" @click="handle(row)">{{primary(row)}}</ElButton>
             <ElDropdown v-if="row.editable" trigger="click" @command="run(row,$event)">
-              <ElButton link :aria-label="row.id+' 更多'">更多 <ElIcon><ArrowDown/></ElIcon></ElButton>
+              <ElButton size="small" :aria-label="row.id+' 更多'">更多 <ElIcon><ArrowDown/></ElIcon></ElButton>
               <template #dropdown><ElDropdownMenu>
                 <template v-if="row.editable&&!row.i.closed&&tab!=='待确认结案'">
                   <ElDropdownItem command="延期验证">{{delayed?'调整恢复日期':'延期验证'}}</ElDropdownItem>
@@ -110,7 +111,7 @@ function reset(){filters.value={};query.value='';extra.value=false}
       </ElTableColumn>
     </ElTable>
     <footer class="qflex qstrip"><small>共 {{rows.length}} 个问题</small><small class="qright">按独立问题计数 · 点击编号查看履历</small></footer>
-    <ScheduleCheck v-if="request" :project="request.row.p" :issue="request.row.i" :mode="request.mode" :user="user" @close="request=null" @done="request=null"/>
+    <ScheduleCheck ref="scheduleRef" v-if="request" :project="request.row.p" :issue="request.row.i" :mode="request.mode" :user="user" @close="request=null" @done="request=null"/>
   </section>
 </template>
 <style scoped>

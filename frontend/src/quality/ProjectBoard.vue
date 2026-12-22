@@ -1,6 +1,6 @@
 <script setup>
 import {computed,ref,watch,nextTick} from 'vue'
-import {ElButton,ElTag,ElSelect,ElOption,ElDatePicker,ElTable,ElTableColumn,ElDialog,ElPagination,ElScrollbar} from 'element-plus'
+import {ElButton,ElMessage,ElTag,ElSelect,ElOption,ElDatePicker,ElTable,ElTableColumn,ElDialog,ElPagination,ElScrollbar} from 'element-plus'
 import 'element-plus/es/components/scrollbar/style/css'
 import {Filter,InfoFilled} from '@element-plus/icons-vue'
 import 'element-plus/es/components/date-picker/style/css'
@@ -31,6 +31,7 @@ function selectGroup(value){
   const name=value?.trim()||''
   if(name&&!groups.value.includes(name)){
     if(!commit(d=>{d.customGroups=[...(d.customGroups||[]),name]}))return
+    ElMessage.success('项目组「'+name+'」已加入筛选选项')
   }
   filters.value.group=name
 }
@@ -81,7 +82,13 @@ function inspect(issue){
   show(issue.id,[issue])
   active.value=issue
 }
+let listPosition=null
+function returnDesk(){location.hash='#/qe'}
 function switchTo(next,code){
+  if(mode.value==='list'){
+    listPosition={table:table.value?.$el.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')?.scrollTop||0,
+      urgent:details.value?.wrapRef?.scrollTop||0,top:window.scrollY}
+  }
   if(code)selected.value=code
   location.hash=hrefFor(next==='list'?'qe':next).slice(1)
 }
@@ -97,13 +104,21 @@ watch(rows, list=>{
   if(mode.value==='list' && list.length && !list.some(row=>row.project.code===selected.value)){
     selected.value=list[0].project.code
   }
-  nextTick(()=>{first();details.value?.setScrollTop(0)})
+  nextTick(()=>{
+    if(mode.value==='list'&&listPosition){
+      table.value?.setScrollTop(listPosition.table)
+      details.value?.setScrollTop(listPosition.urgent)
+      window.scrollTo(0,listPosition.top)
+      listPosition=null
+    }else{first();details.value?.setScrollTop(0)}
+  })
 })
 </script>
 <template>
   <div class="qe">
     <div class="qe-head">
-      <h1><ElTag v-if="trial" type="warning" effect="dark">QE 试改版</ElTag> QE 项目问题 · {{mode==='list'?'项目进度对比':mode==='phase'?'阶段分析':'跨阶段示例'}}</h1>
+      <div class="inline"><ElButton size="small" @click="returnDesk">‹ 返回工作台</ElButton>
+      <h1><ElTag v-if="trial" type="warning" effect="dark">QE 试改版 · S03-R8</ElTag> QE 项目问题 · {{mode==='list'?'项目进度对比':mode==='phase'?'阶段分析':'跨阶段示例'}}</h1></div>
       <div class="inline">
         <ElButton :type="mode==='example'?'primary':'default'" @click="switchTo('example')">跨阶段示例</ElButton>
         <ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
@@ -143,7 +158,7 @@ watch(rows, list=>{
           <span>{{selectedProject.group}}　主负责 QE · {{selectedProject.lead}}　工程师 · {{selectedProject.engineer}}</span>
           <span>按阶段末回查，保留问题筛选</span>
         </template>
-        <ElButton link type="primary" @click="switchTo('list')">返回项目对比</ElButton>
+        <ElButton size="small" @click="switchTo('list')">‹ 返回项目对比</ElButton>
       </div>
       <div class="q-panel total">
         <button v-for="[k,name] in metrics.filter(([k])=>['list','closed','pending','urgent','verify'].includes(k))" :key="k" @click="show(name,summary[k])">
@@ -167,21 +182,21 @@ watch(rows, list=>{
           <div class="inline"><h2>{{mode==='list'?'项目进度对比':'分阶段结案记录'}}</h2>
             <small>{{mode==='list'?(filters.stage||'各项目当前阶段')+' · 点击项目查看阶段，点 A 级数量定位':'下方分布和顶部汇总按最后一行统计'}}</small>
           </div>
-          <div class="inline"><small>{{rows.length?start+1:0}}–{{Math.min(start+limit,rows.length)}} / 共 {{rows.length}} {{mode==='list'?'个项目':'个阶段'}}</small><ElButton link type="primary" @click="first">回到首行</ElButton></div>
+          <div class="inline"><small>{{rows.length?start+1:0}}–{{Math.min(start+limit,rows.length)}} / 共 {{rows.length}} {{mode==='list'?'个项目':'个阶段'}}</small><ElButton size="small" @click="first">回到首行</ElButton></div>
         </div>
         <ElTable class="project-scroll" row-key="key" ref="table" :data="rows" :height="214" @scroll="scroll" empty-text="没有匹配的问题，请调整筛选" scrollbar-always-on>
           <ElTableColumn :label="mode==='list'?'项目名称 / 规格':'实际结束'" width="145" fixed><template #default="{row}">
-            <ElButton link type="primary" v-if="mode==='list'" :title="projectLabel(row.project)" @click="switchTo('phase',row.project.code)"><span class="project-name">{{projectLabel(row.project)}}</span></ElButton>
+            <ElButton size="small" link v-if="mode==='list'" :title="projectLabel(row.project)" @click="switchTo('phase',row.project.code)"><span class="project-name">{{projectLabel(row.project)}}</span></ElButton>
             <span v-else>{{(row.project.dates||dates)[row.stage]||'截至当前'}}</span>
           </template></ElTableColumn>
           <ElTableColumn label="阶段" min-width="63" show-overflow-tooltip><template #default="{row}">{{phases(row.project)[row.stage]}}</template></ElTableColumn>
           <ElTableColumn label="目标完成" width="100"><template #default="{row}">{{row.project.targets?.[row.stage]||'—'}}</template></ElTableColumn>
           <ElTableColumn v-for="[key,name] in metrics" :key="key" :label="name" :min-width="key==='urgent'?74:64" align="center">
-            <template #default="{row}"><ElButton link :type="key==='urgent'&&row.urgent.length?'danger':'primary'" @click="key==='urgent'&&row.urgent.length&&mode==='list'?locate(row):show(projectLabel(row.project)+' · '+phases(row.project)[row.stage]+' · '+name,row[key])">{{row[key].length}}</ElButton></template>
+            <template #default="{row}"><ElButton size="small" link :type="key==='urgent'&&row.urgent.length?'warning':'default'" @click="key==='urgent'&&row.urgent.length&&mode==='list'?locate(row):show(projectLabel(row.project)+' · '+phases(row.project)[row.stage]+' · '+name,row[key])">{{row[key].length}}</ElButton></template>
           </ElTableColumn>
           <ElTableColumn v-for="isNew in [true,false]" :key="String(isNew)" align="center" min-width="118" :label="isNew?'阶段新增结案率':'项目累计结案率'">
             <template #default="{row}">
-              <ElButton link type="primary" @click="showRate(row,isNew)">
+              <ElButton size="small" link @click="showRate(row,isNew)">
                 {{isNew?row.doneNew.length:row.closed.length}} / {{isNew?row.fresh.length:row.list.length}}　{{isNew?ratio(row.doneNew.length,row.fresh.length):ratio(row.closed.length,row.list.length)}}
               </ElButton>
             </template>
@@ -190,7 +205,7 @@ watch(rows, list=>{
       </div>
       <div class="q-groups">
         <div class="q-panel" v-for="(dist,index) in [grades,reasons]" :key="index">
-          <div class="q-row"><h2>{{index?'未结责任分布':'未结问题等级'}}</h2><ElButton link @click="show('未结问题',summary.pending)">{{summary.pending.length}} 个</ElButton></div>
+          <div class="q-row"><h2>{{index?'未结责任分布':'未结问题等级'}}</h2><ElButton size="small" @click="show('未结问题',summary.pending)">{{summary.pending.length}} 个</ElButton></div>
           <div class="chart">
             <button v-for="[label,items] in dist" :key="label" @click="show(label+' · 未结',items)">
               <span>{{label}}{{index?'':' 级'}}</span>
@@ -201,7 +216,7 @@ watch(rows, list=>{
           </div>
         </div>
         <div class="q-panel">
-          <div class="q-row"><h2>A 级未结问题</h2><ElButton link type="danger" @click="show('A 级未结',summary.urgent)">{{urgent.length}} 个项目 · {{summary.urgent.length}} 条</ElButton><ElButton link type="primary" @click="details.setScrollTop(0)">回到首项</ElButton></div>
+          <div class="q-row"><h2>A 级未结问题</h2><ElButton size="small" type="warning" plain @click="show('A 级未结',summary.urgent)">{{urgent.length}} 个项目 · {{summary.urgent.length}} 条</ElButton><ElButton size="small" @click="details.setScrollTop(0)">回到首项</ElButton></div>
           <ElScrollbar ref="details" class="urgents" height="176px" always :tabindex="0" role="region" aria-label="按项目浏览 A 级未结问题">
             <div v-for="s in urgent" :key="s.key" :data-code="s.project.code">
               <div class="group-title">{{projectLabel(s.project)}}　{{phases(s.project)[s.stage]}}　{{s.urgent.length}} 条未结</div>
@@ -227,18 +242,21 @@ watch(rows, list=>{
         </ElTable>
       </template>
       <template v-else>
-        <small>共 {{records.length}} 条。结案率明细列出全部分母，已结案行为分子。点击问题查看截至当时的验证记录。</small>
+        <small>共 {{records.length}} 条。结案率明细列出全部分母，已结案行为分子。点击「查看详情」核对截至当时的验证记录。</small>
         <ElTable :data="records.slice((page-1)*7,page*7)" row-key="id">
           <ElTableColumn prop="id" label="编号" width="106"/>
-          <ElTableColumn label="问题描述"><template #default="{row}"><ElButton link type="primary" @click="active=row">{{row.title}}</ElButton></template></ElTableColumn>
+          <ElTableColumn label="问题描述" prop="title" min-width="155"/>
           <ElTableColumn label="最近记录日期" width="125" prop="event.date"/>
           <ElTableColumn label="等级" prop="grade" width="64"/>
           <ElTableColumn label="状态" width="113"><template #default="{row}"><ElTag :type="row.closed?'success':'warning'">{{row.event.recurrence?'复发重开':row.event.status}}</ElTag></template></ElTableColumn>
           <ElTableColumn label="负责人" prop="owner" width="95"/>
+          <ElTableColumn label="操作" fixed="right" width="110"><template #default="{row}">
+            <ElButton size="small" @click="active=row">查看详情</ElButton>
+          </template></ElTableColumn>
         </ElTable>
         <ElPagination :page-size="7" v-model:current-page="page" :total="records.length" layout="prev,pager,next"/>
       </template>
-      <template #footer><ElButton v-if="active" @click="active=null">返回明细</ElButton><ElButton @click="dialog=false">返回看板</ElButton></template>
+      <template #footer><div class="inline board-back"><ElButton @click="dialog=false">‹ 返回看板</ElButton><ElButton v-if="active" @click="active=null">‹ 返回明细</ElButton></div></template>
     </ElDialog>
     <ElDialog class="qe-movable" destroy-on-close title="项目统计口径" v-model="rules" width="550px">
       <p>阶段新增按本阶段首次登记的问题统计，累计按截至该阶段全部问题统计。分子只计在相应时点已验证有效且由项目主负责或协助 QE 确认结案的问题。暂时控制仍为未结。</p>
@@ -260,6 +278,8 @@ watch(rows, list=>{
 .qe-main{padding:12px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .q-panel{background:white;border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .qe .el-button+.el-button{margin-left:0}
+.qe .board-back{justify-content:flex-start}
+.qe :deep(.el-table__row .el-button--small:not(.is-link)){width:88px;height:26px}
 .controls-q{padding:10px 16px}
 .controls-q .el-select{flex:1}
 .extra{margin-top:12px;flex-wrap:wrap}

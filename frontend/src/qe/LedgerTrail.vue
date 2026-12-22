@@ -4,7 +4,7 @@ import {ElButton,ElImage,ElTag} from 'element-plus'
 import ProgressEntry from './ProgressEntry.vue'
 import {allowed,issueNumber,eventLabel} from './model.js'
 
-const props=defineProps(['project','user','group','selected','tones','disabled','readonly'])
+const props=defineProps(['project','user','group','selected','tones','disabled','readonly','notes'])
 defineEmits(['inspect'])
 const progressInput=ref()
 defineExpose({hasInput:()=>!!progressInput.value?.dirty})
@@ -30,7 +30,7 @@ const history=computed(()=>{
       <h2>问题 {{issueNumber(latest)}} · {{readonly?'历次发生对照':'操作履历'}}</h2>
       <small>点击 NO 切换问题</small>
       <span class="qright">当前状态</span><ElTag :type="tones[latest.state]">{{latest.state}}</ElTag>
-      <ElButton link type="primary" :disabled="disabled" @click="$emit('inspect',latest)">措施与图片</ElButton>
+      <ElButton size="small" :disabled="disabled" @click="$emit('inspect',latest)">措施与图片</ElButton>
     </div>
     <div class="qe-trace">
       <article v-for="row in group" :key="row.serial" :class="{chosen:row.serial===active.serial}">
@@ -47,7 +47,7 @@ const history=computed(()=>{
         <b>最新进展</b><span>{{progress.detail}}</span><small>{{progress.author}} · {{progress.date}}</small>
       </article>
     </div>
-    <ProgressEntry ref="progressInput" :disabled="disabled" v-if="!readonly&&!latest.voided&&latest.state!=='已结案'&&allowed(project,user).qe" :issue="latest" :user="user" :project="project"/>
+    <ProgressEntry :notes="notes" ref="progressInput" :disabled="disabled" v-if="!readonly&&!latest.voided&&latest.state!=='已结案'&&allowed(project,user).qe" :issue="latest" :user="user" :project="project"/>
     <details :key="latest.id" class="qe-logs">
       <summary>全部操作记录（{{history.length}}）　{{history[0].event.detail}}</summary>
       <div v-for="({event:e,photos,no,label},n) in history" :key="n" class="log">

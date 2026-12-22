@@ -1,4 +1,5 @@
 <script setup>
+import {confirmRemoval} from './discard'
 import {ref} from 'vue'
 import {ElImage,ElButton,ElMessage} from 'element-plus'
 import {Plus,Close,Refresh} from '@element-plus/icons-vue'
@@ -37,6 +38,11 @@ async function add(files,index=-1){
     if(input.value)input.value.value=''
   }
 }
+async function removeImage(index){
+  if(await confirmRemoval('移除第 '+(index+1)+' 张'+props.label+'图片，保存后生效。','移除图片？','移除图片')){
+    images.value=images.value.filter((_,n)=>n!==index)
+  }
+}
 defineExpose({add})
 </script>
 <template>
@@ -45,7 +51,7 @@ defineExpose({add})
       <ElImage :src="url" fit="cover" :preview-src-list="images" :initial-index="i" preview-teleported hide-on-click-modal :alt="label+'图片 '+(i+1)"/>
       <span v-if="readonly&&images.length>1" class="count">{{images.length}}</span>
       <template v-if="!readonly">
-        <button type="button" class="remove" :disabled="busy" :aria-label="'移除'+label+'图片 '+(i+1)" title="移除图片" @click="images=images.filter((_,n)=>i!==n)"><Close/></button>
+        <button type="button" class="remove" :disabled="busy" :aria-label="'移除'+label+'图片 '+(i+1)" title="移除图片" @click="removeImage(i)"><Close/></button>
         <button type="button" class="replace" :disabled="busy" :aria-label="'更换'+label+'图片 '+(i+1)" title="更换图片" @click="pick(i)"><Refresh/>更换</button>
       </template>
     </span>
