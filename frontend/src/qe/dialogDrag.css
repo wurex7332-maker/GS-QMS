@@ -1,0 +1,37 @@
+/* 使用原组件的尺寸、遮罩和焦点管理。拖动后仅移动当前实例，关闭销毁时清除位置。 */
+.el-dialog.qe-movable {
+  --qe-width:min(96vw,var(--el-dialog-width));
+  --qe-pad:var(--el-dialog-padding-primary);
+  max-width:96vw;
+  max-height:calc(100vh - var(--el-dialog-margin-top) - 4px);
+  display:flex;
+  flex-direction:column;
+  overflow:auto;
+}
+.el-dialog.qe-movable.is-align-center {max-height:96vh}
+.el-dialog.qe-movable > .el-dialog__body {min-height:0;overflow:auto}
+.el-dialog.qe-movable > .el-dialog__footer {flex:none}
+.el-message-box.qe-movable {
+  --qe-width:min(96vw,var(--el-messagebox-width));
+  --qe-pad:var(--el-messagebox-padding-primary);
+}
+.qe-movable:is(.el-dialog,.el-message-box)[data-qe-moved] {
+  --qe-min-height:clamp(226px,40vh,440px);
+  --qe-y:clamp(0px,var(--qe-top),100vh - var(--qe-min-height));
+  position:absolute;
+  margin:0;
+  width:var(--qe-width);
+  left:clamp(0px,var(--qe-left),100vw - var(--qe-width));
+  top:var(--qe-y);
+  max-height:calc(100vh - var(--qe-y));
+  overflow:auto;
+}
+.qe-movable > :is(.el-dialog__header,.el-message-box__header) {
+  margin-top:calc(-1 * var(--qe-pad));
+  padding-top:var(--qe-pad);
+  cursor:grab;
+  touch-action:none;
+}
+.qe-movable :is(.el-dialog__header,.el-message-box__header):active {cursor:grabbing}
+.qe-movable :is(.el-dialog__title,.el-message-box__title span,[data-qe-grip]>h2,[data-qe-grip]>span) {cursor:text}
+.qe-movable [data-qe-grip] .el-tag {cursor:default}

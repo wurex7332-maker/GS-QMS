@@ -213,7 +213,7 @@ watch(rows, list=>{
       </div>
       <small>本机演示 · 按项目内问题编号去重。作废问题暂从作废阶段起排除，保留早期记录。日期筛选按首次登记。</small>
     </div>
-    <ElDialog v-model="dialog" :title="active?active.id+' · '+active.title:title" width="900px">
+    <ElDialog class="qe-movable" destroy-on-close v-model="dialog" :title="active?active.id+' · '+active.title:title" width="900px">
       <template v-if="active">
         <p>{{labels.get(active.project)||active.project}}　·　{{active.models.join(' / ')}}　·　{{active.grade}} 级　·　{{active.type}}　·　{{active.resp}}</p>
         <p>首次发现 {{stageName(active.project,active.first)}}　改善负责人 {{active.owner}}　主负责 QE {{active.lead}}</p>
@@ -240,7 +240,7 @@ watch(rows, list=>{
       </template>
       <template #footer><ElButton v-if="active" @click="active=null">返回明细</ElButton><ElButton @click="dialog=false">返回看板</ElButton></template>
     </ElDialog>
-    <ElDialog title="项目统计口径" v-model="rules" width="550px">
+    <ElDialog class="qe-movable" destroy-on-close title="项目统计口径" v-model="rules" width="550px">
       <p>阶段新增按本阶段首次登记的问题统计，累计按截至该阶段全部问题统计。分子只计在相应时点已验证有效且由项目主负责或协助 QE 确认结案的问题。暂时控制仍为未结。</p>
       <p>按首次登记的模拟日期筛选。项目工程师、主负责 QE 和改善负责人分开筛选。跨阶段复发沿用原编号，曾复发按问题去重。分母为 0 显示 —。</p>
       <p>「跨阶段示例」单独演练问题甲、乙，不计入项目对比。示例均为只读数据，不接入正式业务。</p>

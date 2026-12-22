@@ -1,18 +1,26 @@
 import {asDate,activeActions} from './trial.js'
 import {allowed,actionStart,again,copy,current,follow,fuzzyMatch,issueNumber,register} from './model.js'
-import {ledgerRow} from './ledger.js'
+import {ledgerRow,measureFields} from './ledger.js'
 
 export function cellText(row,key){
   const value=key.startsWith('extra')?row.extra?.[key]:row[key]
   return Array.isArray(value)?value.join(' / '):String(value??'')
 }
 
-export function filterRows(rows,filters,except){
-  const entries=Object.entries(filters).filter(([k])=>k!==except)
-  return rows.filter(r=>entries.every(([k,f])=>{
-    const value=cellText(r,k)
+// 同一行的措施筛选条件必须落在同一条措施上。
+function matchingLines(row,entries,owner){
+  return [row,...(row.otherMeasures||[])].filter(line=>(!owner||line.owner===owner)&&entries.every(([k,f])=>{
+    const value=cellText(measureFields.includes(k)?line:row,k)
     return f.values?f.values.includes(value):fuzzyMatch([value||'（空白）'],f.term)
   }))
+}
+export function filterRows(rows,filters,except,owner){
+  const entries=Object.entries(filters).filter(([k])=>k!==except)
+  return rows.filter(r=>matchingLines(r,entries,owner).length)
+}
+export function filterOptions(rows,filters,key,owner){
+  const entries=Object.entries(filters).filter(([k])=>k!==key)
+  return rows.flatMap(row=>matchingLines(row,entries,owner).map(line=>cellText(measureFields.includes(key)?line:row,key)))
 }
 
 const fields=['title','grade','phase','owner','cause','plan','due','actual','note','verifier','state','part','number','type','resp']

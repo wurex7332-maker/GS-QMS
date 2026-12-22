@@ -3,8 +3,8 @@ import {computed,ref,nextTick,watch} from 'vue'
 import {ElTable,ElTableColumn,ElIcon,ElButton,ElImage,ElInput,ElSelect,ElOption,ElTag,ElAutocomplete,ElDatePicker,ElMessage} from 'element-plus'
 import {Plus,Check,Picture} from '@element-plus/icons-vue'
 import {allowed,actionStart,closureBlock,ownerOptions,responsibilities,testers} from './model.js'
-import {cellText,filterRows,startEdit,saveInline} from './inline.js'
-import {ledgerColumns} from './ledger.js'
+import {cellText,filterOptions,startEdit,saveInline} from './inline.js'
+import {ledgerColumns,measureFields} from './ledger.js'
 import {pendingImages} from './imageFile'
 import PhotoEditor from './PhotoEditor.vue'
 import Pictures from './Pictures.vue'
@@ -14,7 +14,7 @@ import {activeActions,isComplete} from './trial.js'
 import {commit} from './store'
 import LedgerFilter from './LedgerFilter.vue'
 
-const props=defineProps(['project','user','rows','base','columns','tones','resize','selected'])
+const props=defineProps(['project','user','rows','base','columns','tones','resize','selected','ownerFilter'])
 const emit=defineEmits(['inspect','void','sort','pick','saved'])
 const filters=defineModel('filters')
 const draft=defineModel('draft')
@@ -79,16 +79,20 @@ function columnWidth(k,width){
 const choices=computed(()=>({grade:['A','B','C'],phase:props.project.phases.slice(0,props.project.stage+1),
   type:props.project.categories,models:props.project.models,resp:responsibilities}))
 const options=computed(()=>Object.fromEntries(['serial','title',...fields.value.map(c=>c[0]),'state'].map(k=>
-  [k,filterRows(props.base,filters.value,k).map(r=>cellText(r,k))])))
+  [k,filterOptions(props.base,filters.value,k,props.ownerFilter)])))
 function apply(k,value){
   if(value)filters.value[k]=value
   else delete filters.value[k]
 }
-const visible=computed(()=>{
+const mainRows=computed(()=>{
   if(!draft.value||checking.value)return props.rows
   if(draft.value.draftId)return [...props.rows,draft.value]
   return props.rows.flatMap(r=>r.historical||r.id!==draft.value.id?[r]:draft.value.repeat?[r,draft.value]:[draft.value])
 })
+// 补充行只读，保留原发生的编辑、验证、再次发生及作废入口。
+const visible=computed(()=>mainRows.value.flatMap(r=>[r,...(r.otherMeasures||[]).map(a=>({
+  ...a,serial:r.serial,parent:r,historical:r.historical,voided:r.voided
+}))]))
 const source=computed(()=>props.rows.find(r=>!r.historical&&r.id===draft.value?.id))
 const actionCount=computed(()=>source.value?(source.value.actions.lastIndexOf(activeActions(source.value).at(-1))+1-actionStart(source.value)):0)
 const editable=row=>access.value.qe&&!row.historical&&!row.voided&&row.state!=='已结案'
@@ -98,11 +102,11 @@ const suggestions=key=>(text,done)=>{
     key==='owner'?[a.owner]:[a.verifier,a.recordedVerifier,a.reportedVerifier]))].filter(Boolean))]
   done(list.filter(v=>list.includes(text)||v.includes(text)).map(value=>({value})))
 }
-const rowKey=row=>row===draft.value?'edit-'+row.serial:String(row.serial)
+const rowKey=row=>row.parent?row.serial+'-measure-'+row.measureNo:row===draft.value?'edit-'+row.serial:String(row.serial)
 function rowClass({row}){
   if(row===draft.value)return 'qe-writing'
   if(row.voided)return 'qe-voided'
-  return [row.historical?'qe-old':'',props.selected===row.serial?'qe-selected':''].join(' ')
+  return [row.parent?'qe-measure-line':'',row.historical?'qe-old':'',props.selected===row.serial?'qe-selected':''].join(' ')
 }
 watch(()=>draft.value?.draftId,async key=>{
   if(!key)return
@@ -171,16 +175,22 @@ function save(){
     <ElTableColumn prop="serial" width="77" sortable="custom" fixed>
       <template #header><span @click.stop><LedgerFilter label="NO" :values="options.serial" :filter="filters.serial" :disabled="!!draft" @apply="apply('serial',$event)"/></span></template>
       <template #default="{row}">
-        <button class="qtitle qe-no" :disabled="!!draft" :aria-label="'查看 '+row.serial+' 操作履历'" @click="emit('pick',row.serial)">{{String(row.serial).includes('.')?'↳ ':''}}{{row.serial}}</button>
+        <span v-if="row.parent" class="child-no">↳</span>
+        <button v-else class="qtitle qe-no" :disabled="!!draft" :aria-label="'查看 '+row.serial+' 操作履历'" @click="emit('pick',row.serial)">{{String(row.serial).includes('.')?'↳ ':''}}{{row.serial}}</button>
       </template>
     </ElTableColumn>
     <ElTableColumn min-width="158" fixed>
       <template #header><LedgerFilter label="问题点说明" :values="options.title" :filter="filters.title" :disabled="!!draft" @apply="apply('title',$event)"/></template>
       <template #default="{row}">
         <PhotoEditor v-if="row===draft" class="edit-title" label="问题点说明" v-model="draft.title" v-model:images="draft.pictures"/>
-        <div v-else class="qflex qe-description">
+        <div v-else-if="!row.parent" class="qflex qe-description">
           <Pictures readonly label="问题点说明" :model-value="row.pictures||[]"/>
           <button class="qtitle" :disabled="!!draft" :title="editable(row)?'点击编辑问题点说明':'查看操作履历'" @click="editable(row)?edit(row,'title'):emit('pick',row.serial)">{{row.title}}</button>
+        </div>
+        <div v-if="row.parent||row.showMeasures" class="measure-caption">
+          <ElButton link type="primary" size="small" :disabled="!!draft" :aria-label="row.serial+' 查看措施 '+row.measureNo"
+            @click="emit('pick',row.serial);emit('inspect',row.parent||row)">措施 {{row.measureNo}}</ElButton>
+          <span>{{row.measureKind}} · {{row.measureState}}</span>
         </div>
       </template>
     </ElTableColumn>
@@ -198,6 +208,12 @@ function save(){
           <ElInput v-else-if="k.startsWith('extra')" v-model="draft.extra[k]" :aria-label="name" size="small"/>
           <ElInput v-else v-model="draft[k]" :aria-label="name" size="small" type="textarea" :autosize="{minRows:2,maxRows:6}" :placeholder="name"/>
         </div>
+        <div v-else-if="row.parent" class="measure-data">
+          <template v-if="measureFields.includes(k)">
+            {{cellText(row,k)||'—'}}
+            <Pictures v-if="imageFields[k]" readonly :label="name" :model-value="row[imageFields[k]]||[]"/>
+          </template>
+        </div>
         <div v-else class="cell-view">
           <button class="qfield qe-cell" :aria-label="row.serial+' '+name+' '+cellText(row,k)" :disabled="!!draft||!editable(row)" @click="edit(row,k)">
           <ElTag v-if="k==='grade'" size="small" :type="row.grade==='A'?'danger':row.grade==='B'?'warning':'info'">{{row.grade}}</ElTag>
@@ -210,32 +226,41 @@ function save(){
     <ElTableColumn width="137" fixed="right">
       <template #header><LedgerFilter label="结案状态" :values="options.state" :filter="filters.state" :disabled="!!draft" @apply="apply('state',$event)"/></template>
       <template #default="{row}">
-        <span v-if="checking&&row.id===draft.id&&!row.historical" class="verifying">验证中</span>
-        <div v-else-if="row===draft||editable(row)" class="state-cell">
-          <small v-if="row===draft">保存后自动判断</small>
-          <template v-else>
-            <ElTag :type="tones[row.state]" size="small">{{row.state}}</ElTag>
-            <ElButton :disabled="!!draft" type="primary" link :aria-label="row.serial+' '+primary(row)" @click="verify(row)">{{primary(row)}}</ElButton>
-          </template>
-        </div>
-        <ElTag v-else :type="tones[row.state]">{{row.state}}</ElTag>
+        <template v-if="!row.parent">
+          <span v-if="checking&&row.id===draft.id&&!row.historical" class="verifying">验证中</span>
+          <div v-else-if="row===draft||editable(row)" class="state-cell">
+            <small v-if="row===draft">保存后自动判断</small>
+            <template v-else>
+              <ElTag :type="tones[row.state]" size="small">{{row.state}}</ElTag>
+              <ElButton :disabled="!!draft" type="primary" link :aria-label="row.serial+' '+primary(row)" @click="verify(row)">{{primary(row)}}</ElButton>
+            </template>
+          </div>
+          <ElTag v-else :type="tones[row.state]">{{row.state}}</ElTag>
+        </template>
       </template>
     </ElTableColumn>
     <ElTableColumn width="103" fixed="right" label="再次发生">
       <template #default="{row}">
-        <small v-if="row===draft">编辑中</small>
-        <small v-else-if="row.historical">历史</small>
-        <template v-else-if="!row.voided&&access.qe">
-          <ElButton :icon="Plus" type="primary" plain size="small" :disabled="!!draft" :aria-label="row.serial+' 再次发生'" title="同一问题再次发生" @click="edit(row,'cause',true)"/>
-          <ElButton v-if="access.lead" link type="danger" :disabled="!!draft" @click="emit('void',row)">作废</ElButton>
+        <template v-if="!row.parent">
+          <small v-if="row===draft">编辑中</small>
+          <small v-else-if="row.historical">历史</small>
+          <template v-else-if="!row.voided&&access.qe">
+            <ElButton :icon="Plus" type="primary" plain size="small" :disabled="!!draft" :aria-label="row.serial+' 再次发生'" title="同一问题再次发生" @click="edit(row,'cause',true)"/>
+            <ElButton v-if="access.lead" link type="danger" :disabled="!!draft" @click="emit('void',row)">作废</ElButton>
+          </template>
+          <ElButton v-else link @click="emit('inspect',row)">查阅</ElButton>
         </template>
-        <ElButton v-else link @click="emit('inspect',row)">查阅</ElButton>
       </template>
     </ElTableColumn>
   </ElTable>
   </div>
 </template>
 <style scoped>
+.measure-caption{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:#50677e;font-size:12px;line-height:1.5}
+.measure-caption .el-button{font-size:13px;padding:3px 0}
+.measure-data{white-space:pre-wrap;overflow-wrap:anywhere;padding:5px 0}
+.child-no{color:#60768e}
+:deep(.el-table__body tr.qe-measure-line:not(.qe-selected)){--el-table-tr-bg-color:#f7faff}
 .qe-cell{font:inherit;text-align:left;color:inherit;background:transparent;border:none;width:100%;min-height:37px;padding:0}
 .qe-cell:enabled{cursor:text}
 .qe-cell:enabled:hover{background:#edf6ff;box-shadow:inset 0 -1px #60a9f8}

@@ -51,7 +51,7 @@ function save(){
 }
 </script>
 <template>
-  <ElDialog :model-value="true" :title="title" width="550px" align-center :before-close="close" :close-on-click-modal="false" class="schedule-dialog">
+  <ElDialog :model-value="true" :title="title" width="550px" align-center :before-close="close" :close-on-click-modal="false" class="schedule-dialog qe-movable">
     <div class="snapshot">
       <b>{{i.id}}　{{i.title}}</b>
       <p>{{projectLabel(x)}}　/　当前阶段 {{x.phases[x.stage]}}　/　负责人 {{action?.owner||i.owner||'待指定'}}</p>

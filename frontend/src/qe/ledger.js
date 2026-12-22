@@ -1,4 +1,4 @@
-import {completion,activeActions,issueState} from './trial.js'
+import {completion,actionStart,actionResult,issueState} from './trial.js'
 import {issueNumber,register,responsibilities,copy,current,allowed,occurrenceNo,again} from './model.js'
 
 // 字段名与表格、模板、打印共用。旧栏位配置只迁移布局，保留自定义值。
@@ -40,16 +40,33 @@ export function inputHeaders(columns){
   return [...definitions.slice(0,11).map(d=>d[1]),...columns.filter(c=>!c[3]&&!c[4]&&
     (c[0].startsWith('extra')||definitions.slice(11).some(d=>d[0]===c[0]))).map(c=>c[1])]
 }
+// 明细只用于台账显示，措施序号沿用详情中的原始位置，不产生新的发生记录。
+export const measureFields=['cause','plan','owner','due','actual','note','verifier']
+function measureCells(a,no){
+  return {measureNo:String(no).padStart(2,'0'),measureKind:a.kind,measureState:actionResult(a),
+    cause:a.cause,plan:a.plan,owner:a.owner,due:a.due,...completion(a),
+    causeImages:a.causeImages||[],noteImages:a.noteImages||[],images:a.images||[],proofImages:a.proof||[],
+    verifier:a.recordedVerifier||a.verifier||a.reportedVerifier}
+}
+function measures(i,start,end){
+  const list=[]
+  for(let n=end-1;n>=start;n--){
+    const a=i.actions[n]
+    if(a&&!a.disposition)list.push(measureCells(a,n-start+1))
+  }
+  const [latest,...otherMeasures]=list
+  return {...latest,otherMeasures,showMeasures:!!latest&&end-start>1}
+}
 export function ledgerRow(i,p){
-  const e=current(i),a=activeActions(i).at(-1)
+  const e=current(i),cells=measures(i,actionStart(i),i.actions.length)
   return {...i,serial:occurrenceNo(i),phase:p.phases[e.ledgerStage??e.stage],state:issueState(i),
-    cause:a?.cause,plan:a?.plan,due:a?.due,...completion(a||{}),causeImages:a?.causeImages||[],noteImages:a?.noteImages||[],images:a?.images||[],proofImages:a?.proof||[],
-    verifier:i.assignedVerifier||a?.recordedVerifier||a?.verifier||a?.reportedVerifier}
+    ...completion(),causeImages:[],noteImages:[],images:[],proofImages:[],...cells,
+    verifier:i.assignedVerifier||cells.verifier}
 }
 // 只在显示时展开。每一行仍关联原问题，旧表中的子号并不证明发生过复发。
 export function occurrenceRows(i,p){
   const rows=[]
-  let start=0
+  let start=0,from=0
   for(const [index,event] of i.events.entries()){
     if(!index||!again(event))continue
     const previous=i.events[index-1]
@@ -60,7 +77,10 @@ export function occurrenceRows(i,p){
       owner:previous.owner,cause:action?.cause,plan:action?.plan,due:action?.due,
       ...completion(action),verifier:action?.verifier||previous.verified
     }
-    rows.push({...i,...before,...(before.note==null?completion({reportedActual:before.actual}):{}),serial:issueNumber(i,rows.length),historical:true,records:i.events.slice(start,index)})
+    // 旧记录缺少措施边界时沿用原快照，避免把其他发生的措施带入。
+    const cells=from!=null&&event.actionStart!=null?measures(i,from,event.actionStart):{}
+    from=event.actionStart
+    rows.push({...i,...before,...(before.note==null?completion({reportedActual:before.actual}):{}),...cells,serial:issueNumber(i,rows.length),historical:true,records:i.events.slice(start,index)})
     start=index
   }
   rows.push({...ledgerRow(i,p),historical:false,records:i.events.slice(start)})

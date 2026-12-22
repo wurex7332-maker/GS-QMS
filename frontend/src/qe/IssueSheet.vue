@@ -16,6 +16,7 @@ import Pictures from './Pictures.vue'
 
 const props=defineProps(['issue','project','user','intent'])
 const emit=defineEmits(['close'])
+
 const access=computed(()=>allowed(props.project,props.user))
 const event=computed(()=>current(props.issue))
 const closed=computed(()=>event.value.status==='已结案')
@@ -60,12 +61,9 @@ function choose(row,kind){
   rememberForm()
   reveal('.el-table__expanded-cell')
 }
-function handleBlocker(){
+function completeMissingFields(){
   const row=blocker.value||rows.value.find(r=>r.index>=first.value&&!r.a.disposition)
-  if(!row)return edit()
-  if(!blocker.value)return edit(row,'cause')
-  if(isComplete(row.a))openCheck(row)
-  else edit(row,!row.a.plan?'plan':!row.a.owner?'owner':'finished')
+  if(row)edit(row,!blocker.value?'cause':!row.a.plan?'plan':!row.a.owner?'owner':'finished')
 }
 onMounted(()=>{
   if(!authorization.value)return
@@ -155,14 +153,15 @@ function logImages(e){
 }
 </script>
 <template>
-<ElDialog :model-value="true" width="min(1360px,95vw)" top="4vh" :close-on-click-modal="false" :before-close="requestClose" :close-on-press-escape="true" class="qe-detail" @close="emit('close')">
+<ElDialog :model-value="true" width="min(1360px,95vw)" top="4vh" :draggable="false"
+  :close-on-click-modal="false" :before-close="requestClose" :close-on-press-escape="true" class="qe-detail qe-movable" @close="emit('close')">
   <template #header>
-    <div class="qflex">
+    <div class="qflex" data-qe-grip>
       <h2>{{project.code}} · {{occurrenceNo(issue)}}　{{issue.title}}</h2>
       <ElTag>{{state}}</ElTag>
       <Pictures readonly label="问题" :model-value="issue.pictures"/>
     </div>
-    <div class="qflex qdesc">{{projectLabel(project)}}　{{issue.models.join(' / ')}}　{{issue.type}}　{{issue.grade}} 级　{{issue.part}} {{issue.number}}
+    <div class="qflex qdesc" data-qe-grip><span>{{projectLabel(project)}}　{{issue.models.join(' / ')}}　{{issue.type}}　{{issue.grade}} 级　{{issue.part}} {{issue.number}}</span>
       <ElTag size="small">{{project.phases[event.ledgerStage??event.stage]}}</ElTag>
       <span class="qright">登记人 {{issue.createdBy}}　主负责 {{project.lead}}</span>
     </div>
@@ -173,7 +172,7 @@ function logImages(e){
       <div>{{reason||'请核对整项验证结果和依据，确认后问题将结案。'}}<span v-if="blocker&&actions.length>1">　无需继续执行时，使用措施行的「更多」标记替代或取消。</span></div>
     </div>
     <span class="qright">有效控制　<b>{{count}} / {{actions.length}}</b> 条在用措施</span>
-    <ElButton v-if="reason&&!busy&&actions.length" type="primary" plain @click="handleBlocker">{{!actions.length?'新增措施':!blocker?'补充原因':isComplete(blocker.a)?'去验证':'补齐措施'}}</ElButton>
+    <ElButton v-if="reason&&!busy&&actions.length&&(!blocker||!isComplete(blocker.a))" type="primary" plain @click="completeMissingFields">{{blocker?'补齐措施':'补充原因'}}</ElButton>
   </div>
   <div class="qflex qstrip"><h2>原因与改善措施</h2>
     <small>责任类别　{{issue.resp}}</small>

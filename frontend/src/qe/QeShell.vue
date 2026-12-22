@@ -3,6 +3,9 @@ import {ref} from 'vue'
 import {isQeBoard} from '../quality/iqcMenus'
 import ProjectBoard from '../quality/ProjectBoard.vue'
 import QeDesk from './QeDesk.vue'
+import {useQeDialogDrag} from './dialogDrag'
+
+useQeDialogDrag()
 
 defineProps({path:String})
 const desk=ref()

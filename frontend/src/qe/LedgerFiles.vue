@@ -100,8 +100,8 @@ function apply(){
   <ElButton v-if="editable" :icon="Upload" @click="reset();open=true">Excel 导入</ElButton>
   <ElButton :icon="Download" :disabled="busy||!rows.length" @click="download()">下载</ElButton>
   <ElButton :icon="Printer" :disabled="!rows.length" @click="printLedger(project,ledgerTable(rows,columns))">打印</ElButton>
-  <ElDialog v-model="open" title="Excel 导入预览" class="qe-import" top="2vh" :width="sheets.length?'97vw':'760px'" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" destroy-on-close @closed="reset">
-    <template #header><div class="qflex"><h2>Excel 导入预览</h2><span>{{projectLabel(project)}}　/　{{project.phases[project.stage]}}</span><ElTag type="info">单文件上限 50 MB</ElTag></div></template>
+  <ElDialog v-model="open" title="Excel 导入预览" class="qe-import qe-movable" top="2vh" :width="sheets.length?'97vw':'760px'" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" destroy-on-close @closed="reset">
+    <template #header><div class="qflex" data-qe-grip><h2>Excel 导入预览</h2><span>{{projectLabel(project)}}　/　{{project.phases[project.stage]}}</span><ElTag type="info">单文件上限 50 MB</ElTag></div></template>
     <div class="qflex filebar" :class="{dropzone:!sheets.length}" @dragover.prevent @drop.prevent="readFile($event.dataTransfer.files[0])">
       <ElButton type="primary" :plain="!!sheets.length" :icon="Upload" :loading="busy" @click="picker.click()">{{sheets.length?'更换文件':'选择 Excel'}}</ElButton>
       <input ref="picker" type="file" hidden @change="readFile($event.target.files[0])">

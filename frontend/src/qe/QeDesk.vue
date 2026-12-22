@@ -12,7 +12,7 @@ import {seed,roleOf,allowed,testers,engineers,copy,follow,fuzzyMatch,current,tod
 import {nextProjectCode,projectName,projectLabel,projectOptions,phasePlan,applyPlan} from './model'
 import LedgerGrid from './LedgerGrid.vue'
 import LedgerTrail from './LedgerTrail.vue'
-import {filterRows,registerInline} from './inline.js'
+import {filterRows,filterOptions,registerInline} from './inline.js'
 import LedgerFiles from './LedgerFiles.vue'
 import {reservedHeader,ledgerColumns,occurrenceRows} from './ledger.js'
 import IssueSheet from './IssueSheet.vue'
@@ -171,7 +171,7 @@ function inspect(i,mode=''){
   issueId.value=i.id
 }
 function reset(){
-  ElMessageBox.confirm('清除本机 QE 原型的全部修改，恢复模拟项目？IQC 数据不受影响。','重置 QE 演示',{type:'warning',confirmButtonText:'重置',cancelButtonText:'取消'}).then(()=>{
+  ElMessageBox.confirm('清除本机 QE 原型的全部修改，恢复模拟项目？IQC 数据不受影响。','重置 QE 演示',{customClass:'qe-movable',type:'warning',confirmButtonText:'重置',cancelButtonText:'取消'}).then(()=>{
     if(commit(d=>Object.assign(d,seed()))){user.value='林悦';navigate('工作台','RX');columns.value=initialColumns()}
   }).catch(()=>{})
 }
@@ -235,7 +235,7 @@ function saveProject(){
 }
 async function advance(){
   const x=p.value
-  try{await ElMessageBox.confirm('当前还有 '+atStage(x).pending.length+' 个未结问题，可继续跟进。进入 '+x.phases[x.stage+1]+' 后，保留 '+x.phases[x.stage]+' 的问题记录与结案结果。','进入下一阶段',{confirmButtonText:'确认进入',cancelButtonText:'取消'})}catch{return}
+  try{await ElMessageBox.confirm('当前还有 '+atStage(x).pending.length+' 个未结问题，可继续跟进。进入 '+x.phases[x.stage+1]+' 后，保留 '+x.phases[x.stage]+' 的问题记录与结案结果。','进入下一阶段',{customClass:'qe-movable',confirmButtonText:'确认进入',cancelButtonText:'取消'})}catch{return}
   if(commit(d=>{const y=d.projects.find(a=>a.code===x.code);y.dates[y.stage]=today();y.stage++}))clear()
 }
 
@@ -285,15 +285,15 @@ const baseRows=computed(()=>{
     if(!text||String(issueNumber(last))===text)return group
     if(/^\d+(?:\.\d+)?$/.test(text))return matches(last)?[last]:[]
     const rows=group.filter(r=>matches({...r,events:r.records,actions:r.records.map(e=>e.action).filter(Boolean)})||
-      fuzzyMatch([r.title,r.cause,r.plan,r.owner,r.actual,r.due,r.verifier,r.phase,...r.models,...Object.values(r.extra||{})],text))
+      fuzzyMatch([r.title,r.cause,r.plan,r.owner,r.actual,r.due,r.verifier,r.note,...(r.otherMeasures||[]).flatMap(a=>[a.cause,a.plan,a.owner,a.actual,a.due,a.verifier,a.note]),r.phase,...r.models,...Object.values(r.extra||{})],text))
     return rows.length?rows:matches(last)?[last]:[]
-  }).filter(i=>Object.entries(lookup.value).every(([k,v])=>!v||(k==='models'?i.models.includes(v):i[k]===v)))
+  }).filter(i=>Object.entries(lookup.value).every(([k,v])=>!v||(k==='models'?i.models.includes(v):k==='owner'||i[k]===v)))
 })
-const ordered=computed(()=>filterRows(baseRows.value,colFilters.value))
+const ordered=computed(()=>filterRows(baseRows.value,colFilters.value,undefined,lookup.value.owner))
 const focusRow=computed(()=>ordered.value.find(r=>r.serial===selected.value)||ordered.value[0])
 const focusGroup=computed(()=>groups.value.find(g=>g[0].id===focusRow.value?.id))
 const filteredCount=computed(()=>new Set(ordered.value.map(r=>r.id)).size)
-const filterFields=computed(()=>[['phase','阶段',p.value.phases],['models','型号',p.value.models],['type','类别',p.value.categories],['grade','等级',['A','B','C']],['owner','负责人',[...new Set(groups.value.flat().map(i=>i.owner).filter(Boolean))]]])
+const filterFields=computed(()=>[['phase','阶段',p.value.phases],['models','型号',p.value.models],['type','类别',p.value.categories],['grade','等级',['A','B','C']],['owner','负责人',[...new Set(filterOptions(groups.value.flat(),{},'owner').filter(Boolean))]]])
 const chips=computed(()=>{
   const names=Object.fromEntries([['serial','NO'],['title','问题点说明'],...activeColumns.value,['state','结案状态']])
   return Object.entries(colFilters.value).map(([k,f])=>[k,names[k],f.term||f.values.map(v=>v||'（空白）').join('、')])
@@ -304,7 +304,7 @@ function saved(serial){
 }
 async function voidRow(i){
   let reason
-  try{reason=(await ElMessageBox.prompt('原记录及历史将保留。演示暂从当前阶段起排除该问题。','作废问题 '+issueNumber(i),{inputPlaceholder:'填写作废原因',inputPattern:/\S/,inputErrorMessage:'请填写作废原因',confirmButtonText:'确认作废',cancelButtonText:'取消'})).value}catch{return}
+  try{reason=(await ElMessageBox.prompt('原记录及历史将保留。演示暂从当前阶段起排除该问题。','作废问题 '+issueNumber(i),{customClass:'qe-movable',inputPlaceholder:'填写作废原因',inputPattern:/\S/,inputErrorMessage:'请填写作废原因',confirmButtonText:'确认作废',cancelButtonText:'取消'})).value}catch{return}
   if(commit(d=>{const x=d.projects.find(a=>a.code===p.value.code);voidIssue(x,x.issues.find(a=>a.id===i.id),user.value,reason)}))ElMessage.success('已作废，可在「已作废」中回查')
 }
 
@@ -359,7 +359,7 @@ defineExpose({navigate,reset})
     <div><small>GS QMS　/　新产品质量</small><h1>{{view==='工作台'?'QE 工作台':view==='问题台账'?'问题点跟进主表':view}}</h1></div>
     <ElTag v-if="trialLabel" type="warning" effect="dark">{{trialLabel}}</ElTag>
     <template v-if="view==='问题台账'&&p">
-      <ElTag type="info" size="small">S03-R5</ElTag>
+      <ElTag type="info" size="small">S03-R7</ElTag>
       <ElSelect :disabled="!!inlineDraft" aria-label="当前项目" :model-value="p.code" filterable style="width:200px" :title="projectLabel(p)" @change="navigate('问题台账',$event)"><ElOption v-for="x in visible" :key="x.code" :value="x.code" :label="projectLabel(x)"/></ElSelect>
       <ElTag>{{p.phases[p.stage]}}</ElTag>
       <small>{{p.group}}　主负责 {{p.lead}}<span v-if="p.targets?.[p.stage]" class="qtarget">本阶段目标 {{p.targets[p.stage]}}</span></small>
@@ -464,7 +464,7 @@ defineExpose({navigate,reset})
       <ElTag v-for="[k,label,value] in chips" :key="k" :title="value" closable @close="delete colFilters[k]">{{label}} · {{value}}</ElTag>
       <template v-for="[k,label] in filterFields" :key="k"><ElTag v-if="lookup[k]" closable @close="delete lookup[k]">{{label}} · {{lookup[k]}}</ElTag></template>
     </div>
-    <LedgerGrid ref="gridRef" :project="p" :user="user" :rows="ordered" :base="baseRows" :columns="activeColumns"
+    <LedgerGrid ref="gridRef" :project="p" :user="user" :rows="ordered" :base="baseRows" :owner-filter="lookup.owner" :columns="activeColumns"
       :tones="tones" :resize="resize" v-model:filters="colFilters" v-model:draft="inlineDraft" :selected="focusRow?.serial"
       @pick="selected=$event" @saved="saved" @sort="sortDirection=$event" @inspect="inspect" @void="voidRow"/>
 
@@ -491,7 +491,7 @@ defineExpose({navigate,reset})
     </div>
     <div v-if="!inlineDraft" class="qstrip qflex">
       <template v-if="access.qe"><ElButton type="primary" :icon="Plus" @click="create()">新增一行</ElButton><ElSwitch v-model="continuous" active-text="连续新增"/></template>
-      <small>{{filteredCount}} 个问题 · {{ordered.length}} 行</small>
+      <small>{{filteredCount}} 个问题 · {{ordered.length}} 条发生记录</small>
       <small class="qright">{{roleOf(p,user)}}　·　点击描述编辑，右侧 ＋ 记录再次发生，左右滚动查看更多字段</small>
     </div>
     <div class="qstrip qflex" v-for="d in inlineDraft?[]:drafts" :key="d.draftId"><ElTag type="info">草稿</ElTag>{{d.title||'未命名问题'}}<ElButton link type="primary" @click="create('',d)">继续填写</ElButton><ElButton link type="danger" @click="deleteDraft(d.draftId)">删除草稿</ElButton></div>
@@ -501,7 +501,7 @@ defineExpose({navigate,reset})
   <div class="qnote">本机模拟数据　·　仅保存在当前浏览器，请勿录入真实资料。{{view==='问题台账'?'演示暂限主负责 QE 作废，作废阶段起排除统计。':'各状态可与 A 级未结重叠。'}}</div>
   </main>
 
-  <ElDialog :model-value="!!config" title="自定义栏位" width="440px" @close="config=null" destroy-on-close>
+  <ElDialog :model-value="!!config" class="qe-movable" title="自定义栏位" width="440px" @close="config=null" destroy-on-close>
     <template v-if="config">
       <p>拖动调整顺序。移除自定义栏位后保留原值，可恢复。</p>
       <div class="qcolumnlist">
@@ -516,7 +516,7 @@ defineExpose({navigate,reset})
     <template #footer><ElButton @click="config=null">取消</ElButton><ElButton type="primary" @click="saveCols">应用</ElButton></template>
   </ElDialog>
 
-  <ElDialog v-model="showProject" :title="newProject?'建立项目':'项目设置'" width="740px" top="4vh" class="qe-project" destroy-on-close>
+  <ElDialog v-model="showProject" :title="newProject?'建立项目':'项目设置'" width="740px" top="4vh" class="qe-project qe-movable" destroy-on-close>
     <ElForm label-position="top" class="qgrid">
       <ElFormItem label="项目名称"><ElInput v-model="project.name" placeholder="例如 RX 水滴轮" clearable/></ElFormItem>
       <ElFormItem label="规格"><ElAutocomplete v-model="project.spec" :fetch-suggestions="suggestSpec" :debounce="0" clearable placeholder="选择或输入规格" :suffix-icon="ArrowDown"/></ElFormItem>
