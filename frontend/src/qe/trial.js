@@ -59,5 +59,5 @@ export function verificationGroup(i,p){
   return i.event.status==='待验证'?'待验证':i.check!=null?'本阶段安排':''
 }
 export function isComplete(a){
-  return !!(a?.cause?.trim()&&a?.plan?.trim()&&a?.owner?.trim()&&completion(a).actual)
+  return !!(a?.plan?.trim()&&a?.owner?.trim()&&completion(a).actual)
 }

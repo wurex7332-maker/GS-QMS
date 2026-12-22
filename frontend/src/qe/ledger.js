@@ -43,7 +43,7 @@ export function inputHeaders(columns){
 export function ledgerRow(i,p){
   const e=current(i),a=i.actions.length>actionStart(i)?i.actions.at(-1):null
   return {...i,serial:occurrenceNo(i),phase:p.phases[e.ledgerStage??e.stage],state:i.voided?'已作废':e.status,
-    cause:a?.cause,plan:a?.plan,due:a?.due,...completion(a||{}),causeImages:a?.causeImages||[],images:a?.images||[],proofImages:a?.proof||[],
+    cause:a?.cause,plan:a?.plan,due:a?.due,...completion(a||{}),causeImages:a?.causeImages||[],noteImages:a?.noteImages||[],images:a?.images||[],proofImages:a?.proof||[],
     verifier:a?.recordedVerifier??(a?.verifier||a?.reportedVerifier)}
 }
 // 只在显示时展开。每一行仍关联原问题，旧表中的子号并不证明发生过复发。
@@ -84,9 +84,9 @@ export function historyTable(rows,p){
   }
 }
 
-export const photoTargets={pictures:'问题图',causeImages:'原因图',images:'对策图',proofImages:'验证图'}
-const imageColumns={title:'pictures',cause:'causeImages',plan:'images',verifier:'proofImages'}
-const photoLabels={'问题图':'pictures','问题图片':'pictures','问题图示':'pictures','原因图':'causeImages','原因图片':'causeImages','改善图':'images','改善图片':'images','对策图':'images','对策图片':'images','验证图':'proofImages','验证图片':'proofImages'}
+export const photoTargets={pictures:'问题图',causeImages:'原因图',images:'对策图',noteImages:'完成图',proofImages:'验证图'}
+const imageColumns={title:'pictures',cause:'causeImages',plan:'images',note:'noteImages',verifier:'proofImages'}
+const photoLabels={'问题图':'pictures','问题图片':'pictures','问题图示':'pictures','原因图':'causeImages','原因图片':'causeImages','改善图':'images','改善图片':'images','对策图':'images','对策图片':'images','完成图':'noteImages','完成图片':'noteImages','验证图':'proofImages','验证图片':'proofImages'}
 function linkImages(results,map,config){
   const byLine=new Map(results.filter(r=>!r.reason).map(r=>[r.line,r]))
   return (config.images||[]).map((img,index)=>{
@@ -257,11 +257,11 @@ export function insertRows(p,rows,user){
       source:'Excel 第 '+row.line+' 行',imported:copy(v),
       detail:[v.title||form.title,v.cause,v.plan,v.actual,v.note].filter(Boolean).join(' · ')}
     delete e.action
-    if(v.cause||v.plan||v.due||v.actual||v.verifier||v.note||photos.images||photos.causeImages||photos.proofImages){
+    if(v.cause||v.plan||v.due||v.actual||v.verifier||v.note||photos.images||photos.causeImages||photos.noteImages||photos.proofImages){
       const parsed=completion({reportedActual:v.actual})
       const a={kind:'原表',phase:stage,owner:v.owner||'',cause:v.cause||'',plan:v.plan||'',due:v.due||'',
         reportedActual:v.actual||'',reportedVerifier:v.verifier||'',finished:parsed.actual,note:[parsed.note,v.note].filter(Boolean).join('\n'),
-        verifier:'',result:'',images:copy(photos.images||[]),causeImages:copy(photos.causeImages||[]),proof:copy(photos.proofImages||[])}
+        verifier:'',result:'',noteImages:copy(photos.noteImages||[]),images:copy(photos.images||[]),causeImages:copy(photos.causeImages||[]),proof:copy(photos.proofImages||[])}
       issue.actions.push(a)
       e.action=copy(a)
     }

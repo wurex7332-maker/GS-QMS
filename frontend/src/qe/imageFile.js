@@ -1,3 +1,5 @@
+import {ref} from 'vue'
+export const pendingImages=ref(0)
 export async function thumbnail(file){
   const bitmap=await createImageBitmap(file)
   try{

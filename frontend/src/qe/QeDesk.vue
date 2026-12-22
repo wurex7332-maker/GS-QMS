@@ -16,7 +16,7 @@ import {filterRows,registerInline} from './inline.js'
 import LedgerFiles from './LedgerFiles.vue'
 import {reservedHeader,ledgerColumns,occurrenceRows} from './ledger.js'
 import IssueSheet from './IssueSheet.vue'
-import PhotoEditor from './PhotoEditor.vue'
+import {pendingImages} from './imageFile'
 import {lanes,verificationGroup,nextTrial} from './trial.js'
 import './desk.css'
 
@@ -150,11 +150,10 @@ async function arrange(row,kind){
   }))ElMessage.success('已记录'+kind)
 }
 function matches(i){return matchesIssue(i,query.value,(i.project?projectOf(i):p.value)?.phases)}
-const issueId=ref(''),editing=ref(false)
+const issueId=ref('')
 const item=computed(()=>p.value?.issues.find(i=>i.id===issueId.value))
-function inspect(i,add=false){
+function inspect(i){
   if(i.project)code.value=i.project
-  editing.value=add
   issueId.value=i.id
 }
 function reset(){
@@ -295,13 +294,14 @@ async function voidRow(i){
   if(commit(d=>{const x=d.projects.find(a=>a.code===p.value.code);voidIssue(x,x.issues.find(a=>a.id===i.id),user.value,reason)}))ElMessage.success('已作废，可在「已作废」中回查')
 }
 
-const form=computed(()=>inlineDraft.value?.draftId?inlineDraft.value:null),continuous=ref(false),pics=ref()
+const form=computed(()=>inlineDraft.value?.draftId?inlineDraft.value:null),continuous=ref(false),newError=ref('')
 const drafts=computed(()=>db.drafts.filter(d=>d.project===p.value?.code&&d.author===user.value))
 function create(type,draft){
+  newError.value=''
   const x=p.value
   inlineDraft.value={draftId:crypto.randomUUID(),project:x.code,author:user.value,title:'',grade:'B',part:'',number:'',
     type:type||x.categories[0],models:[...x.models],owner:'',resp:'待判定',extra:{},pictures:[],
-    cause:'',plan:'',due:'',actual:'',note:'',verifier:'',causeImages:[],images:[],proofImages:[],state:'待分析',...copy(draft||{}),phase:x.phases[x.stage],serial:x.issues.length+1}
+    cause:'',plan:'',due:'',actual:'',note:'',verifier:'',noteImages:[],causeImages:[],images:[],proofImages:[],state:'待分析',...copy(draft||{}),phase:x.phases[x.stage],serial:x.issues.length+1}
 }
 function save(draft=false){
   const entry=form.value
@@ -309,7 +309,7 @@ function save(draft=false){
     d.drafts=d.drafts.filter(a=>a.draftId!==entry.draftId)
     if(draft)d.drafts.push(copy(entry))
     else registerInline(d.projects.find(x=>x.code===p.value.code),entry,user.value)
-  })
+  },msg=>newError.value=msg)
   if(!ok)return
   ElMessage.success(draft?'已保留草稿':'已登记问题')
   clear()
@@ -340,7 +340,7 @@ defineExpose({navigate,reset})
     <div><small>GS QMS　/　新产品质量</small><h1>{{view==='工作台'?'QE 工作台':view==='问题台账'?'问题点跟进主表':view}}</h1></div>
     <ElTag v-if="trialLabel" type="warning" effect="dark">{{trialLabel}}</ElTag>
     <template v-if="view==='问题台账'&&p">
-      <ElTag type="info" size="small">S03-R3</ElTag>
+      <ElTag type="info" size="small">S03-R4</ElTag>
       <ElSelect :disabled="!!inlineDraft" aria-label="当前项目" :model-value="p.code" filterable style="width:200px" :title="projectLabel(p)" @change="navigate('问题台账',$event)"><ElOption v-for="x in visible" :key="x.code" :value="x.code" :label="projectLabel(x)"/></ElSelect>
       <ElTag>{{p.phases[p.stage]}}</ElTag>
       <small>{{p.group}}　主负责 {{p.lead}}<span v-if="p.targets?.[p.stage]" class="qtarget">本阶段目标 {{p.targets[p.stage]}}</span></small>
@@ -431,7 +431,7 @@ defineExpose({navigate,reset})
     <button v-for="t in tabs.slice(1)" :key="t" class="qtab" :class="{active:status===t}" @click="status=t">{{t}} <b>{{counts[t]}}</b></button>
     <small class="qright">按每个问题最后一次发生的状态统计</small>
   </section>
-  <section class="qledger" @paste="inlineDraft&&pics?.add($event.clipboardData.files)">
+  <section class="qledger">
     <div class="qflex qstrip qfilters" :inert="!!inlineDraft">
       <ElTooltip content="可用空格组合关键词，如 线轮 干涉。输入 1 或 1.1 精确查编号。" placement="top">
         <ElInput :prefix-icon="Search" v-model="query" placeholder="模糊查找，例如 线轮 干涉" clearable/>
@@ -454,17 +454,18 @@ defineExpose({navigate,reset})
       <template v-for="[k,label] in filterFields" :key="k"><ElTag v-if="lookup[k]" closable @close="delete lookup[k]">{{label}} · {{lookup[k]}}</ElTag></template>
     </div>
     <LedgerGrid :project="p" :user="user" :rows="ordered" :base="baseRows" :columns="activeColumns"
-      :photo="photo" :tones="tones" :resize="resize" v-model:filters="colFilters" v-model:draft="inlineDraft" :selected="focusRow?.serial"
+      :tones="tones" :resize="resize" v-model:filters="colFilters" v-model:draft="inlineDraft" :selected="focusRow?.serial"
       @pick="selected=$event" @saved="saved" @sort="sortDirection=$event" @inspect="inspect" @void="voidRow"/>
-    <PhotoEditor v-if="inlineDraft" ref="pics" :entry="inlineDraft"/>
+
     <div v-if="form" class="qe-new">
       <div class="qflex">
         <b>{{form.serial}} · 新增问题</b>
-        <small>{{form.phase}}　{{user}}　保存后自动编号</small>
+        <small v-if="newError" role="alert" class="bad">{{newError}}</small>
+        <small v-else>{{form.phase}}　{{user}}　保存后自动编号 · 框内 ＋、拖入或 Ctrl + V 配图</small>
         <ElSwitch v-model="continuous" active-text="连续新增"/>
         <ElButton class="qright" @click="inlineDraft=null">取消</ElButton>
-        <ElButton @click="save(true)">保存草稿</ElButton>
-        <ElButton type="primary" @click="save()">{{continuous?'保存并继续':'保存问题'}}</ElButton>
+        <ElButton :disabled="!!pendingImages" @click="save(true)">保存草稿</ElButton>
+        <ElButton type="primary" :disabled="!!pendingImages" @click="save()">{{continuous?'保存并继续':'保存问题'}}</ElButton>
       </div>
       <div class="qflex qe-meta">
         <ElSelect aria-label="问题类别" v-model="form.type"><ElOption v-for="v in p.categories" :key="v" :value="v"/></ElSelect>
@@ -484,7 +485,7 @@ defineExpose({navigate,reset})
     </div>
     <div class="qstrip qflex" v-for="d in inlineDraft?[]:drafts" :key="d.draftId"><ElTag type="info">草稿</ElTag>{{d.title||'未命名问题'}}<ElButton link type="primary" @click="create('',d)">继续填写</ElButton><ElButton link type="danger" @click="deleteDraft(d.draftId)">删除草稿</ElButton></div>
   </section>
-  <LedgerTrail v-if="focusGroup&&!form" :group="focusGroup" :project="p" :selected="focusRow.serial" :tones="tones" :disabled="!!inlineDraft" @inspect="inspect"/>
+  <LedgerTrail v-if="focusGroup&&!form" :key="focusGroup[0].id" :user="user" :group="focusGroup" :project="p" :selected="focusRow.serial" :tones="tones" :disabled="!!inlineDraft" @inspect="inspect"/>
   </template>
   <div class="qnote">本机模拟数据　·　仅保存在当前浏览器，请勿录入真实资料。{{view==='问题台账'?'演示暂限主负责 QE 作废，作废阶段起排除统计。':'各状态可与 A 级未结重叠。'}}</div>
   </main>
@@ -536,7 +537,7 @@ defineExpose({navigate,reset})
     </ElForm>
     <template #footer><ElButton @click="showProject=false">取消</ElButton><ElButton type="primary" @click="saveProject">{{newProject?'建立并进入台账':'保存设置'}}</ElButton></template>
   </ElDialog>
-  <IssueSheet v-if="item" :key="issueId" :issue="item" :project="p" :user="user" :editing="editing" :columns="activeColumns" @close="issueId=''"/>
+  <IssueSheet v-if="item" :key="issueId" :issue="item" :project="p" :user="user" @close="issueId=''"/>
 </div>
 </template>
 <style scoped>

@@ -18,13 +18,13 @@ export function filterRows(rows,filters,except){
 const fields=['title','grade','phase','owner','cause','plan','due','actual','note','verifier','state','part','number','type','resp']
 export function snapshot(row){
   const values=Object.fromEntries(fields.map(k=>[k,cellText(row,k)]))
-  return {...values,...Object.fromEntries(['pictures','causeImages','images','proofImages'].map(k=>[k,copy(row[k]||[])])),models:[...row.models],extra:copy(row.extra||{}),serial:row.serial}
+  return {...values,...Object.fromEntries(['pictures','causeImages','images','noteImages','proofImages'].map(k=>[k,copy(row[k]||[])])),models:[...row.models],extra:copy(row.extra||{}),serial:row.serial}
 }
 export function startEdit(p,row,repeat=false){
   if(row.historical)throw Error('历史发生记录只供回查')
   const draft={...snapshot(row),id:row.id,repeat,progress:'',proof:'',result:'待验证',revision:row.events.length}
   if(repeat)Object.assign(draft,{serial:issueNumber(row,row.events.filter(again).length+1),
-    phase:p.phases[p.stage],cause:'',plan:'',due:'',actual:'',note:'',verifier:'',pictures:[],images:[],causeImages:[],proofImages:[],state:'待分析'})
+    phase:p.phases[p.stage],cause:'',plan:'',due:'',actual:'',note:'',verifier:'',pictures:[],images:[],causeImages:[],noteImages:[],proofImages:[],state:'待分析'})
   return draft
 }
 
@@ -34,9 +34,9 @@ export function registerInline(p,d,user){
   const initial=startEdit(p,ledgerRow(i,p))
   const keys=['cause','plan','due','actual','note','verifier','state','progress','result','proof']
   for(const key of keys)initial[key]=d[key]??initial[key]
-  for(const key of ['causeImages','images','proofImages'])initial[key]=copy(d[key]||[])
+  for(const key of ['causeImages','images','noteImages','proofImages'])initial[key]=copy(d[key]||[])
   if(initial.state==='已结案')throw Error('请先登记问题，再验证结案')
-  if(initial.images.length||initial.causeImages.length||initial.proofImages.length||initial.state!=='待分析'||initial.result!=='待验证'||keys.some(k=>!['state','result'].includes(k)&&initial[k]))
+  if(initial.images.length||initial.noteImages.length||initial.causeImages.length||initial.proofImages.length||initial.state!=='待分析'||initial.result!=='待验证'||keys.some(k=>!['state','result'].includes(k)&&initial[k]))
     saveInline(p,i,user,initial)
   return i
 }
@@ -70,13 +70,13 @@ export function saveInline(p,i,user,d){
   const old=i.actions[index]
   const priorProof=old?.proof
   const changed=['cause','plan','due','actual','note','verifier','owner'].some(k=>d[k]!==before[k])
-  const photoChange=['causeImages','images','proofImages'].some(k=>JSON.stringify(d[k])!==JSON.stringify(before[k]))
+  const photoChange=['causeImages','images','noteImages','proofImages'].some(k=>JSON.stringify(d[k])!==JSON.stringify(before[k]))
   const update=d.repeat||changed||photoChange
   const supplied=['cause','plan','actual','note','due','verifier'].some(k=>d[k]?.trim())
   if(update&&(old||supplied||photoChange)){
     const a={kind:'永久',images:[],proof:[],finished:'',...old,cause:d.cause,plan:d.plan,
       due:d.due||'',owner:d.owner,recordedVerifier:d.verifier.trim()}
-    Object.assign(a,{note:d.note||'',finished:asDate(d.actual),images:copy(d.images),causeImages:copy(d.causeImages)})
+    Object.assign(a,{note:d.note||'',finished:asDate(d.actual),images:copy(d.images),noteImages:copy(d.noteImages||[]),causeImages:copy(d.causeImages)})
     record({kind:'措施',index,action:a,detail:'',resp:d.resp,inlineActual:d.actual||''})
     i.actions.at(-1).proof=copy(d.proofImages)
     current(i).action.proof=copy(d.proofImages)
@@ -92,7 +92,7 @@ export function saveInline(p,i,user,d){
   }
   if(verifying){
     const n=i.actions.length-1,a=i.actions[n]
-    if(n<actionStart(i)||!a.cause.trim()||!a.plan.trim()||!a.owner)throw Error('请先补齐原因、对策及负责人')
+    if(n<actionStart(i)||!a.plan.trim()||!a.owner)throw Error('请先填写改善措施及负责人')
     // 手填的是业务记录。验证由当前 QE 执行，原表的完成说明和姓名不会自动产生签核。
     a.recordedVerifier=d.verifier.trim()
     record({kind:'验证',index:n,result:d.result,detail:d.proof,pictures:copy(d.proofImages)})

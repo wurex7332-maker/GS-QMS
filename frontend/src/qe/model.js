@@ -93,7 +93,7 @@ export function matchesIssue(issue,query,phases=[]){
         (issue.events[Number(follow)]&&!issue.events[Number(follow)].inlineVersion))))) ||
       issue.number===text
   }
-  const actions=issue.actions.flatMap(a=>[a.owner,a.cause,a.plan,a.due,a.finished,a.note,a.reportedActual,a.verifier,a.reportedVerifier,a.recordedVerifier])
+  const actions=issue.actions.flatMap(a=>[a.owner,a.cause,a.plan,a.due,a.finished,a.note,a.evidence,a.reportedActual,a.verifier,a.reportedVerifier,a.recordedVerifier])
   const history=issue.events.flatMap(e=>[e.detail,e.author,e.verified,phases[e.stage],e.before?.title,e.before?.plan,e.before?.cause])
   return fuzzyMatch([issue.id,issue.title,issue.part,issue.number,issue.owner,issue.project,
     issue.type,issue.grade,issue.resp,issue.state||current(issue).status,...issue.models,
@@ -173,6 +173,43 @@ export function register(p,form,user){
   return i
 }
 
+export function clearCause(actions){
+  return actions.some(a=>{
+    const cause=a.cause?.trim()
+    return cause&&!/^(?:待分析|待确认|待查|待定|未知|不明|未查明|暂无|无|[-—/]+|N\/?A)$/i.test(cause)
+  })
+}
+export function closureBlock(i){
+  const actions=i.actions.slice(actionStart(i))
+  if(!actions.length)return '请先添加改善措施并验证'
+  const pending=actions.filter(a=>!isComplete(a)||!a.result||!a.verifier)
+  if(pending.length)return '还有 '+pending.length+' 条措施未验证，请逐条完成验证'
+  if(!clearCause(actions))return '结案前请至少填写一条明确的原因分析'
+  const last=i.events.findLast(v=>again(v)||v.kind==='验证'||v.kind==='措施')
+  if(last?.kind!=='验证'||last.control!=='有效控制'||!last.verified||!last.detail?.trim()||
+    current(i).status!=='待验证'||!actions.some(a=>a.result==='有效控制'))
+    return '请先验证改善有效，暂时控制或改善无效不能结案'
+  return ''
+}
+
+// 在同一个 commit 副本中保存。验证人可代填，签核人始终取当前身份。
+export function saveVerification(p,i,user,index,form,close=false){
+  if(!form.verifier?.trim())throw Error('请填写验证人')
+  if(close){
+    const actions=i.actions.slice(actionStart(i))
+    if(actions.length!==1)throw Error('多条措施请逐条验证后综合确认')
+    if(form.result!=='有效控制')throw Error('验证有效后才能确认结案')
+    if(!clearCause(actions))throw Error('结案前请至少填写一条明确的原因分析')
+  }
+  follow(p,i,user,{...form,kind:'验证',index})
+  if(close)follow(p,i,user,{kind:'结案',detail:form.detail})
+}
+
+export function recordProgress(p,i,user,detail,pictures,check=null){
+  if(!detail.trim()&&!pictures.length)throw Error('请填写进展或添加图片')
+  follow(p,i,user,{kind:'跟进',status:current(i).status,detail:detail.trim()||'补充进展图片',progress:true,pictures,check})
+}
+
 export function follow(p,i,user,form){
   const role=allowed(p,user)
   if(i.voided)throw Error('已作废的问题仅供回查')
@@ -183,13 +220,13 @@ export function follow(p,i,user,form){
     (index>=0?i.actions[index].owner===user:i.owner===user)))throw Error('没有该项操作权限')
   if(closed && !['复发','复查','取消安排'].includes(kind))throw Error('已结案问题可安排复查或确认复发')
   if(!closed && ['复发','复查'].includes(kind))throw Error('问题尚未结案')
-  const e={stage:p.stage,date:today(),author:user,kind,detail:detail.trim(),pictures:form.pictures||[],status:prev.status,inlineVersion:1}
+  const e={stage:p.stage,date:today(),time:new Date().toTimeString().slice(0,5),author:user,kind,detail:detail.trim(),pictures:form.pictures||[],status:prev.status,inlineVersion:1}
   if(index>=0 && index<actionStart(i))throw Error('上次发生的措施只供回查')
   if(kind==='措施'){
     const inline=role.qe && typeof form.inlineActual==='string'
-    if(!inline&&(!action.plan.trim()||!action.cause.trim()||!action.owner))throw Error('请填写原因、对策和负责人')
+    if(!inline&&!action.plan?.trim())throw Error('请填写改善措施')
     if(action.finished&&!asDate(action.finished))throw Error('请选择有效的实际完成日期')
-    const a={...copy(action),phase:p.stage,result:'',verifier:'',proof:[]}
+    const a={...copy(action),phase:p.stage,result:'',verifier:'',proof:[],evidence:''}
     // 更新后的措施按本次填写展示，导入原文仍留在原阶段事件。
     delete a.reportedActual
     delete a.reportedVerifier
@@ -205,11 +242,14 @@ export function follow(p,i,user,form){
     e.action=copy(a)
   }else if(kind==='验证'){
     const a=i.actions[index]
-    if(!isComplete(a))throw Error('请补齐原因、对策、负责人和实际完成日期')
+    if(!isComplete(a))throw Error('请补齐改善措施、负责人和实际完成日期')
     if(!['有效控制','暂时控制','无效'].includes(form.result)||!e.detail)throw Error('请选择验证结果并填写验证依据')
     a.result=form.result
     if(a.proof?.length)e.priorProof=copy(a.proof)
     a.verifier=user
+    a.evidence=e.detail
+    if(form.verifier)a.recordedVerifier=form.verifier.trim()
+    e.actionIndex=index
     a.proof=e.pictures
     e.verified=user
     e.control=form.result
@@ -218,10 +258,10 @@ export function follow(p,i,user,form){
     e.action=copy(a)
   }else if(kind==='结案'){
     if(!role.qe)throw Error('仅项目主负责或协助 QE 可以结案')
-    const evidence=i.events.findLast(v=>again(v)||v.kind==='验证'||v.kind==='措施')
-    if(evidence?.kind!=='验证'||evidence.control!=='有效控制'||!evidence.verified||!evidence.detail?.trim()||
-      prev.status!=='待验证'||!i.actions.slice(actionStart(i)).some(a=>a.result==='有效控制'&&isComplete(a))||!e.detail)
-      throw Error('请先验证改善有效，并填写结案依据')
+    const blocked=closureBlock(i)
+    if(blocked)throw Error(blocked)
+    if(!e.detail)throw Error('请填写结案依据')
+    const evidence=i.events.findLast(v=>v.kind==='验证')
     e.status='已结案'
     e.verified=evidence.verified
     e.confirmed=user
@@ -248,6 +288,7 @@ export function follow(p,i,user,form){
     }else i.deferred=kind==='暂缓验证'?e.detail:''
   }else if(kind==='跟进'){
     if(!e.detail)throw Error('请填写跟进内容')
+    if(form.progress)e.progress=true
     e.status=form.status
     if(!['待分析','改善中','待验证','暂时控制'].includes(e.status))throw Error('请选择跟进状态')
     if(form.resp)i.resp=form.resp

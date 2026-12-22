@@ -1,15 +1,17 @@
 <script setup>
 import {computed} from 'vue'
 import {ElButton,ElImage,ElTag} from 'element-plus'
-import {issueNumber,eventLabel} from './model.js'
+import ProgressEntry from './ProgressEntry.vue'
+import {allowed,issueNumber,eventLabel} from './model.js'
 
-const props=defineProps(['project','group','selected','tones','disabled'])
+const props=defineProps(['project','user','group','selected','tones','disabled'])
 defineEmits(['inspect'])
 const latest=computed(()=>props.group.at(-1))
 const active=computed(()=>props.group.find(r=>r.serial===props.selected)||latest.value)
+const progress=computed(()=>latest.value.records.findLast(e=>e.progress))
 const evidence=computed(()=>latest.value.records.findLast(e=>e.kind==='验证'||e.verified))
 function relatedPictures(e){
-  return [...new Set([...(e.pictures||[]),...(e.action?.causeImages||[]),...(e.action?.images||[]),...(e.action?.proof||[]),
+  return [...new Set([...(e.pictures||[]),...(e.action?.causeImages||[]),...(e.action?.images||[]),...(e.action?.proof||[]),...(e.action?.noteImages||[]),...(e.priorAction?.noteImages||[]),
     ...(e.priorAction?.causeImages||[]),...(e.priorAction?.images||[]),...(e.priorAction?.proof||[]),...(e.priorProof||[])])]
 }
 const history=computed(()=>{
@@ -39,19 +41,23 @@ const history=computed(()=>{
         <span>{{evidence?.detail||'暂无验证依据'}}</span>
         <small>{{evidence?.verified||latest.verifier||'待指定验证人'}}</small>
       </article>
+      <article v-if="progress" class="recent">
+        <b>最新进展</b><span>{{progress.detail}}</span><small>{{progress.author}} · {{progress.date}}</small>
+      </article>
     </div>
+    <ProgressEntry :disabled="disabled" v-if="!latest.voided&&latest.state!=='已结案'&&allowed(project,user).qe" :issue="latest" :user="user" :project="project"/>
     <details :key="latest.id" class="qe-logs">
       <summary>全部操作记录（{{history.length}}）　{{history[0].event.detail}}</summary>
       <div v-for="({event:e,photos,no,label},n) in history" :key="n" class="log">
         <b>{{no}}　{{e.kind||(!n&&history.length===1?'登记':'阶段记录')}}</b>
-        <small>{{e.date}} · {{project.phases[e.stage]}} · {{e.author||e.verified||latest.createdBy}}</small>
+        <small>{{e.date}} {{e.time||''}} · {{project.phases[e.stage]}} · {{e.author||e.verified||latest.createdBy}}</small>
         <div>
           {{e.detail}}
           <small v-if="String(label).startsWith('旧履历')">{{label}}</small>
           <small v-if="e.before">修改前　{{e.before.serial}} · {{e.before.phase}} · {{e.before.title}} · {{e.before.cause||'—'}} · {{e.before.plan||'—'}} · {{e.before.state}}</small>
           <small v-if="e.imported">{{e.source}}　原表 NO {{e.imported.no||'—'}}　实际完成 {{e.imported.actual||'—'}}　验证人 {{e.imported.verifier||'—'}}</small>
           <div v-if="e.before" class="before-images">
-            <template v-for="[field,label] in [['pictures','问题图'],['causeImages','原因图'],['images','对策图'],['proofImages','验证图']]" :key="field">
+            <template v-for="[field,label] in [['pictures','问题图'],['causeImages','原因图'],['images','对策图'],['noteImages','完成图'],['proofImages','验证图']]" :key="field">
               <span v-if="e.before[field]?.length">{{label}}
                 <ElImage v-for="(url,k) in e.before[field]" :key="k" class="qthumb" :src="url" :preview-src-list="e.before[field]" :initial-index="k" preview-teleported fit="cover"/>
               </span>
