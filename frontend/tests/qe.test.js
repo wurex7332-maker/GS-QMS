@@ -88,6 +88,8 @@ test('多次跟进与逐条验证，协助 QE 可结案，复发后旧证据不�
   follow(p,i,assistant,act('验证','复测 30 件无异常',{index:1,result:'有效控制',pictures:['verified']}))
   assert.throws(()=>follow(p,i,p.engineer,act('结案','无权确认')))
   assert.throws(()=>follow(p,i,assistant,act('结案','')))
+  assert.throws(()=>follow(p,i,assistant,act('结案','确认有效')),/01/)
+  follow(p,i,assistant,act('替代措施','已切换至永久方案',{index:0,replacement:1}))
   follow(p,i,assistant,act('结案','确认有效'))
   assert.equal(current(i).confirmed,assistant)
   const n=atStage(p).closed.length

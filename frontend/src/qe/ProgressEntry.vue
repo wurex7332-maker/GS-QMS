@@ -1,5 +1,5 @@
 <script setup>
-import {ref} from 'vue'
+import {ref,computed} from 'vue'
 import {ElButton,ElMessage,ElSelect,ElOption} from 'element-plus'
 import {recordProgress,copy} from './model.js'
 import {commit} from './store'
@@ -8,6 +8,7 @@ import PhotoEditor from './PhotoEditor.vue'
 const props=defineProps({issue:Object,project:Object,user:String,disabled:Boolean,schedule:Boolean})
 const check=ref(null)
 const detail=ref(''),photos=ref([]),error=ref('')
+defineExpose({dirty:computed(()=>!!(detail.value||photos.value.length||check.value!=null))})
 function save(){
   error.value=''
   const ok=commit(db=>{

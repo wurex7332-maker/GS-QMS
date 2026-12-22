@@ -15,7 +15,9 @@ test('2C 协助 QE 有效签核，主表与看板一致，日期与依据缺失�
   for(const bad of [{actual:'',note:'完成'},{actual:'2026-02-30'},{proof:' '},{result:'暂时控制'}]){
     assert.throws(()=>saveInline(p,copy(original),p.assist[0],{...draft,...bad}))
   }
-  saveInline(p,original,p.assist[0],draft)
+  assert.throws(()=>saveInline(p,copy(original),p.assist[0],draft),/01/)
+  follow(p,original,p.assist[0],{kind:'替代措施',index:0,replacement:1,detail:'临时措施由永久措施替代'})
+  saveInline(p,original,p.assist[0],{...startEdit(p,ledgerRow(original,p)),...close})
   assert.equal(current(original).confirmed,p.assist[0])
   assert.equal(atStage(p).closed.length,4)
   assert.throws(()=>follow(p,original,p.lead,{kind:'跟进',status:'改善中',detail:'篡改'}))
@@ -46,10 +48,10 @@ test('验证暂缓与取消留痕，取消复查不撤销结案',()=>{
   const p=seed().projects[0],i=p.issues[0],done=p.issues[2]
   const group=item=>verificationGroup(atStage(p).list.find(x=>x.id===item.id),p)
   const event=(i,kind,check)=>follow(p,i,p.assist[0],{kind,detail:'模拟原因',check})
-  event(i,'暂缓验证')
-  assert.equal(group(i),'暂不具备条件')
+  follow(p,i,p.lead,{kind:'延期验证',detail:'等样件',verifier:p.lead,resumeOn:'2099-01-01'})
+  assert.equal(group(i),'延期验证')
   event(i,'恢复验证')
-  assert.equal(group(i),'待验证')
+  assert.equal(group(i),'当前待验证')
   event(done,'复查',3)
   assert.equal(group(done),'已结案待复查')
   assert.throws(()=>follow(p,done,p.lead,{kind:'取消安排',detail:''}))

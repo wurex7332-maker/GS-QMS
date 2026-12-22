@@ -1,4 +1,4 @@
-import {asDate} from './trial.js'
+import {asDate,activeActions} from './trial.js'
 import {allowed,actionStart,again,copy,current,follow,fuzzyMatch,issueNumber,register} from './model.js'
 import {ledgerRow} from './ledger.js'
 
@@ -66,7 +66,7 @@ export function saveInline(p,i,user,d){
   if(d.repeat){
     record({kind:before.state==='已结案'?'复发':'再次发生',detail:d.cause})
   }
-  const index=i.actions.length>actionStart(i)?i.actions.length-1:-1
+  const index=i.actions.lastIndexOf(activeActions(i).at(-1))
   const old=i.actions[index]
   const priorProof=old?.proof
   const changed=['cause','plan','due','actual','note','verifier','owner'].some(k=>d[k]!==before[k])
@@ -78,7 +78,7 @@ export function saveInline(p,i,user,d){
       due:d.due||'',owner:d.owner,recordedVerifier:d.verifier.trim()}
     Object.assign(a,{note:d.note||'',finished:asDate(d.actual),images:copy(d.images),noteImages:copy(d.noteImages||[]),causeImages:copy(d.causeImages)})
     record({kind:'措施',index,action:a,detail:'',resp:d.resp,inlineActual:d.actual||''})
-    i.actions.at(-1).proof=copy(d.proofImages)
+    i.actions[index<0?i.actions.length-1:index].proof=copy(d.proofImages)
     current(i).action.proof=copy(d.proofImages)
   }
   for(const k of ['grade','owner','type','resp','models','part','number','extra','pictures'])i[k]=copy(d[k])
@@ -86,12 +86,12 @@ export function saveInline(p,i,user,d){
   const progress=d.progress.trim()
   const modified=Object.keys(before).some(k=>JSON.stringify(before[k])!==JSON.stringify(d[k]))
   if(!d.repeat&&!modified&&!progress&&!verifying)throw Error('请先修改本行或补充进展')
-  if(progress||(!verifying&&!closing&&(current(i).status!==d.state||i.events.length===first))){
-    record({kind:'跟进',status:closing||verifying?current(i).status:d.state,
-      detail:progress||'主表编辑 · '+d.title+' · '+d.state})
+  if(progress||(!verifying&&!closing&&i.events.length===first)){
+    record({kind:'跟进',status:current(i).status,
+      detail:progress||'主表编辑 · '+d.title})
   }
   if(verifying){
-    const n=i.actions.length-1,a=i.actions[n]
+    const n=i.actions.lastIndexOf(activeActions(i).at(-1)),a=i.actions[n]
     if(n<actionStart(i)||!a.plan.trim()||!a.owner)throw Error('请先填写改善措施及负责人')
     // 手填的是业务记录。验证由当前 QE 执行，原表的完成说明和姓名不会自动产生签核。
     a.recordedVerifier=d.verifier.trim()

@@ -1,3 +1,4 @@
+import {issueState} from '../qe/trial.js'
 // 按项目生成独立演示问题。每个阶段只读取当时的验证与确认事实。
 export const stages=['FOT','TR','TR2','SS']
 export const dates=['2026-09-10','2026-10-12','2026-11-18','2026-12-19']
@@ -85,7 +86,9 @@ export function atStage(p,stage=p.stage,filter={}){
     const events=issue.events.filter(e=>e.stage<=stage)
     const last=events.at(-1)
     if (!last)continue
-    const event=last.stage===stage?last:{...last,stage}
+    // 历史阶段沿用当时事件，不以当前措施回算。
+    const event={...last,stage}
+    if(stage===p.stage&&issue.actions&&!issue.voided)event.status=issueState(issue)
     const firstDate=events[0].date
     if(filter.range && (firstDate<filter.range[0]||firstDate>filter.range[1]))continue
     if(filter.model&&!issue.models.includes(filter.model))continue

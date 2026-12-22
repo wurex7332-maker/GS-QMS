@@ -50,14 +50,57 @@ export function completion(action={}){
   const note=action.note??(raw&&!asDate(raw)?raw:!actual?action.finished||'':'')
   return {actual,note}
 }
-export function verificationGroup(i,p){
-  if(i.closed)return i.check==null?'':'已结案待复查'
-  if(i.deferred)return '暂不具备条件'
-  if(i.check!=null&&i.check>p.stage)return '后续阶段验证'
-  const last=i.events.findLast(e=>e.occurrence||e.recurrence||e.kind==='措施'||e.kind==='验证')
-  if(last?.control==='无效')return '验证无效待改善'
-  return i.event.status==='待验证'?'待验证':i.check!=null?'本阶段安排':''
-}
 export function isComplete(a){
   return !!(a?.plan?.trim()&&a?.owner?.trim()&&completion(a).actual)
+}
+export const actionStart=i=>i.events.findLast(e=>e.actionStart!=null)?.actionStart??0
+export const activeActions=i=>i.actions.slice(actionStart(i)).filter(a=>!a.disposition)
+export const actionNumber=(i,index)=>String(index-actionStart(i)+1).padStart(2,'0')
+export const queues=['当前待验证','延期验证','后续阶段验证','待确认结案','已结案待复查']
+export function clearCause(actions){
+  return actions.some(a=>{
+    const cause=a.cause?.trim()
+    return cause&&!/^(?:待分析|待确认|待查|待定|未知|不明|未查明|暂无|无|[-—/]+|N\/?A)$/i.test(cause)
+  })
+}
+export function effective(a){
+  return isComplete(a)&&a.result==='有效控制'&&!!a.verifier&&!!a.evidence?.trim()
+}
+export function actionResult(a){
+  if(a.disposition)return a.disposition.type
+  if(!a.plan?.trim())return '待补措施'
+  if(!isComplete(a))return '待实施'
+  if(a.result==='无效')return '改善无效'
+  if(a.result==='暂时控制')return '暂时控制'
+  return effective(a)?'有效控制':'待验证'
+}
+// 仅从本次发生的在用措施汇总，最后一笔验证不代表整项结论。
+export function pendingState(i){
+  const actions=activeActions(i)
+  if(!actions.some(a=>a.plan?.trim()))return '待分析'
+  if(actions.some(a=>actionResult(a)==='待验证'))return '待验证'
+  if(actions.some(a=>!isComplete(a)||a.result==='无效'))return '改善中'
+  if(actions.some(a=>a.result==='暂时控制'))return '暂时控制'
+  return clearCause(actions)?'待结案':'待分析'
+}
+export function issueState(i){
+  if(i.voided)return '已作废'
+  const state=i.events.at(-1).status
+  if(state==='已结案'||!i.actions)return state
+  return pendingState(i)
+}
+export function localDay(d=new Date()){
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+}
+export function verificationGroup(i,p,day=localDay()){
+  const state=issueState(i)
+  if(state==='已作废')return ''
+  if(state==='已结案')return i.check==null?'':'已结案待复查'
+  if(state==='待结案')return '待确认结案'
+  if(i.deferred&&(!i.resumeOn||day<i.resumeOn))return '延期验证'
+  if(i.check!=null&&i.check>p.stage)return '后续阶段验证'
+  // 旧样本的暂时控制有默认阶段标记，只有明确预约的才进入到期待办。
+  const planned=i.resumeOn||(i.check!=null&&i.events.some(e=>e.check===i.check))
+  if(state==='待验证'||(planned&&activeActions(i).some(a=>isComplete(a)&&!effective(a))))return '当前待验证'
+  return ''
 }

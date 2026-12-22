@@ -37,7 +37,7 @@ function selectGroup(value){
 function options(k){
   if(k==='stage') return [...new Set(projects.value.flatMap(p=>phases(p).slice(0,p.stage+1)))]
   if(k==='model')return [...new Set(projects.value.flatMap(p=>p.models))]
-  if(k==='status')return ['待分析','改善中','待验证','暂时控制','已结案']
+  if(k==='status')return ['待分析','改善中','待验证','暂时控制','待结案','已结案']
   const values=projects.value.flatMap(p=>p[k]?[p[k]]:p.issues.map(i=>i[k]))
   return [...new Set(values.filter(Boolean))]
 }

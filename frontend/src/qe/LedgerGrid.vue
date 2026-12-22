@@ -9,7 +9,8 @@ import {pendingImages} from './imageFile'
 import PhotoEditor from './PhotoEditor.vue'
 import Pictures from './Pictures.vue'
 import VerificationPanel from './VerificationPanel.vue'
-import {isComplete} from './trial.js'
+import {discardChanges} from './discard'
+import {activeActions,isComplete} from './trial.js'
 import {commit} from './store'
 import LedgerFilter from './LedgerFilter.vue'
 
@@ -21,10 +22,23 @@ const table=ref(),error=ref('')
 const imageFields={cause:'causeImages',plan:'images',note:'noteImages'}
 const checking=computed(()=>draft.value?.mode==='verify')
 const expanded=computed(()=>draft.value&&!draft.value.draftId?[checking.value?String(draft.value.serial):'edit-'+draft.value.serial]:[])
+const review=ref()
+let before=''
+function hasInput(){
+  return !!draft.value&&(checking.value?!!review.value?.dirty:JSON.stringify(draft.value)!==before)
+}
+defineExpose({hasInput})
+async function cancelInline(){
+  if(await discardChanges(hasInput()||pendingImages.value))draft.value=null
+}
+function primary(row){
+  if(!closureBlock(row))return '结案'
+  return ['待分析','改善中'].includes(row.state)?'处理':'验证'
+}
 function verify(r){
   if(draft.value||!editable(r))return
   emit('pick',r.serial)
-  if(r.actions.length-actionStart(r)!==1||!isComplete(r.actions.at(-1))){
+  if(r.actions.length-actionStart(r)!==1||!isComplete(activeActions(r)[0])){
     emit('inspect',r)
     return
   }
@@ -61,7 +75,7 @@ function columnWidth(k,width){
   const min=width===defaults[k]&&compact[k]?compact[k]:width
   return Math.max(min,draft.value&&!checking.value?(['actual','due'].includes(k)?149:86):0)
 }
-const states=['待分析','改善中','待验证','暂时控制']
+
 const choices=computed(()=>({grade:['A','B','C'],phase:props.project.phases.slice(0,props.project.stage+1),
   type:props.project.categories,models:props.project.models,resp:responsibilities}))
 const options=computed(()=>Object.fromEntries(['serial','title',...fields.value.map(c=>c[0]),'state'].map(k=>
@@ -76,7 +90,7 @@ const visible=computed(()=>{
   return props.rows.flatMap(r=>r.historical||r.id!==draft.value.id?[r]:draft.value.repeat?[r,draft.value]:[draft.value])
 })
 const source=computed(()=>props.rows.find(r=>!r.historical&&r.id===draft.value?.id))
-const actionCount=computed(()=>source.value?source.value.actions.length-actionStart(source.value):0)
+const actionCount=computed(()=>source.value?(source.value.actions.lastIndexOf(activeActions(source.value).at(-1))+1-actionStart(source.value)):0)
 const editable=row=>access.value.qe&&!row.historical&&!row.voided&&row.state!=='已结案'
 const suggestions=key=>(text,done)=>{
   const names=key==='owner'?ownerOptions(props.project):testers
@@ -106,11 +120,11 @@ function reveal(field){
   const wrap=cell.closest('.el-scrollbar__wrap')
   if(wrap && left && right)wrap.scrollLeft+=Math.max(0,box.right-right)+Math.min(0,box.left-left)
 }
-async function edit(r,key,repeat=false,state){
+async function edit(r,key,repeat=false){
   if(draft.value||(!repeat&&!editable(r)))return
   emit('pick',r.serial)
   const next=startEdit(props.project,r,repeat)
-  if(state)next.state=state
+  before=JSON.stringify(next)
   draft.value=next
   await nextTick()
   const root=table.value.$el
@@ -120,12 +134,6 @@ async function edit(r,key,repeat=false,state){
   field?.focus()
   reveal(field)
   if(['due','actual'].includes(key))field?.click()
-}
-function setState(row,state){
-  if(row===draft.value){
-    draft.value.state=state
-  }
-  else edit(row,'state',false,state)
 }
 function save(){
   const d=draft.value
@@ -145,7 +153,7 @@ function save(){
     <ElTableColumn type="expand" width="1" class-name="hidden-toggle" label-class-name="hidden-toggle">
       <template #default="{row}">
         <div v-if="draft&&!draft.draftId" class="qe-expanded">
-          <VerificationPanel v-if="checking&&row.id===draft.id" :key="row.id" :project="project" :issue="row" :user="user" :index="row.actions.length-1" @cancel="draft=null" @done="saved"/>
+          <VerificationPanel ref="review" v-if="checking&&row.id===draft.id" :key="row.id" :project="project" :issue="row" :user="user" :index="row.actions.length-1" @cancel="cancelInline" @done="saved"/>
           <div v-else-if="row===draft" class="qe-save qflex">
             <b>{{draft.serial}} · {{draft.repeat?'再次发生':'编辑'}}</b>
             <small v-if="error" class="err" role="alert">{{error}}</small>
@@ -154,7 +162,7 @@ function save(){
               <small>{{actionCount?'当前措施 '+String(actionCount).padStart(2,'0'):'当前问题'}}</small>
               <small><ElIcon><Picture/></ElIcon> 点击框内 ＋ 上传图片，也可拖入或按 Ctrl + V 粘贴</small>
             </template>
-            <ElButton class="qright" @click="draft=null">取消</ElButton>
+            <ElButton class="qright" @click="cancelInline">取消</ElButton>
             <ElButton :icon="Check" type="primary" :disabled="!!pendingImages" @click="save">{{draft.repeat?'保存本次发生':'保存本行'}}</ElButton>
           </div>
         </div>
@@ -204,10 +212,11 @@ function save(){
       <template #default="{row}">
         <span v-if="checking&&row.id===draft.id&&!row.historical" class="verifying">验证中</span>
         <div v-else-if="row===draft||editable(row)" class="state-cell">
-          <ElSelect size="small" :aria-label="row.serial+' 结案状态'" :model-value="row.state" :disabled="!!draft&&row!==draft" @change="setState(row,$event)">
-            <ElOption v-for="s in states" :key="s" :value="s"/>
-          </ElSelect>
-          <ElButton v-if="row!==draft" :disabled="!!draft" type="primary" link :aria-label="row.serial+(!closureBlock(row)?' 结案':' 验证')" @click="verify(row)">{{!closureBlock(row)?'结案':'验证'}}</ElButton>
+          <small v-if="row===draft">保存后自动判断</small>
+          <template v-else>
+            <ElTag :type="tones[row.state]" size="small">{{row.state}}</ElTag>
+            <ElButton :disabled="!!draft" type="primary" link :aria-label="row.serial+' '+primary(row)" @click="verify(row)">{{primary(row)}}</ElButton>
+          </template>
         </div>
         <ElTag v-else :type="tones[row.state]">{{row.state}}</ElTag>
       </template>

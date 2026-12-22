@@ -39,6 +39,7 @@ test('手填姓名不签核，工程人员不可结案，复发不复用签核�
   const close={state:'已结案',result:'有效控制',verifier:'记录姓名',proof:'抽样 30 件通过'}
   assert.throws(()=>saveInline(p,i,p.engineer,{...startEdit(p,ledgerRow(i,p)),...close}),/仅项目/)
   assert.throws(()=>edit(p,i,{state:'已结案',proof:'只有说明'}),/验证/)
+  follow(p,i,p.lead,{kind:'替代措施',index:0,replacement:1,detail:'永久措施取代临时措施'})
   edit(p,i,close)
   assert.equal(current(i).verified,p.lead)
   assert.equal(current(i).confirmed,p.lead)
@@ -89,6 +90,7 @@ test('主表按实际发生分行，历史只读，重复导出的履历只保�
   const p=seed().projects[0],i=p.issues[0]
   edit(p,i,{progress:'普通跟进'})
   assert.equal(occurrenceRows(i,p).length,1)
+  follow(p,i,p.lead,{kind:'取消措施',index:0,detail:'临时措施结束'})
   edit(p,i,{state:'已结案',result:'有效控制',verifier:'林悦',proof:'重测通过'})
   edit(p,i,{cause:'再次干涉',plan:'试配定位销'},true)
   edit(p,i,{title:'负载下干涉',cause:'间隙偏小'})

@@ -1,5 +1,5 @@
-import {completion} from './trial.js'
-import {issueNumber,register,responsibilities,copy,current,allowed,occurrenceNo,actionStart,again} from './model.js'
+import {completion,activeActions,issueState} from './trial.js'
+import {issueNumber,register,responsibilities,copy,current,allowed,occurrenceNo,again} from './model.js'
 
 // 字段名与表格、模板、打印共用。旧栏位配置只迁移布局，保留自定义值。
 const definitions=[
@@ -41,10 +41,10 @@ export function inputHeaders(columns){
     (c[0].startsWith('extra')||definitions.slice(11).some(d=>d[0]===c[0]))).map(c=>c[1])]
 }
 export function ledgerRow(i,p){
-  const e=current(i),a=i.actions.length>actionStart(i)?i.actions.at(-1):null
-  return {...i,serial:occurrenceNo(i),phase:p.phases[e.ledgerStage??e.stage],state:i.voided?'已作废':e.status,
+  const e=current(i),a=activeActions(i).at(-1)
+  return {...i,serial:occurrenceNo(i),phase:p.phases[e.ledgerStage??e.stage],state:issueState(i),
     cause:a?.cause,plan:a?.plan,due:a?.due,...completion(a||{}),causeImages:a?.causeImages||[],noteImages:a?.noteImages||[],images:a?.images||[],proofImages:a?.proof||[],
-    verifier:a?.recordedVerifier??(a?.verifier||a?.reportedVerifier)}
+    verifier:i.assignedVerifier||a?.recordedVerifier||a?.verifier||a?.reportedVerifier}
 }
 // 只在显示时展开。每一行仍关联原问题，旧表中的子号并不证明发生过复发。
 export function occurrenceRows(i,p){

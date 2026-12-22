@@ -106,7 +106,7 @@ test('50 MB 边界、日期及完成备注分列、同一工作表两套表头�
   const checked=previewRows(source,p,columns,{stages:new Map([['样品','TR']])})
   insertRows(p,checked.results,p.lead)
   const i=p.issues.at(-1),r=ledgerRow(i,p)
-  assert.deepEqual([r.phase,r.cause,r.plan,r.owner,r.due,r.actual,r.note,r.verifier,r.state],['TR','尺寸偏差','修模','甲','2026-04-15','','5-8号装配2PCS\n无异常','乙','待分析'])
+  assert.deepEqual([r.phase,r.cause,r.plan,r.owner,r.due,r.actual,r.note,r.verifier,r.state],['TR','尺寸偏差','修模','甲','2026-04-15','','5-8号装配2PCS\n无异常','乙','改善中'])
   assert.ok(!i.events[0].verified&&!i.events[0].confirmed)
 })
 test('1.1 与 1*2 只关联同批次主问题，保留已有项目记录',()=>{

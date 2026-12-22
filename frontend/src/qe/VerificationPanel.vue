@@ -3,7 +3,7 @@ import {computed,ref} from 'vue'
 import {ElButton,ElRadioGroup,ElRadioButton,ElAutocomplete,ElSelect,ElOption,ElMessage,ElIcon,ElTag} from 'element-plus'
 import {CircleCheckFilled,Check,ArrowDown} from '@element-plus/icons-vue'
 import {actionStart,clearCause,closureBlock,copy,follow,saveVerification,testers} from './model.js'
-import {completion,isComplete} from './trial.js'
+import {activeActions,completion,isComplete} from './trial.js'
 import {commit} from './store'
 import {pendingImages} from './imageFile'
 import Pictures from './Pictures.vue'
@@ -11,16 +11,19 @@ import PhotoEditor from './PhotoEditor.vue'
 const props=defineProps(['project','issue','user','index'])
 const emit=defineEmits(['done','cancel'])
 const action=computed(()=>props.issue.actions[props.index])
-const actions=computed(()=>props.issue.actions.slice(actionStart(props.issue)))
-const single=computed(()=>actions.value.length===1)
+const actions=computed(()=>activeActions(props.issue))
+const single=computed(()=>props.issue.actions.length-actionStart(props.issue)===1)
 const num=computed(()=>String(props.index-actionStart(props.issue)+1).padStart(2,'0'))
 const previous=action.value
-const result=ref(''),detail=ref(''),verifier=ref(props.user),photos=ref(copy(previous.proof||[])),check=ref(null),error=ref('')
+const result=ref(''),detail=ref(''),verifier=ref(props.issue.assignedVerifier||props.user),photos=ref(copy(previous.proof||[])),check=ref(null),error=ref('')
 const viewing=ref(!!previous.result)
+const initial=JSON.stringify([verifier.value,photos.value])
+const dirty=computed(()=>!viewing.value&&!!(result.value||detail.value||check.value!=null||initial!==JSON.stringify([verifier.value,photos.value])))
+defineExpose({dirty})
 const blocked=computed(()=>closureBlock(props.issue))
 const canClose=computed(()=>single.value&&(viewing.value?!blocked.value:result.value==='有效控制'&&clearCause(actions.value)))
 const hint=computed(()=>{
-  if(!single.value)return '本次共 '+actions.value.length+' 条措施，逐条验证后再综合确认结案'
+  if(!single.value)return '本次有 '+actions.value.length+' 条在用措施，逐条验证后再综合确认结案'
   if(viewing.value)return blocked.value||'已验证有效，可直接确认结案'
   if(!clearCause(actions.value))return '可以先保存验证。结案前还需补充一条明确原因'
   if(result.value==='有效控制')return '原因已记录，确认结案将同时保存本次验证结果和依据'
@@ -78,7 +81,7 @@ function submit(close){
         <ElSelect v-if="!viewing&&result&&result!=='有效控制'" v-model="check" clearable size="small" aria-label="安排验证阶段" placeholder="安排下次验证" style="width:142px">
           <ElOption v-for="(name,n) in project.phases" :key="name" :value="n" :label="name" :disabled="n<project.stage"/>
         </ElSelect>
-        <ElButton @click="emit('cancel')">{{viewing?'收起':'取消'}}</ElButton>
+        <ElButton @click="emit('cancel')">{{viewing?'收起记录':'取消'}}</ElButton>
         <ElButton v-if="viewing" @click="viewing=false">重新验证</ElButton>
         <ElButton v-else :type="canClose?'default':'primary'" :disabled="!!pendingImages" @click="submit(false)">{{canClose?'仅保存验证':'保存验证'}}</ElButton>
         <ElButton v-if="canClose" type="primary" :icon="Check" :disabled="!!pendingImages" @click="submit(true)">确认结案</ElButton>

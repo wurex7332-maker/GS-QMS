@@ -1,8 +1,8 @@
 <script setup>
-import {computed,ref,watch,nextTick,onActivated,onDeactivated} from 'vue'
-import {ElButton,ElMessage,ElMessageBox,ElIcon,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag,ElDialog,ElForm,ElFormItem,ElSwitch,ElCheckbox,ElTooltip,ElImage,ElRadioGroup,ElRadioButton,ElAutocomplete} from 'element-plus'
+import {computed,ref,watch,nextTick,onActivated,onDeactivated,onUnmounted} from 'vue'
+import {ElButton,ElMessage,ElMessageBox,ElIcon,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag,ElDialog,ElForm,ElFormItem,ElSwitch,ElCheckbox,ElTooltip,ElImage,ElAutocomplete} from 'element-plus'
 import 'element-plus/es/components/autocomplete/style/css'
-import {FolderOpened,Tickets,Finished,Plus,Warning,Clock,ArrowRight,Search,Setting,Sort,ArrowDown,ArrowUp,Delete} from '@element-plus/icons-vue'
+import {FolderOpened,Tickets,Finished,Plus,Warning,Clock,Check,ArrowRight,Search,Setting,Sort,ArrowDown,ArrowUp,Delete} from '@element-plus/icons-vue'
 import {ElDatePicker} from 'element-plus'
 import 'element-plus/es/components/date-picker/style/css'
 import 'element-plus/es/components/checkbox/style/css'
@@ -16,8 +16,11 @@ import {filterRows,registerInline} from './inline.js'
 import LedgerFiles from './LedgerFiles.vue'
 import {reservedHeader,ledgerColumns,occurrenceRows} from './ledger.js'
 import IssueSheet from './IssueSheet.vue'
+import {discardChanges} from './discard'
 import {pendingImages} from './imageFile'
-import {lanes,verificationGroup,nextTrial} from './trial.js'
+import VerificationQueue from './VerificationQueue.vue'
+import RepeatDetails from './RepeatDetails.vue'
+import {lanes,verificationGroup,nextTrial,queues,activeActions} from './trial.js'
 import './desk.css'
 
 const props=defineProps({path:{type:String,required:true}})
@@ -27,7 +30,7 @@ const people=[...testers,'品质主管',...engineers]
 const identityKey='gs-qms:qe-demo:identity'
 let initialUser
 try{initialUser=sessionStorage.getItem(identityKey)}catch{}
-const user=ref(people.includes(initialUser)?initialUser:'林悦'),view=ref('工作台'),code=ref('RX'),scope=ref('全部问题')
+const user=ref(people.includes(initialUser)?initialUser:'林悦'),view=ref('工作台'),code=ref('RX'),scope=ref(queues[0])
 const visible=computed(()=>db.projects.filter(p=>roleOf(p,user.value)))
 const p=computed(()=>visible.value.find(x=>x.code===code.value)||visible.value[0])
 const access=computed(()=>p.value?allowed(p.value,user.value):{})
@@ -35,20 +38,33 @@ const mine=computed(()=>visible.value.map(x=>atStage(x)))
 const totals=computed(()=>tally(mine.value.flatMap(s=>s.list)))
 const priority=computed(()=>[...totals.value.pending].sort((a,b)=>a.grade.localeCompare(b.grade)||due(a).localeCompare(due(b))))
 const projectOf=i=>db.projects.find(x=>x.code===i.project)
-const checks=computed(()=>totals.value.list.filter(i=>verificationGroup(i,projectOf(i)))
-  .sort((a,b)=>Number(a.check>projectOf(a).stage)-Number(b.check>projectOf(b).stage)))
+const day=ref(today())
+function refreshDay(){day.value=today()}
+const timer=setInterval(refreshDay,15000)
+window.addEventListener('focus',refreshDay)
+onUnmounted(()=>{clearInterval(timer);window.removeEventListener('focus',refreshDay)})
+const vGroup=i=>verificationGroup(i,projectOf(i),day.value)
+const checks=computed(()=>totals.value.list.filter(i=>vGroup(i)))
+const ready=computed(()=>checks.value.filter(i=>vGroup(i)===queues[0]))
+const closing=computed(()=>checks.value.filter(i=>vGroup(i)===queues[3]))
+const focusTasks=ref('')
+const tasks=computed(()=>({'未结案':priority.value,'A 级未结':totals.value.urgent,'暂时控制':totals.value.temp}[focusTasks.value]||priority.value.slice(0,5)))
 const stats=computed(()=>[
  ['我的项目',mine.value.length,FolderOpened,'#246aca'],['未结案',totals.value.pending.length,Tickets,'#43617f'],
- ['A 级未结',totals.value.urgent.length,Warning,'#cf423e'],['待验证',totals.value.verify.length,Finished,'#078677'],['暂时控制',totals.value.temp.length,Clock,'#b66b08']
+ ['A 级未结',totals.value.urgent.length,Warning,'#cf423e'],['当前待验证',ready.value.length,Finished,'#078677'],['待确认结案',closing.value.length,Check,'#197a58'],['暂时控制',totals.value.temp.length,Clock,'#b66b08']
 ])
-const tones={'已结案':'success','待分析':'info','暂时控制':'warning','改善中':'warning','待验证':'primary','已作废':'info'}
+const tones={'待结案':'success','已结案':'success','待分析':'info','暂时控制':'warning','改善中':'warning','待验证':'primary','已作废':'info'}
 const colors=['#3678dc','#089989','#865dcc','#d98a19']
-function due(i){return i.actions.at(-1)?.due||'—'}
-function task(i){return i.actions.at(-1)?.plan||'—'}
+function due(i){return activeActions(i).at(-1)?.due||'—'}
+function task(i){const a=activeActions(i);return (a.find(x=>!x.result&&x.finished)||a.at(-1))?.plan||'—'}
 function photo(i){return i.pictures?.[0]||''}
 const lookup=ref({}),query=ref(''),status=ref('全部问题')
 const colFilters=ref({}),inlineDraft=ref(null),selected=ref(null),extraFilters=ref(false)
-function clear(){selected.value=null;extraFilters.value=false;colFilters.value={};inlineDraft.value=null;lookup.value={};query.value='';status.value='全部问题'}
+const drill=ref(false)
+let originalView=null
+function drillIn(){if(!drill.value)originalView=remember();drill.value=true;window.scrollTo(0,0)}
+function drillOut(){drill.value=false;if(originalView)restore(originalView);originalView=null}
+function clear(){drill.value=false;originalView=null;focusTasks.value='';selected.value=null;extraFilters.value=false;colFilters.value={};inlineDraft.value=null;lookup.value={};query.value='';status.value='全部问题'}
 const routes={'工作台':'#/qe','我的项目':'#/qe/projects','验证清单':'#/qe/verify','问题台账':'#/qe/ledger'}
 const deskRoot=ref(),trail=ref([])
 let lastPath='',backState=null
@@ -57,6 +73,7 @@ function pageState(){
   return {panes,top:window.scrollY}
 }
 function remember(){
+  if(drill.value&&originalView)return originalView
   const pos=pageState()
   return copy({path:lastPath,scope:scope.value,query:query.value,status:status.value,lookup:lookup.value,filters:colFilters.value,
     selected:selected.value,extra:extraFilters.value,sort:sortDirection.value,top:pos.top,offsets:pos.panes.map(el=>[el.scrollLeft,el.scrollTop])})
@@ -71,7 +88,8 @@ function restore(state){
   }))
 }
 function goBack(){
-  if(inlineDraft.value||!trail.value.length)return
+  if(drill.value)return drillOut()
+  if(!trail.value.length)return
   backState=trail.value.pop()
   location.hash=backState.path
 }
@@ -97,7 +115,7 @@ function changePage(path){
   lastPath=path
   if(next!==view.value||(target&&target!==code.value)){
     clear()
-    scope.value=pendingScope||'全部问题'
+    scope.value=pendingScope||queues[0]
     sortDirection.value=null
   }
   pendingScope=null
@@ -113,46 +131,42 @@ watch(user,()=>{
   code.value=visible.value[0]?.code
   navigate('工作台')
 })
-watch(()=>props.path,changePage)
+const gridRef=ref(),trailRef=ref(),sheetRef=ref()
+function unsaved(){
+  return !!(pendingImages.value||sheetRef.value?.hasInput()||trailRef.value?.hasInput()||
+    (inlineDraft.value?.draftId?JSON.stringify(inlineDraft.value)!==newBaseline:gridRef.value?.hasInput()))
+}
+function warnUnload(e){
+  if(unsaved()){e.preventDefault();e.returnValue=true}
+}
+onActivated(()=>window.addEventListener('beforeunload',warnUnload))
+onDeactivated(()=>window.removeEventListener('beforeunload',warnUnload))
+onUnmounted(()=>window.removeEventListener('beforeunload',warnUnload))
+watch(()=>props.path,async path=>{
+  if(lastPath===path)return
+  if(lastPath&&unsaved()&&!await discardChanges(true)){
+    backState=null
+    location.replace(lastPath)
+    return
+  }
+  changePage(path)
+})
 onActivated(()=>changePage(props.path))
 onDeactivated(()=>{document.title='GS-QMS'})
 function openStat(name){
   if(name==='我的项目')navigate(name)
-  else {pendingScope=name==='待验证'?'全部待验证':name;navigate('验证清单')}
-}
-const verifyTypes=['待验证','本阶段安排','暂不具备条件','后续阶段验证','已结案待复查','验证无效待改善']
-const vGroup=i=>verificationGroup(i,projectOf(i))
-const verifier=i=>{const a=i.actions.at(-1);return a?.recordedVerifier||a?.verifier||a?.reportedVerifier||''}
-const plannedStage=i=>{const x=projectOf(i);return x.phases[i.check??x.stage]}
-const queueFields=computed(()=>[
-  ['qe','项目 QE',visible.value.flatMap(x=>[x.lead,...x.assist])],
-  ['owner','改善负责人',totals.value.list.map(i=>i.owner)],
-  ['verifier','验证人',totals.value.list.map(verifier)],
-  ['stage','验证阶段',visible.value.flatMap(x=>x.phases)]
-].map(([k,label,options])=>[k,label,[...new Set(options.filter(Boolean))]]))
-const queue=computed(()=>{
-  const byType={'全部待验证':totals.value.verify,'未结案':priority.value,'A 级未结':totals.value.urgent,'暂时控制':totals.value.temp}
-  const items=byType[scope.value]||checks.value
-  const f=lookup.value
-  return items.filter(i=>{
-    const x=projectOf(i)
-    return (!verifyTypes.includes(scope.value)||vGroup(i)===scope.value)&&(!f.project||f.project===i.project)&&
-      (!f.qe||[x.lead,...x.assist].includes(f.qe))&&(!f.owner||f.owner===i.owner)&&
-      (!f.verifier||f.verifier===verifier(i))&&(!f.stage||f.stage===plannedStage(i))&&matches(i)
-  })
-})
-async function arrange(row,kind){
-  let detail
-  try{detail=(await ElMessageBox.prompt(row.title,kind,{inputPlaceholder:'请输入处理原因，履历将保留',inputPattern:/\S/,inputErrorMessage:'请填写原因',confirmButtonText:'确认',cancelButtonText:'取消'})).value}catch{return}
-  if(commit(d=>{
-    const x=d.projects.find(p=>p.code===row.project)
-    follow(x,x.issues.find(i=>i.id===row.id),user.value,{kind,detail})
-  }))ElMessage.success('已记录'+kind)
+  else if(queues.includes(name)){pendingScope=name;navigate('验证清单')}
+  else{
+    focusTasks.value=focusTasks.value===name?'':name
+    nextTick(()=>deskRoot.value?.querySelector('.qwork')?.scrollIntoView({block:'nearest'}))
+  }
 }
 function matches(i){return matchesIssue(i,query.value,(i.project?projectOf(i):p.value)?.phases)}
 const issueId=ref('')
 const item=computed(()=>p.value?.issues.find(i=>i.id===issueId.value))
-function inspect(i){
+const intent=ref('')
+function inspect(i,mode=''){
+  intent.value=mode
   if(i.project)code.value=i.project
   issueId.value=i.id
 }
@@ -253,7 +267,7 @@ function resize(w,old,c){
 const groups=computed(()=>p.value?.issues.map(i=>occurrenceRows(i,p.value))||[])
 const all=computed(()=>groups.value.map(g=>g.at(-1)))
 const repeats=computed(()=>groups.value.reduce((sum,g)=>sum+(g.at(-1).voided?0:g.length-1),0))
-const tabs=['全部问题','未结案','已结案','待验证','暂时控制','已作废','全部记录（含作废）']
+const tabs=['全部问题','未结案','待结案','已结案','待验证','暂时控制','已作废','全部记录（含作废）']
 function accepts(i,t){
   if(t==='全部记录（含作废）')return true
   if(t==='已作废')return !!i.voided
@@ -296,12 +310,17 @@ async function voidRow(i){
 
 const form=computed(()=>inlineDraft.value?.draftId?inlineDraft.value:null),continuous=ref(false),newError=ref('')
 const drafts=computed(()=>db.drafts.filter(d=>d.project===p.value?.code&&d.author===user.value))
+let newBaseline=''
+async function cancelNew(){
+  if(await discardChanges(pendingImages.value||JSON.stringify(form.value)!==newBaseline))inlineDraft.value=null
+}
 function create(type,draft){
   newError.value=''
   const x=p.value
   inlineDraft.value={draftId:crypto.randomUUID(),project:x.code,author:user.value,title:'',grade:'B',part:'',number:'',
     type:type||x.categories[0],models:[...x.models],owner:'',resp:'待判定',extra:{},pictures:[],
     cause:'',plan:'',due:'',actual:'',note:'',verifier:'',noteImages:[],causeImages:[],images:[],proofImages:[],state:'待分析',...copy(draft||{}),phase:x.phases[x.stage],serial:x.issues.length+1}
+  newBaseline=JSON.stringify(inlineDraft.value)
 }
 function save(draft=false){
   const entry=form.value
@@ -336,11 +355,11 @@ defineExpose({navigate,reset})
 <template>
 <div class="qdesk" ref="deskRoot">
   <div class="qhead qflex">
-    <ElButton v-if="trail.length" size="small" :disabled="!!inlineDraft" @click="goBack">‹ 返回上一步</ElButton>
+    <ElButton v-if="drill||trail.length" size="small" @click="goBack">‹ 返回上一步</ElButton>
     <div><small>GS QMS　/　新产品质量</small><h1>{{view==='工作台'?'QE 工作台':view==='问题台账'?'问题点跟进主表':view}}</h1></div>
     <ElTag v-if="trialLabel" type="warning" effect="dark">{{trialLabel}}</ElTag>
     <template v-if="view==='问题台账'&&p">
-      <ElTag type="info" size="small">S03-R4</ElTag>
+      <ElTag type="info" size="small">S03-R5</ElTag>
       <ElSelect :disabled="!!inlineDraft" aria-label="当前项目" :model-value="p.code" filterable style="width:200px" :title="projectLabel(p)" @change="navigate('问题台账',$event)"><ElOption v-for="x in visible" :key="x.code" :value="x.code" :label="projectLabel(x)"/></ElSelect>
       <ElTag>{{p.phases[p.stage]}}</ElTag>
       <small>{{p.group}}　主负责 {{p.lead}}<span v-if="p.targets?.[p.stage]" class="qtarget">本阶段目标 {{p.targets[p.stage]}}</span></small>
@@ -385,39 +404,30 @@ defineExpose({navigate,reset})
       </div>
     </div>
   </template>
-  <div v-if="view==='工作台'||view==='验证清单'" :class="{qwork:view==='工作台'}">
+  <VerificationQueue v-if="view==='验证清单'" :projects="visible" :items="checks" :user="user" :day="day"
+    v-model:tab="scope" v-model:query="query" v-model:filters="lookup" v-model:extra="extraFilters" @inspect="inspect"/>
+  <div v-if="view==='工作台'" class="qwork">
     <section>
-      <div v-if="view==='工作台'" class="qflex qstrip"><h2>优先跟进</h2><small>按等级、预计完成日期排序</small>
-        <ElButton class="qright" type="primary" link @click="openStat('未结案')">全部未结问题（{{totals.pending.length}}） ›</ElButton>
+      <div v-if="view==='工作台'" class="qflex qstrip"><h2>{{focusTasks||'优先跟进'}}</h2><small>按等级、预计完成日期排序</small>
+        <ElButton class="qright" type="primary" link @click="openStat(focusTasks||'未结案')">{{focusTasks?'收起列表':'全部未结问题（'+totals.pending.length+'） ›'}}</ElButton>
       </div>
-      <div v-else class="qflex qstrip">
-        <ElRadioGroup class="queue-filters" v-model="scope"><ElRadioButton v-for="s in ['全部问题','全部待验证',...verifyTypes,'暂时控制','A 级未结','未结案']" :key="s" :value="s">{{s==='全部问题'?'全部安排':s==='待验证'?'当前待验证':s}}</ElRadioButton></ElRadioGroup>
-        <div style="flex-basis:100%;height:0"></div>
-        <ElSelect v-for="[key,label,items] in queueFields" :key="key" v-model="lookup[key]" :aria-label="label" :placeholder="label" clearable filterable style="width:145px"><ElOption v-for="v in items" :key="v" :value="v"/></ElSelect>
-        <ElSelect clearable filterable placeholder="所有项目" v-model="lookup.project" style="width:180px"><ElOption v-for="x in visible" :key="x.code" :value="x.code" :label="projectLabel(x)"/></ElSelect>
-        <ElInput v-model="query" clearable placeholder="搜索编号、问题或负责人" :prefix-icon="Search" style="width:220px"/><small>{{queue.length}} 条</small>
-      </div>
-      <ElTable :data="view==='工作台'?priority.slice(0,5):queue" :max-height="view==='工作台'?340:'clamp(290px, calc(100vh - 190px), 780px)'" scrollbar-always-on row-key="id" empty-text="暂无匹配问题">
+      <ElTable :data="tasks" :max-height="340" scrollbar-always-on row-key="id" empty-text="暂无匹配问题">
         <ElTableColumn label="问题编号" width="113"><template #default="{row}"><ElButton link type="primary" @click="inspect(row)">{{row.id}}</ElButton><small v-if="projectOf(row).name" class="qprojectname" :title="projectLabel(projectOf(row))">{{projectName(projectOf(row))}}</small></template></ElTableColumn>
         <ElTableColumn label="问题描述" min-width="200"><template #default="{row}"><div class="qflex"><img v-if="photo(row)" :src="photo(row)" class="qthumb" alt=""><b>{{row.title}}</b></div></template></ElTableColumn>
-        <ElTableColumn label="验证阶段" width="94"><template #default="{row}">{{plannedStage(row)}}<small v-if="row.check>projectOf(row).stage">后续阶段</small><small v-else-if="row.closed">结案复查</small></template></ElTableColumn>
+        <ElTableColumn label="验证阶段" width="94"><template #default="{row}">{{projectOf(row).phases[row.check??projectOf(row).stage]}}<small v-if="row.check>projectOf(row).stage">后续阶段</small><small v-else-if="row.closed">结案复查</small></template></ElTableColumn>
         <ElTableColumn label="等级" width="63"><template #default="{row}"><ElTag size="small" :type="row.grade==='A'?'danger':row.grade==='B'?'warning':'info'">{{row.grade}}</ElTag></template></ElTableColumn>
         <ElTableColumn label="当前状态" width="97"><template #default="{row}"><ElTag :type="tones[row.event.status]">{{row.event.status}}</ElTag></template></ElTableColumn>
         <ElTableColumn label="负责人" prop="owner" width="83"/>
         <ElTableColumn label="预计完成" width="86"><template #default="{row}">{{due(row).slice(-5)}}</template></ElTableColumn>
-        <ElTableColumn v-if="view==='验证清单'" label="验证人" width="95"><template #default="{row}">{{verifier(row)||'待指定'}}</template></ElTableColumn>
-        <ElTableColumn v-if="view==='验证清单'" label="验证安排" min-width="138"><template #default="{row}">{{vGroup(row)||'—'}}<small>{{row.deferred}}</small></template></ElTableColumn>
-        <ElTableColumn label="操作" :width="view==='验证清单'?215:96" fixed="right"><template #default="{row}"><ElButton link type="primary" @click="inspect(row)">{{row.event.status==='待验证'?'查看验证':'查看跟进'}}</ElButton>
-          <template v-if="view==='验证清单'&&allowed(projectOf(row),user).qe">
-            <ElButton v-if="!row.closed" link @click="arrange(row,row.deferred?'恢复验证':'暂缓验证')">{{row.deferred?'恢复':'暂缓'}}</ElButton>
-            <ElButton v-if="row.check!=null" link type="warning" @click="arrange(row,'取消安排')">取消安排</ElButton>
-          </template></template></ElTableColumn>
+        <ElTableColumn label="操作" width="108"><template #default="{row}">
+          <ElButton link type="primary" @click="inspect(row)">{{row.event.status==='待结案'?'核对结案':'处理问题'}}</ElButton>
+        </template></ElTableColumn>
       </ElTable>
     </section>
     <section v-if="view==='工作台'">
       <div class="qflex qstrip"><h2>验证安排</h2><ElButton link type="primary" class="qright" @click="navigate('验证清单')">验证清单 ›</ElButton></div>
-      <button class="qcheck" v-for="i in checks.slice(0,4)" :key="i.id" @click="inspect(i)">
-        <b>{{projectOf(i).phases[i.check]||'待定'}}</b><span>{{i.id}}　{{i.title}}<small>{{task(i)}}</small></span><ElIcon><ArrowRight/></ElIcon>
+      <button class="qcheck" v-for="i in [...ready,...closing,...checks.filter(x=>![queues[0],queues[3]].includes(vGroup(x)))].slice(0,4)" :key="i.id" @click="inspect(i)">
+        <b>{{vGroup(i)}}</b><span>{{i.id}}　{{i.title}}<small>{{task(i)}}</small></span><ElIcon><ArrowRight/></ElIcon>
       </button>
       <p v-if="!checks.length">暂无验证安排</p>
     </section>
@@ -426,12 +436,13 @@ defineExpose({navigate,reset})
   <template v-if="view==='问题台账'&&p">
   <section class="qe-summary qflex" :inert="!!inlineDraft">
     <h2>项目汇总</h2>
-    <button class="qtab" :class="{active:status==='全部问题'}" @click="status='全部问题'">独立问题 <b>{{counts['全部问题']}}</b></button>
-    <span>再次发生 <b>{{repeats}} 次</b></span>
-    <button v-for="t in tabs.slice(1)" :key="t" class="qtab" :class="{active:status===t}" @click="status=t">{{t}} <b>{{counts[t]}}</b></button>
-    <small class="qright">按每个问题最后一次发生的状态统计</small>
+    <button class="qtab" :class="{active:!drill&&status==='全部问题'}" @click="drill=false;status='全部问题'">独立问题 <b>{{counts['全部问题']}}</b></button>
+    <button class="qtab" :class="{active:drill}" @click="drillIn">再次发生 <b>{{repeats}} 次</b></button>
+    <button v-for="t in tabs.slice(1)" :key="t" class="qtab" :class="{active:!drill&&status===t}" @click="drill=false;status=t">{{t}} <b>{{counts[t]}}</b></button>
+    <small class="qright">点击统计项查看明细</small>
   </section>
-  <section class="qledger">
+  <RepeatDetails v-if="drill" :groups="groups" :project="p" :user="user" :columns="activeColumns" :tones="tones" @back="drillOut" @inspect="inspect"/>
+  <section v-show="!drill" class="qledger">
     <div class="qflex qstrip qfilters" :inert="!!inlineDraft">
       <ElTooltip content="可用空格组合关键词，如 线轮 干涉。输入 1 或 1.1 精确查编号。" placement="top">
         <ElInput :prefix-icon="Search" v-model="query" placeholder="模糊查找，例如 线轮 干涉" clearable/>
@@ -453,7 +464,7 @@ defineExpose({navigate,reset})
       <ElTag v-for="[k,label,value] in chips" :key="k" :title="value" closable @close="delete colFilters[k]">{{label}} · {{value}}</ElTag>
       <template v-for="[k,label] in filterFields" :key="k"><ElTag v-if="lookup[k]" closable @close="delete lookup[k]">{{label}} · {{lookup[k]}}</ElTag></template>
     </div>
-    <LedgerGrid :project="p" :user="user" :rows="ordered" :base="baseRows" :columns="activeColumns"
+    <LedgerGrid ref="gridRef" :project="p" :user="user" :rows="ordered" :base="baseRows" :columns="activeColumns"
       :tones="tones" :resize="resize" v-model:filters="colFilters" v-model:draft="inlineDraft" :selected="focusRow?.serial"
       @pick="selected=$event" @saved="saved" @sort="sortDirection=$event" @inspect="inspect" @void="voidRow"/>
 
@@ -463,7 +474,7 @@ defineExpose({navigate,reset})
         <small v-if="newError" role="alert" class="bad">{{newError}}</small>
         <small v-else>{{form.phase}}　{{user}}　保存后自动编号 · 框内 ＋、拖入或 Ctrl + V 配图</small>
         <ElSwitch v-model="continuous" active-text="连续新增"/>
-        <ElButton class="qright" @click="inlineDraft=null">取消</ElButton>
+        <ElButton class="qright" @click="cancelNew">取消</ElButton>
         <ElButton :disabled="!!pendingImages" @click="save(true)">保存草稿</ElButton>
         <ElButton type="primary" :disabled="!!pendingImages" @click="save()">{{continuous?'保存并继续':'保存问题'}}</ElButton>
       </div>
@@ -485,7 +496,7 @@ defineExpose({navigate,reset})
     </div>
     <div class="qstrip qflex" v-for="d in inlineDraft?[]:drafts" :key="d.draftId"><ElTag type="info">草稿</ElTag>{{d.title||'未命名问题'}}<ElButton link type="primary" @click="create('',d)">继续填写</ElButton><ElButton link type="danger" @click="deleteDraft(d.draftId)">删除草稿</ElButton></div>
   </section>
-  <LedgerTrail v-if="focusGroup&&!form" :key="focusGroup[0].id" :user="user" :group="focusGroup" :project="p" :selected="focusRow.serial" :tones="tones" :disabled="!!inlineDraft" @inspect="inspect"/>
+  <LedgerTrail ref="trailRef" v-if="!drill&&focusGroup&&!form" :key="focusGroup[0].id" :user="user" :group="focusGroup" :project="p" :selected="focusRow.serial" :tones="tones" :disabled="!!inlineDraft" @inspect="inspect"/>
   </template>
   <div class="qnote">本机模拟数据　·　仅保存在当前浏览器，请勿录入真实资料。{{view==='问题台账'?'演示暂限主负责 QE 作废，作废阶段起排除统计。':'各状态可与 A 级未结重叠。'}}</div>
   </main>
@@ -537,7 +548,7 @@ defineExpose({navigate,reset})
     </ElForm>
     <template #footer><ElButton @click="showProject=false">取消</ElButton><ElButton type="primary" @click="saveProject">{{newProject?'建立并进入台账':'保存设置'}}</ElButton></template>
   </ElDialog>
-  <IssueSheet v-if="item" :key="issueId" :issue="item" :project="p" :user="user" @close="issueId=''"/>
+  <IssueSheet ref="sheetRef" v-if="item" :intent="intent" :key="issueId" :issue="item" :project="p" :user="user" @close="issueId=''"/>
 </div>
 </template>
 <style scoped>
@@ -546,8 +557,10 @@ defineExpose({navigate,reset})
 .qe-summary .qtab,.qe-summary>span{font-size:14px;padding:0 14px;line-height:46px;white-space:nowrap}
 .qe-summary b{font-size:17px;padding:0;margin-left:6px;background:none;font-weight:650}
 .qe-summary button:nth-child(4) b{color:#b85d00}
-.qe-summary button:nth-child(5) b{color:#00867c}
+.qe-summary button:nth-child(6) b{color:#00867c}
 .qe-summary .qtab:hover{color:#126ecf}
+.qe-summary{flex-wrap:nowrap;overflow:auto}
+.qe-summary h2{flex:none}
 .qe-summary>span{color:#4b6580}
 .qe-summary>span b{color:#193759}
 .qe-summary .qright{font-size:12px}
@@ -562,7 +575,7 @@ defineExpose({navigate,reset})
 .qe-meta>*{flex:1;min-width:130px}
 .qe-similar{flex-wrap:wrap}
 @container qe (max-width:1230px){
-  .qe-summary .qtab,.qe-summary>span{padding:0 9px}
+  .qe-summary .qtab,.qe-summary>span{padding:0 7px}
   .qe-summary .qright,.qfilters>small{display:none}
 }
 .qdesk .qcards{display:flex;align-items:stretch;overflow-x:auto;padding-bottom:5px}
@@ -576,6 +589,11 @@ defineExpose({navigate,reset})
 .qe-lane-body section{margin-bottom:7px}
 .qe-lane-body h2{font-size:14px}
 .qe-summary button{font-size:13px}
-.queue-filters{row-gap:5px}
+.qdesk .qstats{grid-template-columns:repeat(6,minmax(0,1fr))}
+@container qe (max-width:1120px){.qdesk .qstats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container qe (max-width:640px){.qdesk .qstats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.qdesk .qcheck b{width:85px;font-size:12px}
+.qe-summary .qtab{white-space:nowrap}
+@container qe (max-width:1350px){.qe-summary .qright{display:none}}
 .qdesk .qledger .qe-voided .qtitle{color:#77889a}
 </style>
