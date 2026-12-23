@@ -80,14 +80,18 @@ test('工作台与看板按同一组项目统计，人员分工和多型号不�
   assert.equal(atStage(p,p.stage-1).list.some(i=>i.id===item.id),false)
 })
 
-test('多次跟进与逐条验证，协助 QE 不得结案，复发后旧证据不可复用',()=>{
+test('多次跟进与逐条验证，协助 QE 可结案，复发后旧证据不可复用',()=>{
   const p=seed().projects[0],i=p.issues[0],assistant=p.assist[0]
   const act=(kind,detail,fields={})=>({kind,detail,...fields})
   assert.throws(()=>follow(p,i,p.engineer,act('措施','',{index:0,action:{...i.actions[0],owner:p.engineer}})))
   follow(p,i,p.engineer,act('措施','',{index:1,action:{...i.actions[1],plan:'调整定位销',images:['after']}}))
   follow(p,i,assistant,act('验证','复测 30 件无异常',{index:1,result:'有效控制',pictures:['verified']}))
-  assert.throws(()=>follow(p,i,assistant,act('结案','确认有效')))
-  follow(p,i,p.lead,act('结案','确认有效'))
+  assert.throws(()=>follow(p,i,p.engineer,act('结案','无权确认')))
+  assert.throws(()=>follow(p,i,assistant,act('结案','')))
+  assert.throws(()=>follow(p,i,assistant,act('结案','确认有效')),/01/)
+  follow(p,i,assistant,act('替代措施','已切换至永久方案',{index:0,replacement:1}))
+  follow(p,i,assistant,act('结案','确认有效'))
+  assert.equal(current(i).confirmed,assistant)
   const n=atStage(p).closed.length
   assert.equal(n,4)
   follow(p,i,assistant,act('复查','返样复验',{check:3}))

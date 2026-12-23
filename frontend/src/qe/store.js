@@ -8,7 +8,7 @@ try { source=localStorage.getItem(key) } catch { source=null }
 export const db=reactive(source?JSON.parse(source):seed())
 
 // 保存成功才更新界面，避免图片超出浏览器容量时误报成功。
-export function commit(change){
+export function commit(change,onError){
   try{
     if((localStorage.getItem(key)||null)!==(source||null))throw Error('其他页面已更新演示数据，请刷新后再试')
     const draft=copy(db)
@@ -19,7 +19,9 @@ export function commit(change){
     Object.assign(db,draft)
     return true
   }catch(error){
-    ElMessage.error(error.name==='QuotaExceededError'?'本地容量不足，请减少图片再保存':error.message)
+    const message=error.name==='QuotaExceededError'?'本地容量不足，请减少图片再保存':error.message
+    if(onError)onError(message)
+    else ElMessage.error(message)
     return false
   }
 }

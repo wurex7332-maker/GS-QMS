@@ -1,3 +1,4 @@
+import {asDate,isComplete,actionStart,actionNumber,activeActions,pendingState,effective,clearCause,localDay,verificationGroup} from './trial.js'
 import { projects as samples, stages, dates, isClosed } from '../quality/projects.js'
 
 export const categories = ['组装','可靠性测试','客户反馈','结构检查']
@@ -51,7 +52,6 @@ export function issueNumber(issue,index=0){
 // 旧履历按操作顺序编号，不据此推断发生次数。
 export const again=e=>!!(e.recurrence||e.occurrence)
 export const occurrenceNo=(i,end=i.events.length)=>issueNumber(i,i.events.slice(0,end).filter(again).length)
-export const actionStart=i=>i.events.findLast(e=>e.actionStart!=null)?.actionStart??0
 export function eventLabel(i,n){
   const e=i.events[n]
   if(!n||again(e))return occurrenceNo(i,n+1)
@@ -92,16 +92,13 @@ export function matchesIssue(issue,query,phases=[]){
         (issue.events[Number(follow)]&&!issue.events[Number(follow)].inlineVersion))))) ||
       issue.number===text
   }
-  const actions=issue.actions.flatMap(a=>[a.owner,a.cause,a.plan,a.due,a.finished,a.reportedActual,a.verifier,a.reportedVerifier,a.recordedVerifier])
+  const actions=issue.actions.flatMap(a=>[a.owner,a.cause,a.plan,a.due,a.finished,a.note,a.evidence,a.reportedActual,a.verifier,a.reportedVerifier,a.recordedVerifier])
   const history=issue.events.flatMap(e=>[e.detail,e.author,e.verified,phases[e.stage],e.before?.title,e.before?.plan,e.before?.cause])
   return fuzzyMatch([issue.id,issue.title,issue.part,issue.number,issue.owner,issue.project,
     issue.type,issue.grade,issue.resp,issue.state||current(issue).status,...issue.models,
     ...actions,...history,...Object.values(issue.extra||{})],text)
 }
-export function today(){
-  const d = new Date()
-  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
-}
+export const today=localDay
 export function seed(){
   const items = copy(samples)
   for(const [index,p] of items.entries()){
@@ -112,7 +109,8 @@ export function seed(){
     for(const [j,i] of p.issues.entries()){
       i.createdBy=p.lead
       i.part=''
-      i.pictures=[]
+      const example=/齿轮/.test(i.title)?'gear':/轴承/.test(i.title)?'bearing':/弹簧/.test(i.title)?'spring':''
+      i.pictures=example?['/qe/'+example+'.svg']:[]
       i.extra={}
       i.actions=[]
       for(const event of i.events)Object.assign(event,{owner:i.owner,resp:i.resp})
@@ -171,79 +169,179 @@ export function register(p,form,user){
   return i
 }
 
+export {clearCause,actionStart}
+export function closureBlock(i){
+  const actions=activeActions(i)
+  if(!actions.length)return '请先添加改善措施并验证'
+  const blocks=actions.filter(a=>!effective(a))
+  if(blocks.length){
+    const ids=blocks.map(a=>actionNumber(i,i.actions.indexOf(a))).join('、')
+    return '措施 '+ids+' 未验证通过，请处理后再结案'
+  }
+  if(!clearCause(actions))return '结案前请至少填写一条明确的原因分析'
+  return ''
+}
+function clearSchedule(i){
+  i.check=null
+  i.deferred=''
+  i.resumeOn=''
+  i.assignedVerifier=''
+  i.scheduleReason=''
+}
+export function disposeAction(p,i,user,{index,replacement,detail,kind}){
+  const a=i.actions[index],start=actionStart(i)
+  if(!allowed(p,user).qe||i.voided||current(i).status==='已结案')throw Error('仅项目 QE 可处理未结问题')
+  if(!Number.isInteger(index)||index<start||!a||a.disposition)throw Error('该措施不可处理')
+  if(!['取消措施','替代措施'].includes(kind)||!detail?.trim())throw Error('请填写处理原因')
+  const replacing=kind==='替代措施'
+  if(replacing&&(!Number.isInteger(replacement)||replacement===index||replacement<start||!i.actions[replacement]?.plan?.trim()||i.actions[replacement].disposition))
+    throw Error('请选择本次发生的其他在用措施')
+  const type=replacing?'已被替代':'已取消'
+  const target=replacing?replacement:null
+  const message='措施 '+actionNumber(i,index)+(replacing?' 由措施 '+actionNumber(i,target)+'「'+i.actions[target].plan+'」替代':' 已取消')
+  a.disposition={type,target,reason:detail.trim(),author:user,date:today()}
+  const e={kind,stage:p.stage,date:today(),time:new Date().toTimeString().slice(0,5),author:user,inlineVersion:1,
+    actionIndex:index,replacement:target,detail:message+' · '+detail.trim(),owner:i.owner,resp:i.resp}
+  e.status=e.control=pendingState(i)
+  if(!activeActions(i).some(x=>!effective(x)))clearSchedule(i)
+  i.events.push(e)
+}
+
+// 在同一个 commit 副本中保存。验证人可代填，签核人始终取当前身份。
+export function saveVerification(p,i,user,index,form,close=false){
+  if(!form.verifier?.trim())throw Error('请填写验证人')
+  if(close){
+    const actions=activeActions(i)
+    if(actions.length!==1)throw Error('多条措施请逐条验证后综合确认')
+    if(form.result!=='有效控制')throw Error('验证有效后才能确认结案')
+    if(!clearCause(actions))throw Error('结案前请至少填写一条明确的原因分析')
+  }
+  follow(p,i,user,{...form,kind:'验证',index})
+  if(close)follow(p,i,user,{kind:'结案',detail:form.detail})
+}
+
+export function recordProgress(p,i,user,detail,pictures,check=null){
+  if(!detail.trim()&&!pictures.length)throw Error('请填写进展或添加图片')
+  follow(p,i,user,{kind:'跟进',status:current(i).status,detail:detail.trim()||'补充进展图片',progress:true,pictures,check})
+}
+
 export function follow(p,i,user,form){
   const role=allowed(p,user)
   if(i.voided)throw Error('已作废的问题仅供回查')
   const prev=current(i)
   const closed=isClosed(prev,p)
   const {kind,detail,action,index}=form
+  if(kind==='取消措施'||kind==='替代措施')return disposeAction(p,i,user,form)
   if(!role.qe && !(role.engineer && kind==='措施' && action.owner===user &&
     (index>=0?i.actions[index].owner===user:i.owner===user)))throw Error('没有该项操作权限')
-  if(closed && !['复发','复查'].includes(kind))throw Error('已结案问题可安排复查或确认复发')
-  if(!closed && ['复发','复查'].includes(kind))throw Error('问题尚未结案')
-  const e={stage:p.stage,date:today(),author:user,kind,detail:detail.trim(),pictures:form.pictures||[],status:prev.status,inlineVersion:1}
+  if(closed && !['复发','复查','复查通过','取消安排'].includes(kind))throw Error('已结案问题可安排复查或确认复发')
+  if(!closed && ['复发','复查','复查通过'].includes(kind))throw Error('问题尚未结案')
+  const e={stage:p.stage,date:today(),time:new Date().toTimeString().slice(0,5),author:user,kind,detail:detail.trim(),pictures:form.pictures||[],status:prev.status,inlineVersion:1}
   if(index>=0 && index<actionStart(i))throw Error('上次发生的措施只供回查')
+  if(index>=0&&i.actions[index]?.disposition)throw Error('已取消或已被替代的措施仅供查看')
   if(kind==='措施'){
     const inline=role.qe && typeof form.inlineActual==='string'
-    if(!inline&&(!action.plan.trim()||!action.cause.trim()||!action.owner))throw Error('请填写原因、对策和负责人')
-    const a={...copy(action),phase:p.stage,result:'',verifier:'',proof:[]}
+    if(!inline&&!action.plan?.trim())throw Error('请填写改善措施')
+    if(action.finished&&!asDate(action.finished))throw Error('请选择有效的实际完成日期')
+    const a={...copy(action),phase:p.stage,result:'',verifier:'',proof:[],evidence:''}
     // 更新后的措施按本次填写展示，导入原文仍留在原阶段事件。
     delete a.reportedActual
     delete a.reportedVerifier
-    if(inline)a.reportedActual=form.inlineActual
-    else delete a.recordedVerifier
+    if(!inline)delete a.recordedVerifier
+    if(index>=0&&!inline)e.priorAction=copy(i.actions[index])
     if(index>=0)i.actions[index]=a
     else i.actions.push(a)
     i.owner=a.owner
     i.resp=form.resp||i.resp
-    e.detail=a.cause+' · '+a.plan+'（'+a.owner+'）'
+    e.detail=[a.cause,a.plan,a.owner,a.note].filter(Boolean).join(' · ')||'更新措施资料'
     e.pictures=a.images
-    e.status=a.finished?'待验证':'改善中'
     e.action=copy(a)
   }else if(kind==='验证'){
     const a=i.actions[index]
-    if(!(a?.finished||form.inlineCompleted&&a?.reportedActual?.trim())||!a.cause.trim()||!a.plan.trim()||!a.owner||!form.result||!e.detail)throw Error('请先补齐措施和完成情况，再填写验证结果及依据')
+    if(!isComplete(a))throw Error('请补齐改善措施、负责人和实际完成日期')
+    if(!['有效控制','暂时控制','无效'].includes(form.result)||!e.detail)throw Error('请选择验证结果并填写验证依据')
     a.result=form.result
+    if(a.proof?.length)e.priorProof=copy(a.proof)
     a.verifier=user
+    a.evidence=e.detail
+    if(form.verifier)a.recordedVerifier=form.verifier.trim()
+    e.actionIndex=index
     a.proof=e.pictures
     e.verified=user
     e.control=form.result
     e.detail=a.plan+' · '+form.result+' · '+e.detail
-    e.status=form.result==='无效'?'改善中':form.result==='暂时控制'?'暂时控制':'待验证'
     e.action=copy(a)
   }else if(kind==='结案'){
-    if(!role.lead)throw Error('仅主负责 QE 可以结案')
-    const evidence=i.events.findLast(v=>again(v)||v.kind==='验证'||v.kind==='措施')
-    if(evidence?.kind!=='验证'||evidence.control!=='有效控制'||!evidence.verified||
-      prev.status!=='待验证'||!i.actions.slice(actionStart(i)).some(a=>a.result==='有效控制')||!e.detail)
-      throw Error('请先验证改善有效，并填写结案依据')
+    if(!role.qe)throw Error('仅项目主负责或协助 QE 可以结案')
+    const blocked=closureBlock(i)
+    if(blocked)throw Error(blocked)
+    if(!e.detail)throw Error('请填写结案依据')
+    const evidence=activeActions(i).at(-1)
     e.status='已结案'
-    e.verified=evidence.verified
+    e.verified=evidence.verifier
     e.confirmed=user
     e.control='有效控制'
     i.check=null
   }else if(kind==='复发'||kind==='再次发生'){
     if(!e.detail)throw Error('请说明复发情况')
-    e.status='改善中'
     e.occurrence=true
+    i.pictures=[]
     e.actionStart=i.actions.length
     if(closed){e.recurrence=true;e.control='复发重开'}
     i.check=null
+  }else if(kind==='复查通过'){
+    if(i.check==null||!e.detail)throw Error('请确认复查安排并填写复查结果')
+    Object.assign(e,{control:prev.control,verified:prev.verified,confirmed:prev.confirmed})
+    clearSchedule(i)
   }else if(kind==='复查'){
     if(form.check==null||form.check==='')throw Error('请选择复查阶段')
     Object.assign(e,{control:prev.control,verified:prev.verified,confirmed:prev.confirmed})
+  }else if(['延期验证','安排验证','取消安排','恢复验证'].includes(kind)){
+    if(!e.detail)throw Error('请填写处理原因')
+    const queue=verificationGroup(i,p)
+    e.previousSchedule={check:i.check,resumeOn:i.resumeOn,reason:i.scheduleReason||i.deferred,verifier:i.assignedVerifier}
+    if(kind==='取消安排'){
+      if(i.check==null)throw Error('没有验证安排可取消')
+      e.detail='取消 '+p.phases[i.check]+' 验证安排 · '+e.detail
+      clearSchedule(i)
+      if(closed)Object.assign(e,{control:prev.control,verified:prev.verified,confirmed:prev.confirmed})
+    }else if(kind==='恢复验证'){
+      if(queue!=='延期验证')throw Error('当前没有延期安排')
+      clearSchedule(i)
+    }else{
+      if(!['当前待验证','延期验证','后续阶段验证'].includes(queue))throw Error('当前不需要安排验证')
+      if(!form.verifier?.trim())throw Error('请指定验证人')
+      if(kind==='延期验证'){
+        if(!asDate(form.resumeOn)||asDate(form.resumeOn)<=today())throw Error('恢复日期须晚于今天')
+        clearSchedule(i)
+        i.resumeOn=e.resumeOn=asDate(form.resumeOn)
+        i.deferred=e.detail
+        e.detail+=' · '+i.resumeOn+' 恢复验证'
+      }else{
+        if(!Number.isInteger(form.check)||form.check<=p.stage||!p.phases[form.check])throw Error('请选择项目后续阶段')
+        clearSchedule(i)
+      }
+      i.assignedVerifier=e.assignedVerifier=form.verifier.trim()
+      i.scheduleReason=detail.trim()
+      e.detail+=' · 验证人 '+i.assignedVerifier
+    }
   }else if(kind==='跟进'){
     if(!e.detail)throw Error('请填写跟进内容')
-    e.status=form.status
-    if(!['待分析','改善中','待验证','暂时控制'].includes(e.status))throw Error('请选择跟进状态')
+    if(form.progress)e.progress=true
+    if(!['待分析','改善中','待验证','暂时控制','待结案'].includes(form.status))throw Error('请选择跟进状态')
     if(form.resp)i.resp=form.resp
     if(form.owner)i.owner=form.owner
   }else throw Error('请选择操作')
-  if(form.check!=null && form.check!==''){
+  if(!closed&&!['结案','复发','再次发生'].includes(kind))e.status=pendingState(i)
+  if(['复发','再次发生'].includes(kind))e.status='待分析'
+  if(['结案','验证','复发','再次发生'].includes(kind)||e.status==='待结案')clearSchedule(i)
+  if(form.check!=null && form.check!==''&&e.status!=='待结案'&&['措施','跟进','验证','复查','安排验证'].includes(kind)){
+    if(!Number.isInteger(form.check)||form.check<p.stage||!p.phases[form.check])throw Error('请选择本项目当前或后续阶段')
+    if(kind!=='安排验证')clearSchedule(i)
     i.check=form.check
     e.check=form.check
     e.detail+=(e.detail?' · ':'')+'安排 '+p.phases[i.check]+' 验证'
-  }else if(kind==='验证')i.check=null
+  }
   if(!e.detail)throw Error('请填写记录')
   e.control ||= e.status
   e.owner=i.owner

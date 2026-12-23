@@ -80,11 +80,11 @@ test('兼容原八列模板及自定义列，校验、取消、去重、原值�
   assert.equal(saved.worksheets[0].getCell('E3').value,'V1')
   assert.equal((await readExcel(await output.xlsx.writeBuffer(),p,cols)).results[0].reason,'相同描述，已跳过')
 })
-test('50 MB 边界、十列顺序、同一工作表两套表头及合并列',async()=>{
+test('50 MB 边界、日期及完成备注分列、同一工作表两套表头及合并列',async()=>{
   checkSize(50*1024*1024)
   assert.throws(()=>checkSize(50*1024*1024+1),/50 MB/)
   const p=seed().projects[0],columns=ledgerColumns()
-  const labels=['NO','问题点说明','等级','阶段','原因分析','对策','负责人','预计完成','实际完成','验证人']
+  const labels=['NO','问题点说明','等级','阶段','原因分析','对策','负责人','预计完成','实际完成日期','完成备注','验证人']
   assert.deepEqual(inputHeaders(columns),labels)
   assert.deepEqual(ledgerTable([],columns).titles,labels)
   const book=makeBook(p,[],columns,true)
@@ -106,7 +106,7 @@ test('50 MB 边界、十列顺序、同一工作表两套表头及合并列',asy
   const checked=previewRows(source,p,columns,{stages:new Map([['样品','TR']])})
   insertRows(p,checked.results,p.lead)
   const i=p.issues.at(-1),r=ledgerRow(i,p)
-  assert.deepEqual([r.phase,r.cause,r.plan,r.owner,r.due,r.actual,r.verifier,r.state],['TR','尺寸偏差','修模','甲','2026-04-15','5-8号装配2PCS\n无异常','乙','待分析'])
+  assert.deepEqual([r.phase,r.cause,r.plan,r.owner,r.due,r.actual,r.note,r.verifier,r.state],['TR','尺寸偏差','修模','甲','2026-04-15','','5-8号装配2PCS\n无异常','乙','改善中'])
   assert.ok(!i.events[0].verified&&!i.events[0].confirmed)
 })
 test('1.1 与 1*2 只关联同批次主问题，保留已有项目记录',()=>{

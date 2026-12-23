@@ -1,29 +1,38 @@
+import {asDate,activeActions} from './trial.js'
 import {allowed,actionStart,again,copy,current,follow,fuzzyMatch,issueNumber,register} from './model.js'
-import {ledgerRow} from './ledger.js'
+import {ledgerRow,measureFields} from './ledger.js'
 
 export function cellText(row,key){
   const value=key.startsWith('extra')?row.extra?.[key]:row[key]
   return Array.isArray(value)?value.join(' / '):String(value??'')
 }
 
-export function filterRows(rows,filters,except){
-  const entries=Object.entries(filters).filter(([k])=>k!==except)
-  return rows.filter(r=>entries.every(([k,f])=>{
-    const value=cellText(r,k)
+// 同一行的措施筛选条件必须落在同一条措施上。
+function matchingLines(row,entries,owner){
+  return [row,...(row.otherMeasures||[])].filter(line=>(!owner||line.owner===owner)&&entries.every(([k,f])=>{
+    const value=cellText(measureFields.includes(k)?line:row,k)
     return f.values?f.values.includes(value):fuzzyMatch([value||'（空白）'],f.term)
   }))
 }
+export function filterRows(rows,filters,except,owner){
+  const entries=Object.entries(filters).filter(([k])=>k!==except)
+  return rows.filter(r=>matchingLines(r,entries,owner).length)
+}
+export function filterOptions(rows,filters,key,owner){
+  const entries=Object.entries(filters).filter(([k])=>k!==key)
+  return rows.flatMap(row=>matchingLines(row,entries,owner).map(line=>cellText(measureFields.includes(key)?line:row,key)))
+}
 
-const fields=['title','grade','phase','owner','cause','plan','due','actual','verifier','state','part','number','type','resp']
+const fields=['title','grade','phase','owner','cause','plan','due','actual','note','verifier','state','part','number','type','resp']
 export function snapshot(row){
   const values=Object.fromEntries(fields.map(k=>[k,cellText(row,k)]))
-  return {...values,models:[...row.models],extra:copy(row.extra||{}),serial:row.serial}
+  return {...values,...Object.fromEntries(['pictures','causeImages','images','noteImages','proofImages'].map(k=>[k,copy(row[k]||[])])),models:[...row.models],extra:copy(row.extra||{}),serial:row.serial}
 }
 export function startEdit(p,row,repeat=false){
   if(row.historical)throw Error('历史发生记录只供回查')
   const draft={...snapshot(row),id:row.id,repeat,progress:'',proof:'',result:'待验证',revision:row.events.length}
   if(repeat)Object.assign(draft,{serial:issueNumber(row,row.events.filter(again).length+1),
-    phase:p.phases[p.stage],cause:'',plan:'',due:'',actual:'',verifier:'',state:'待分析'})
+    phase:p.phases[p.stage],cause:'',plan:'',due:'',actual:'',note:'',verifier:'',pictures:[],images:[],causeImages:[],noteImages:[],proofImages:[],state:'待分析'})
   return draft
 }
 
@@ -31,10 +40,11 @@ export function registerInline(p,d,user){
   const {title,models,type,grade,part='',number='',resp,owner='',pictures,extra}=d
   const i=register(p,{title,models,type,grade,part,number,resp,owner,pictures,extra,author:user,project:p.code},user)
   const initial=startEdit(p,ledgerRow(i,p))
-  const keys=['cause','plan','due','actual','verifier','state','progress','result','proof']
+  const keys=['cause','plan','due','actual','note','verifier','state','progress','result','proof']
   for(const key of keys)initial[key]=d[key]??initial[key]
+  for(const key of ['causeImages','images','noteImages','proofImages'])initial[key]=copy(d[key]||[])
   if(initial.state==='已结案')throw Error('请先登记问题，再验证结案')
-  if(initial.state!=='待分析'||initial.result!=='待验证'||keys.some(k=>!['state','result'].includes(k)&&initial[k]))
+  if(initial.images.length||initial.noteImages.length||initial.causeImages.length||initial.proofImages.length||initial.state!=='待分析'||initial.result!=='待验证'||keys.some(k=>!['state','result'].includes(k)&&initial[k]))
     saveInline(p,i,user,initial)
   return i
 }
@@ -45,49 +55,55 @@ export function saveInline(p,i,user,d){
   if(i.id!==d.id||i.events.length!==d.revision||(!d.repeat&&ledgerRow(i,p).serial!==d.serial))throw Error('问题已更新，请取消后重新编辑')
   const before=snapshot(ledgerRow(i,p))
   const stage=p.phases.indexOf(d.phase)
-  if(stage<p.phases.indexOf(before.phase)||stage>p.stage)throw Error('请选择原阶段至项目当前阶段之间的阶段')
+  if(stage<0||stage<p.phases.indexOf(before.phase)||stage>p.stage)throw Error('请选择原阶段至项目当前阶段之间的阶段')
   if(!d.title.trim()||!d.models.length)throw Error('请填写问题点说明并选择适用型号')
   if(d.repeat&&!d.cause.trim())throw Error('请填写本次情况或原因，尚未查明可填「待分析」')
   const closing=d.state==='已结案'
   const verifying=d.result!=='待验证'
-  if(closing&&!allowed(p,user).lead)throw Error('仅主负责 QE 可以结案')
+  if(d.actual&&!asDate(d.actual))throw Error('请填写有效的实际完成日期')
+  if(closing&&verifying&&d.result!=='有效控制')throw Error('验证结果须为有效控制才能结案')
   if(closing&&d.repeat)throw Error('请先保存本次发生，再验证结案')
   if(closing&&!d.proof.trim())throw Error('请填写验证或结案依据')
   if(!closing&&!verifying&&d.proof.trim())throw Error('填写了验证依据，请选择本次验证结果')
-  if(verifying&&(!d.actual.trim()||!d.verifier.trim()||!d.proof.trim()))throw Error('请填写实际完成、验证人和验证依据')
+  if(verifying&&!asDate(d.actual))throw Error('请选择实际完成日期，完成备注不能代替日期')
+  if(verifying&&!d.verifier.trim())throw Error('请选择或填写验证人')
+  if(verifying&&!d.proof.trim())throw Error('请填写验证依据')
   if(!d.repeat&&before.state==='已结案')throw Error('已结案问题请使用再次发生')
   const first=i.events.length
   const record=form=>follow(p,i,user,form)
   if(d.repeat){
     record({kind:before.state==='已结案'?'复发':'再次发生',detail:d.cause})
   }
-  const index=i.actions.length>actionStart(i)?i.actions.length-1:-1
+  const index=i.actions.lastIndexOf(activeActions(i).at(-1))
   const old=i.actions[index]
   const priorProof=old?.proof
-  const changed=['cause','plan','due','actual','verifier','owner'].some(k=>d[k]!==before[k])
-  const update=d.repeat||changed
-  const supplied=['cause','plan','actual','due','verifier'].some(k=>d[k]?.trim())
-  if(update&&(old||supplied)){
+  const changed=['cause','plan','due','actual','note','verifier','owner'].some(k=>d[k]!==before[k])
+  const photoChange=['causeImages','images','noteImages','proofImages'].some(k=>JSON.stringify(d[k])!==JSON.stringify(before[k]))
+  const update=d.repeat||changed||photoChange
+  const supplied=['cause','plan','actual','note','due','verifier'].some(k=>d[k]?.trim())
+  if(update&&(old||supplied||photoChange)){
     const a={kind:'永久',images:[],proof:[],finished:'',...old,cause:d.cause,plan:d.plan,
       due:d.due||'',owner:d.owner,recordedVerifier:d.verifier.trim()}
-    if(d.actual!==before.actual||d.repeat)a.finished=/^\d{4}-\d{2}-\d{2}$/.test(d.actual)?d.actual:''
-    record({kind:'措施',index,action:a,detail:'',resp:d.resp,inlineActual:d.actual})
+    Object.assign(a,{note:d.note||'',finished:asDate(d.actual),images:copy(d.images),noteImages:copy(d.noteImages||[]),causeImages:copy(d.causeImages)})
+    record({kind:'措施',index,action:a,detail:'',resp:d.resp,inlineActual:d.actual||''})
+    i.actions[index<0?i.actions.length-1:index].proof=copy(d.proofImages)
+    current(i).action.proof=copy(d.proofImages)
   }
-  for(const k of ['grade','owner','type','resp','models','part','number','extra'])i[k]=copy(d[k])
+  for(const k of ['grade','owner','type','resp','models','part','number','extra','pictures'])i[k]=copy(d[k])
   i.title=d.title.trim()
   const progress=d.progress.trim()
   const modified=Object.keys(before).some(k=>JSON.stringify(before[k])!==JSON.stringify(d[k]))
   if(!d.repeat&&!modified&&!progress&&!verifying)throw Error('请先修改本行或补充进展')
-  if(progress||(!verifying&&!closing&&(current(i).status!==d.state||i.events.length===first))){
-    record({kind:'跟进',status:closing||verifying?current(i).status:d.state,
-      detail:progress||'主表编辑 · '+d.title+' · '+d.state})
+  if(progress||(!verifying&&!closing&&i.events.length===first)){
+    record({kind:'跟进',status:current(i).status,
+      detail:progress||'主表编辑 · '+d.title})
   }
   if(verifying){
-    const n=i.actions.length-1,a=i.actions[n]
-    if(n<actionStart(i)||!a.cause.trim()||!a.plan.trim()||!a.owner)throw Error('请先补齐原因、对策及负责人')
+    const n=i.actions.lastIndexOf(activeActions(i).at(-1)),a=i.actions[n]
+    if(n<actionStart(i)||!a.plan.trim()||!a.owner)throw Error('请先填写改善措施及负责人')
     // 手填的是业务记录。验证由当前 QE 执行，原表的完成说明和姓名不会自动产生签核。
     a.recordedVerifier=d.verifier.trim()
-    record({kind:'验证',index:n,result:d.result,detail:d.proof,inlineCompleted:true})
+    record({kind:'验证',index:n,result:d.result,detail:d.proof,pictures:copy(d.proofImages)})
   }
   if(closing)record({kind:'结案',detail:d.proof})
   const events=i.events.slice(first)
