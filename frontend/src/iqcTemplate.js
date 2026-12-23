@@ -1,4 +1,5 @@
 import {excelRows,point,clone,validatePoint,demoBatches,pointUnit,requirements,pointTitle} from './iqc.js'
+import {readingMode} from './iqcReading.js'
 import {parts,mm} from './quality/samples.js'
 import {isIqc} from './disposition.js'
 
@@ -7,7 +8,7 @@ export const versionText=n=>'V'+String(n??0).padStart(2,'0')
 export const stableId=p=>p.standardKey||'point-'+p.id
 
 // 只允许标准字段进入共用库，检验数据和人员信息保留在本批。
-const fields=['id','standardKey','no','kind','name','original','low','high','unit','spec','tool']
+const fields=['id','standardKey','no','kind','name','original','low','high','unit','spec','tool','readingMode']
 function cleanPoint(p){
  const data=Object.fromEntries(fields.filter(k=>p[k]!=null).map(k=>[k,p[k]]))
  return {...data,values:Array(5).fill('')}
@@ -33,7 +34,7 @@ export function startBatch(batch,template){
     templateVersion:template.version||0,standardPoints:points,seed:points.length?points:undefined}
 }
 
-const describe=p=>[p.no&&'点号 '+p.no,pointTitle(p),p.kind,p.original&&p.original!==p.name?p.original:'',requirements(p),p.tool].filter(Boolean).join(' · ')
+const describe=p=>[p.no&&'点号 '+p.no,pointTitle(p),p.kind,readingMode(p),p.original&&p.original!==p.name?p.original:'',requirements(p),p.tool].filter(Boolean).join(' · ')
 export function compareStandards(before,after){
  const rows=[]
  for(const [field,title] of [['name','品名'],['drawing','检验依据与版本']]){
@@ -117,7 +118,7 @@ export function syncForm(batch,record,current){
    drawing:record.basis.trim(),points,baseVersion:record.templateVersion??0,source:'报告同步'}
 }
 
-// 同一检验点且类型和单位一致才保留读数。移除或不兼容的已测行只在本批追溯。
+// 同一检验点且类型、读数方式和单位一致才保留读数。移除或不兼容的已测行只在本批追溯。
 export function upgradedDraft(record,current,history=[]){
  const next=clone(record)
  const old=new Map(next.points.filter(p=>!p.retained).map(p=>[stableId(p),p]))
@@ -129,7 +130,7 @@ export function upgradedDraft(record,current,history=[]){
  for(const p of standards(current)){
    const key=stableId(p),prior=old.get(key)
    if(!prior&&record.type!=='初检')continue
-   if(prior&&prior.kind===p.kind&&pointUnit(prior)===pointUnit(p)){
+   if(prior&&prior.kind===p.kind&&readingMode(prior)===readingMode(p)&&pointUnit(prior)===pointUnit(p)){
      p.values=prior.values
      if(prior.remark)p.remark=prior.remark
      p.id=prior.id

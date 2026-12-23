@@ -1,6 +1,7 @@
 <script setup>
 import {computed,ref,watch,nextTick,onMounted,onUnmounted} from 'vue'
 import {sortingSummary} from './iqcSorting'
+import {readingMode,gaugeLegend} from './iqcReading'
 import {reportSummary} from './iqc'
 import {savePaperPDF} from './iqcPdf'
 import {progress,isException} from './disposition'
@@ -8,6 +9,7 @@ import {pointTitle,requirements,abnormal,rowResult,readingText} from './iqc'
 import {groupedPoints,inspector,batchConclusion,roundNotes} from './iqcRounds'
 const props=defineProps({batch:Object,draft:Object,dirty:Boolean})
 const records=computed(()=>props.draft?[...props.batch.records,props.draft]:props.batch.records)
+const hasGauge=computed(()=>records.value.some(r=>r.points.some(p=>readingMode(p)==='通止组合')))
 const first=computed(()=>records.value[0])
 const last=computed(()=>props.batch.records.at(-1))
 const conclusion=computed(()=>batchConclusion(props.batch))
@@ -21,7 +23,7 @@ const photos=computed(()=>records.value.flatMap(r=>{
 const blocks=computed(()=>{
  const items=groupedPoints(records.value)
  const count=Math.max(5,...items.flatMap(g=>g.map(x=>x.point.values.length)))
- const width=Math.ceil(count/Math.ceil(count/(6)))
+ const width=Math.ceil(count/Math.ceil(count/(hasGauge.value?5:6)))
  const parts=[]
  for(let start=0;start<count;start+=width){
    const cols=Array.from({length:Math.min(width,count-start)},(_,i)=>start+i)
@@ -30,14 +32,15 @@ const blocks=computed(()=>{
      for(const {point:p,record:r} of group){
        if(start&&start>=p.values.length)continue
        const name=pointTitle(p)
-       const spec=(p.original&&p.original!==name?p.original+' · ':'')+requirements(p)
+       const mode=readingMode(p)
+       const spec=(mode&&mode!=='数值测量'?mode+' · ':'')+(p.original&&p.original!==name?p.original+' · ':'')+requirements(p)
        const cells=[p.no||'—',name,spec,p.tool||'—',r.type,...cols.map(i=>readingText(p,p.values[i])+(abnormal(p,p.values[i])?'*':'')),rowResult(p),p.remark||'—']
-       rows.push({group:p.id,cells,kind:p.kind})
+       rows.push({group:p.id,cells,kind:p.kind,gauge:mode==='通止组合'})
      }
    }
    if(rows.length)parts.push({name:'原始检验与历次复检',hint:'* 超差或异常　— 未测　·　样板 '+(start+1)+' 至 '+(cols.at(-1)+1),
      headers:['点号','检验项目','检验要求','量具','轮次',...cols.map(i=>'样板 '+(i+1)),'判别','备注'],
-     widths:[5,13,15,8,8,...cols.map(()=>33/cols.length),8,10],rows})
+     widths:hasGauge.value?[5,12,14,8,7,...cols.map(()=>38/cols.length),8,8]:[5,13,15,8,8,...cols.map(()=>33/cols.length),8,10],rows})
  }
  const visual=records.value.filter(r=>r.visual).map(r=>{
    const v=r.visual
@@ -141,12 +144,14 @@ onUnmounted(()=>window.removeEventListener('resize',paginate))
        <thead><tr><th v-for="s in part.headers" :key="s">{{s}}</th></tr></thead>
        <tbody><tr v-for="(row,n) in part.rows" :key="n">
         <td v-for="(v,k) in row.cells" :key="k" :class="{flag:!(row.kind==='螺纹'&&k>=5&&k<row.cells.length-2)&&(String(v).endsWith('*')||v==='不合格'||v==='未放行')}">
-          {{v==null||v===''?'—':v}}
+          <template v-if="row.gauge&&k>=5&&k<row.cells.length-2"><span class="gauge-end" v-for="(part,index) in v.split(/(?<=[/／])/)" :key="index">{{part}}</span></template>
+          <template v-else>{{v==null||v===''?'—':v}}</template>
         </td>
        </tr></tbody>
       </table>
     </div>
      <div class="paper-status">
+       <span v-if="hasGauge" class="gauge-legend">{{gaugeLegend}}</span>
        <template v-if="draft">
         <b>{{draft.type}} · 本轮结论待正式提交</b>
         <span>录入进度 {{totals.count-totals.missing}} / {{totals.count}}</span>

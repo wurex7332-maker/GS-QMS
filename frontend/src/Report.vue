@@ -76,6 +76,7 @@ const incomplete=computed(()=>{
   if (!editing.value) return ''
   if (!record.value.points.length&&!(record.value.recheck&&record.value.visual)) return record.value.recheck?'请选择本轮复检项目或追加外观':'待添加检验点'
   if (totals.value.pendingStandards) return '还有 '+totals.value.pendingStandards+' 项标准待核对，请点击检验项目补充'
+  if (totals.value.invalidPairs) return '请核对通止读数'
   if (totals.value.missing) return '还有 '+totals.value.missing+' 项读数待补全或核对'
   if (!record.value.basis.trim()) return '待填写检验依据'
   const visual=record.value.recheck&&!record.value.visual?'':visualError(record.value.visual,props.batch.qty)

@@ -1,4 +1,5 @@
 import {accounts,isIqc,applyAction,isException,progress} from './disposition.js'
+import {readingMode,gaugeReading,modes} from './iqcReading.js'
 import {classifyPoint} from './matchPoints.mjs'
 import {newSorting,sortingSummary} from './iqcSorting.js'
 export const key = 'gs-qms.iqc.demo.v1'
@@ -269,7 +270,7 @@ const equalLimit=(a,b)=>hasLimit(a)===hasLimit(b)&&(!hasLimit(a)||Number(a)===Nu
 export function samePoint(a,b){
   if(a.name.trim()!==b.name.trim()||a.kind!==b.kind||String(a.no||'')!==String(b.no||''))return false
   if(a.kind!=='尺寸')return a.spec===b.spec
-  return pointUnit(a)===pointUnit(b)&&equalLimit(a.low,b.low)&&equalLimit(a.high,b.high)
+  return readingMode(a)===readingMode(b)&&pointUnit(a)===pointUnit(b)&&equalLimit(a.low,b.low)&&equalLimit(a.high,b.high)
 }
 export function requirements(p) {
   if(validatePoint(p))return '待核对 · '+(p.original||'点击项目补充标准')
@@ -281,6 +282,7 @@ export function requirements(p) {
 export function validatePoint(p) {
   if (p.kind==='螺纹'&&!p.name.trim()&&!p.original?.trim())return '请填写螺纹规格'
   if (p.kind === '外观'||p.kind==='螺纹')return ''
+  if(!modes.includes(readingMode(p)))return '请核对读数方式'
   return limitError(p) || (pointUnit(p)?'':'请核对单位')
 }
 // 旧记录保留实际填写的通规、止规和人工意见，不从量规组合推断结论。
@@ -295,6 +297,8 @@ export function judge(p,v) {
   if(validatePoint(p))return '无效'
   if(p.kind==='螺纹')return threadText(v).trim()?'人工判定':'空白'
   if (p.kind === '外观') return ['正常','异常'].includes(v.trim())?v.trim():'人工判读'
+  if(readingMode(p)==='通止组合')return gaugeReading(v).error?'无效':'人工判定'
+  if(readingMode(p)==='人工记录')return '人工判定'
   if (!numeric(v)) return '无效'
   return (hasLimit(p.low)&&+v < +p.low) || (hasLimit(p.high)&&+v > +p.high) ? '超差' : '正常'
 }
@@ -311,7 +315,7 @@ export function rowResult(p){
   if(issues(p))return (p.kind==='尺寸'?'超差 ':'异常 ')+issues(p)
   if(states.includes('空白'))return '待录入'
   if(states.includes('人工判读'))return '人工判读'
-  return p.kind==='螺纹'?'人工判定':'正常'
+  return states.includes('人工判定')?'人工判定':'正常'
 }
 export function summary(points) {
   const pendingStandards=points.filter(p=>validatePoint(p)).length
@@ -320,11 +324,16 @@ export function summary(points) {
   const over = values.filter(v => v==='超差').length
   const descriptions=values.filter(v=>v==='人工判读').length
   const defects = values.filter(v => v==='异常').length
-  const manualThread=values.includes('人工判定')
+  const manualThread=points.some(p=>p.kind==='螺纹'&&p.values.some(v=>judge(p,v)==='人工判定'))
+  const manualDimensions=points.filter(p=>p.kind==='尺寸'&&readingMode(p)!=='数值测量')
+  const manualModes=[...new Set(manualDimensions.map(readingMode))]
+  const invalidPairs=manualDimensions.filter(p=>readingMode(p)==='通止组合')
+    .reduce((n,p)=>n+p.values.filter(v=>judge(p,v)==='无效').length,0)
   const flags=[pendingStandards&&pendingStandards+' 项标准待核对',descriptions&&'外观描述 '+descriptions+' 项待人工判读',
-    manualThread&&'螺纹由 IQC 人工判定',
+    manualThread&&'螺纹由 IQC 人工判定',manualModes.length&&manualModes.join('、')+'由 IQC 人工判定',
+    invalidPairs&&invalidPairs+' 格通止读数待核对',
     over&&'超差 '+over+' 项次',defects&&'外观异常 '+defects+' 项次'].filter(Boolean)
-  return { count:values.length, missing, over, defects, pendingStandards, manualThread,
+  return { count:values.length, missing, over, defects, pendingStandards, manualThread, manualDimensions:manualDimensions.length, invalidPairs,
     text:flags.join(' · ')||(!values.length?'待录入':missing?'未完成':'未见超差或异常') }
 }
 
@@ -348,6 +357,8 @@ export function fillExample(points, over) {
     p.values = p.values.map((_,i) => {
       if (p.kind==='螺纹')return '通规通、止规止'
       if (p.kind==='外观') return '正常'
+      if(readingMode(p)==='通止组合')return ''
+      if(readingMode(p)==='人工记录')return '试装顺畅'
       if (!hasLimit(p.low)||!hasLimit(p.high)){
         const upper=hasLimit(p.high)
         const edge=Number(upper?p.high:p.low)
@@ -359,7 +370,7 @@ export function fillExample(points, over) {
       const value = over && first && i===2 ? +p.high + 0.02 : n
       return String(+value.toFixed(8))
     })
-    if (p.kind==='尺寸') first=false
+    if (readingMode(p)==='数值测量') first=false
   }
 }
 

@@ -9,6 +9,8 @@ import {fullRows,addRetest} from './iqcRounds'
 import {limits} from './matchPoints.mjs'
 import PointImport from './PointImport.vue'
 import UnitPicker from './UnitPicker.vue'
+import DimensionReading from './DimensionReading.vue'
+import {readingMode,recommendMode,modes} from './iqcReading'
 import ThreadReading from './ThreadReading.vue'
 import ToolPicker from './ToolPicker.vue'
 import { Plus, Upload, EditPen, ArrowDown } from '@element-plus/icons-vue'
@@ -21,6 +23,8 @@ const history=computed(()=>{
   return i<0?props.batch.records:props.batch.records.slice(0,i)
 })
 const displayRows=computed(()=>fullRows(history.value,props.report))
+const hasThread=computed(()=>displayRows.value.some(p=>p.kind==='螺纹'))
+const wideSamples=computed(()=>hasThread.value||displayRows.value.some(p=>p.kind==='尺寸'&&readingMode(p)!=='数值测量'))
 const rowKey=row=>(row.prior?row.sourceId:'new')+'-'+row.id
 function append(row){
   const p=history.value.flatMap(r=>r.points).findLast(v=>v.id===row.id)
@@ -69,6 +73,7 @@ async function closeEditor(){
 }
 function open(p) {
   draft.value = p ? clone(p) : point(maxPointId()+1)
+  if(draft.value.kind==='尺寸')draft.value.readingMode=readingMode(draft.value)
   if(!p)draft.value.standardKey=crypto.randomUUID()
   error.value=''
   originalPoint=JSON.stringify(draft.value)
@@ -84,9 +89,16 @@ function matchOriginal(){
 function applyPoint() {
   error.value = validatePoint(draft.value)
   if (error.value) return
-  if (existing.value) Object.assign(existing.value,draft.value)
+  const focusGauge=!props.templateOnly&&readingMode(draft.value)==='通止组合'&&(!existing.value||readingMode(existing.value)!=='通止组合')
+  if(draft.value.kind!=='尺寸')delete draft.value.readingMode
+  if (existing.value) {
+    if(!props.templateOnly&&readingMode(existing.value)!==readingMode(draft.value))props.report.decision=''
+    delete existing.value.readingMode
+    Object.assign(existing.value,draft.value)
+  }
   else points.value.push(draft.value)
   editor.value=false
+  if(focusGauge)nextTick(()=>table.value?.$el.querySelector('#sample-'+draft.value.id+'-1')?.focus())
 }
 async function removePoint(){
   try {
@@ -132,7 +144,7 @@ function revealSample(event){
  })
 }
 function nextInput(event) {
-  if(event.isComposing||event.keyCode===229)return
+  if(event.isComposing||event.keyCode===229||!event.target.matches('.measure-value input,input.measure-value'))return
   event.preventDefault()
   const inputs = [...table.value.$el.querySelectorAll('input.measure-value, .measure-value input')]
   inputs[inputs.indexOf(event.target)+1]?.focus()
@@ -145,7 +157,7 @@ function cellState(p,v){
 </script>
 
 <template>
-  <section ref="surface" class="measure">
+  <section ref="surface" class="measure" @keydown.enter.capture="nextInput">
     <div class="bar">
       <h2>{{templateOnly?'模板检验点':previous?'原始检验与复检记录':'检验点与实测数据'}}</h2>
       <span v-if="previous">初检 {{batch.records[0].points.length}} 项　{{report.type}} 选中 {{points.length}} 项</span>
@@ -153,7 +165,7 @@ function cellState(p,v){
       <span v-if="editing&&!templateOnly" class="scope-tip">默认仅调整本批</span>
       <div class="actions" v-if="editing">
         <slot name="sync"/>
-        <ElButton v-if="!templateOnly && points.length && empty" @click="fillExample(points,!batch.records.length)">填入演示读数</ElButton>
+        <ElButton v-if="!templateOnly && points.length && empty" @click="fillExample(points,!batch.records.length)">{{points.some(p=>readingMode(p)==='通止组合')?'填入其他演示读数':'填入演示读数'}}</ElButton>
         <ElButton :type="points.length?'default':'primary'" :icon="Upload" @click="importing=true">导入检验点</ElButton>
         <ElButton ref="addButton" :icon="Plus" :type="!points.length && batch.isNew?'primary':'default'" @click="open()">新增检验点</ElButton>
       </div>
@@ -190,31 +202,33 @@ function cellState(p,v){
           <small v-if="row.original&&row.original!==pointTitle(row)">原文 {{row.original}}</small>
           <small v-if="!templateOnly">{{ requirements(row) }}</small>
           <small v-else-if="row.kind!=='尺寸'||validatePoint(row)">{{requirements(row)}}</small>
+          <small v-if="!templateOnly&&row.kind==='尺寸'&&readingMode(row)!=='数值测量'" class="read-method">{{readingMode(row)}} · 人工判定</small>
+          <small v-else-if="editing&&!templateOnly&&!row.prior&&row.kind==='尺寸'&&recommendMode(row.tool)==='通止组合'&&!row.readingMode">点项目可选通止组合</small>
           <small v-if="row.retained" class="warning">本批保留 · 不同步</small>
 
         </template>
       </ElTableColumn>
       <template v-if="templateOnly">
-       <ElTableColumn label="类型" prop="kind" width="84"/>
+       <ElTableColumn label="类型" width="110"><template #default="{row}">{{row.kind}}<small v-if="row.kind==='尺寸'">{{readingMode(row)}}</small></template></ElTableColumn>
        <ElTableColumn v-for="(label,key) in {low:'下限',high:'上限',unit:'单位'}" :key="key" :label="label" min-width="86">
         <template #default="{row}">{{row.kind!=='尺寸'?'—':key==='unit'?pointUnit(row):row[key]===''?'—':row[key]??'—'}}</template>
        </ElTableColumn>
       </template>
       <ElTableColumn label="量具" min-width="90" prop="tool"/>
-      <ElTableColumn v-for="i in (templateOnly?0:sampleCount)" :key="i" :label="'样板 '+i" min-width="102" align="center">
+      <ElTableColumn v-for="i in (templateOnly?0:sampleCount)" :key="i" :label="'样板 '+i" :min-width="wideSamples?155:102" align="center">
         <template #default="{row}">
           <span v-if="row.prior" :class="{danger:abnormal(row,row.values[i-1])}">{{readingText(row,row.values[i-1])}}</span>
           <span v-else-if="editing && validatePoint(row)" class="warning">—</span>
           <ThreadReading v-else-if="editing&&row.kind==='螺纹'&&i<=row.values.length" v-model:value="row.values[i-1]"
-            :id="'sample-'+row.id+'-'+i" :label="label(row,i)" @keydown.enter="nextInput"/>
+            :id="'sample-'+row.id+'-'+i" :label="label(row,i)"/>
           <ElAutocomplete v-else-if="editing && row.kind==='外观'&&i<=row.values.length" :id="'sample-'+row.id+'-'+i"
             :model-value="row.values[i-1]||''" @update:model-value="v=>row.values[i-1]=v"
             :class="cellState(row,row.values[i-1]??'')" :fetch-suggestions="appearanceOptions"
             :debounce="0" :suffix-icon="ArrowDown" placeholder="选或填" :aria-label="label(row,i)" clearable/>
           <span v-else-if="i>row.values.length">—</span>
           <span v-else-if="!editing" :class="{danger:abnormal(row,row.values[i-1])}">{{ readingText(row,row.values[i-1]) }}</span>
-          <ElInput v-else v-model="row.values[i-1]" :id="'sample-'+row.id+'-'+i" :aria-label="label(row,i)"
-            class="measure-value" :class="cellState(row,row.values[i-1])" inputmode="decimal" placeholder="—" @keydown.enter="nextInput"/>
+          <DimensionReading v-else v-model="row.values[i-1]" :point="row" :id="'sample-'+row.id+'-'+i"
+            :label="label(row,i)" :state="cellState(row,row.values[i-1])"/>
         </template>
       </ElTableColumn>
       <ElTableColumn v-if="!templateOnly" label="备注" min-width="132">
@@ -244,7 +258,8 @@ function cellState(p,v){
     </ElTable>
     <div class="hint" v-if="points.length&&!templateOnly">
       {{ report.source || '按图纸手工建立' }}<span v-if="editing">　·　点击项目修改要求，按 Enter 连续录入，可单项加测。外观可逐格选择或填写，描述由 IQC 人工判读。</span>
-      <div v-if="editing&&points.some(p=>p.kind==='螺纹')">通止规可输入数字或文字，由 IQC 人工判定。</div>
+      <div v-if="points.some(p=>readingMode(p)==='通止组合')">T 表示通，Z 表示止。每格一通一止，顺序不限，如 8.03Z/8.02T。由 IQC 人工判定。</div>
+      <div v-if="hasThread">螺纹检验按实际情况填写，由 IQC 人工判定。</div>
     </div>
   </section>
 
@@ -271,6 +286,15 @@ function cellState(p,v){
       <ElFormItem v-else-if="draft.kind==='螺纹'" label="判定要求">逐件填写数字或文字，无需上下限，由 IQC 人工判定。</ElFormItem>
       <ElFormItem v-else label="外观要求"><ElInput v-model="draft.spec" placeholder="选填"/></ElFormItem>
       <ElFormItem label="量具"><ToolPicker v-model="draft.tool" aria-label="检验点量具" placeholder="下拉选择或自定义输入（选填）"/></ElFormItem>
+      <ElFormItem v-if="draft.kind==='尺寸'" label="读数方式">
+        <ElSelect :model-value="readingMode(draft)" aria-label="读数方式" @change="v=>draft.readingMode=v">
+          <ElOption v-for="mode in modes" :key="mode" :value="mode"/>
+        </ElSelect>
+        <small v-if="readingMode(draft)==='通止组合'">每格一通一止，如 8.03Z/8.02T 或 8.02通/8.03止。由 IQC 人工判定。</small>
+        <small v-else-if="readingMode(draft)==='人工记录'">可填数字或文字，由 IQC 人工判定。</small>
+        <small v-else-if="recommendMode(draft.tool)==='通止组合'">当前按数值判别。若记录通、止两端，请选择「通止组合」。</small>
+        <small v-if="!templateOnly&&existing&&readingMode(existing)!==readingMode(draft)" class="warning">保留原读数，按新方式核对，须重新确认检验结论。</small>
+      </ElFormItem>
       <span class="danger" role="alert">{{ error }}</span>
     </ElForm>
     <template #footer><ElButton v-if="existing" type="danger" plain style="margin-right:auto" @click="removePoint">移除检验点</ElButton>
@@ -290,4 +314,9 @@ function cellState(p,v){
 .measure .bar,.measure .actions{flex-wrap:wrap;gap:8px;min-width:0}
 .measure .actions :deep(.el-button){margin-left:0}
 .scope-tip{color:#637991;font-size:13px}
+.read-method{color:var(--el-color-primary)}
+.readings :deep(.cell){overflow-wrap:anywhere;white-space:normal}
+:global(.el-dialog.point-editor .el-dialog__body){max-height:calc(82vh - 124px);overflow:auto;padding-right:6px}
+:global(.el-dialog.point-editor .el-form-item){margin-bottom:12px}
+:global(.el-dialog.point-editor small){line-height:1.5}
 </style>

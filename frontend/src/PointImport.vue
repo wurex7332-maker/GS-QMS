@@ -3,6 +3,7 @@ import {computed,ref} from 'vue'
 import {ElButton,ElCheckbox,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag} from 'element-plus'
 import {ElDialog,mayDiscard} from './iqcDialog'
 import {Upload} from '@element-plus/icons-vue'
+import {modes,recommendMode,readingMode} from './iqcReading.js'
 import {templatePoints} from './iqcTemplate'
 import {point,validatePoint,requirements,pointUnit,samePoint,hasLimit,limitError} from './iqc'
 import UnitPicker from './UnitPicker.vue'
@@ -32,6 +33,7 @@ function selectSheet(i){
   checked.value=false
   rows.value=source.value.points.map(raw=>{
     const row=classifyPoint(raw)
+    if(row.kind==='尺寸')row.readingMode=source.value.template?readingMode(row):recommendMode(row.tool)
     return {...row,unit:pointUnit(row),selected:state(row)==='可导入'&&!validatePoint(row)}
   })
   baseline=JSON.stringify(rows.value)
@@ -43,7 +45,7 @@ function load(title,data){
   selectSheet(0)
 }
 function standard(){
-  load('当前料号模板',[{name:props.batch.name,code:props.batch.code,points:templatePoints(props.batch).map((p,i)=>({...p,line:i+1,original:p.name}))}])
+  load('当前料号模板',[{template:true,name:props.batch.name,code:props.batch.code,points:templatePoints(props.batch).map((p,i)=>({...p,line:i+1,original:p.name}))}])
 }
 function demo(){load('IQC检验模版-718主轴.xls',[sample])}
 async function upload(e){
@@ -78,7 +80,7 @@ function confirm(){
     p.kind=r.kind
     p.original=r.original
     p.no=r.no||''
-    if(r.kind==='尺寸')p.unit=pointUnit(r)
+    if(r.kind==='尺寸'){p.unit=pointUnit(r);p.readingMode=readingMode(r)}
     return p
   })
   emit('confirm',data,name.value+' / '+source.value.name+' · 行 '+chosen.value.map(r=>r.line).join('、'))
@@ -117,6 +119,15 @@ if(!props.batch.isNew)standard()
         <ElTableColumn label="标准原文" min-width="158"><template #default="{row}">{{row.original}}</template></ElTableColumn>
         <ElTableColumn label="项目 / 部位（选填）" min-width="172"><template #default="{row}"><ElInput v-model="row.name" :aria-label="'项目'+row.line"/></template></ElTableColumn>
         <ElTableColumn label="量具" width="155"><template #default="{row}"><ToolPicker v-model="row.tool" :aria-label="'量具'+row.line"/></template></ElTableColumn>
+        <ElTableColumn label="读数方式" width="146"><template #default="{row}">
+          <template v-if="row.kind==='尺寸'">
+            <ElSelect v-model="row.readingMode" :aria-label="'读数方式'+row.line">
+              <ElOption v-for="mode in modes" :key="mode" :value="mode"/>
+            </ElSelect>
+            <small v-if="!source.template&&recommendMode(row.tool)==='通止组合'">推荐通止组合，请核对</small>
+          </template>
+          <span v-else>{{row.kind==='螺纹'?'人工记录':'外观判读'}}</span>
+        </template></ElTableColumn>
         <ElTableColumn label="下限 / 上限 / 单位（可只填一侧）或外观要求" min-width="316"><template #default="{row}">
           <div v-if="row.kind==='尺寸'">
             <div class="bounds">
