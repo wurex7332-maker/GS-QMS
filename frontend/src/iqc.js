@@ -33,6 +33,28 @@ export function recheckCause(batch){
 export function inspectionClosed(batch){
   return progress(last(batch)).marked&&!recheckCause(batch)
 }
+export function canRevokeRecheck(batch,actor){
+  const previous=last(batch),draft=batch.draft?.record
+  return !!(isIqc(actor)&&batch.owner===actor&&previous?.decision==='合格'&&
+    !progress(previous).marked&&!recheckCause(batch)&&draft?.recheck&&
+    !draft.recheck.cause&&draft.recheck.from===previous.id&&
+    draft.id===batch.id+'-'+(batch.records.length+1))
+}
+
+// 只有与确认框对应的同一版草稿可以撤销。保留原始快照，不写入正式检验轮次。
+export function stageRevoke(batches,id,expected,actor,time){
+  const batch=batches.find(b=>b.id===id)
+  if(!batch||!canRevokeRecheck(batch,actor))throw Error('当前状态或经办人不允许撤销本次复检')
+  if(!expected||JSON.stringify(batch.draft)!==JSON.stringify(expected))
+    throw Error('草稿已变化，请重新核对')
+  const {draft,...rest}=batch
+  const source=last(batch).id
+  const event={actor,time,type:'撤销自选复检',detail:source+' · 草稿保存于 '+draft.savedAt+' · 恢复待贴合格标'}
+  const next={...rest,activity:[...(batch.activity||[]),event],
+    revokedRechecks:[...(batch.revokedRechecks||[]),{source,actor,time,draft:clone(draft)}]}
+  if(pendingLabel(next)?.label!=='合格标')throw Error('原待贴标任务已变化，请重新核对')
+  return batches.map(b=>b===batch?next:b)
+}
 export function pendingLabel(batch){
   const record=last(batch)
   if(!record||batch.draft)return null
@@ -157,7 +179,7 @@ export function stageInspection(batches,active,record,asDraft,actor='iqc'){
   if(asDraft){
     const totals=summary(record.points)
     events.push({actor,time,type:'保存'+record.type+'草稿',detail:'已录 '+(totals.count-totals.missing)+' / '+totals.count})
-    batch.draft={record:clone(record),savedAt:stamp()}
+    batch.draft={record:clone(record),savedAt:stamp(),revision:crypto.randomUUID()}
   }else{
     batch.records.push(clone(record))
     delete batch.draft

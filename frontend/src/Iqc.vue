@@ -7,7 +7,7 @@ import PendingTable from './PendingTable.vue'
 import ComplaintRecords from './ComplaintRecords.vue'
 import {complaintKey,readComplaints,storeKey} from './complaints'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { demoBatches, key, last, statusOf, workMatches, clone, stageInspection, teamKey, takeOver, canWork, pendingLabel, stageLabels, prepareSubmission, recheckCause } from './iqc'
+import { demoBatches, key, last, statusOf, workMatches, clone, stageInspection, stageRevoke, teamKey, takeOver, canWork, pendingLabel, stageLabels, prepareSubmission, recheckCause } from './iqc'
 import Report from './Report.vue'
 import InspectionActor from './InspectionActor.vue'
 import {templateStore,readVersions,catalog,startBatch} from './iqcTemplate'
@@ -249,6 +249,16 @@ function persist(data) {
     return false
   }
 }
+function revokeRecheck(expected){
+  if(!active.value||readCompleted.value||board.value)return
+  try{
+    const index=active.value.records.length-1
+    const next=stageRevoke(batches.value,active.value.id,expected,actor.value,new Date().toLocaleString('sv-SE'))
+    if(!persist(next))return
+    report.value.view(index)
+    ElMessage.success('已撤销自选复检，原报告恢复待贴合格标')
+  }catch(error){ElMessage.warning(error.message)}
+}
 function saveDraft(record,onSaved){
   try{
     const next=stageInspection(batches.value,active.value,record,true,actor.value)
@@ -347,7 +357,7 @@ async function reset() {
               <ElButton size="small" :icon="ArrowLeft" @click="go('workbench')">返回 IQC 工作台</ElButton>
               <ElButton v-if="!fromDesk" size="small" :icon="ArrowLeft" @click="back">返回来料台账</ElButton>
             </div>
-            <Report :read-only="readCompleted" ref="report" :key="active.id" :batch="active" :batches="batches" :target="targetReport" @act="handleAction" @save="save" @save-draft="saveDraft"/>
+            <Report :read-only="readCompleted" ref="report" :key="active.id" :batch="active" :batches="batches" :target="targetReport" @act="handleAction" @save="save" @save-draft="saveDraft" @revoke="revokeRecheck"/>
           </template>
         </main>
       </div>
