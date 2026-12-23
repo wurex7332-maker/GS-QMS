@@ -22,9 +22,13 @@ const project = {
   code:'QE', title:'项目问题',
   pages:[
     { id:'qe', icon:TrendCharts, title:'项目进度对比', href:'/#/qe/board' },
-    { id:'phase', icon:DataAnalysis, title:'阶段分析', href:'/#/qe/board/phase' },
   ],
 }
+// 页内视图保留原书签和路由，共用一个左栏入口。
+const projectTabs = [
+  { id:'phase', href:'/#/qe/board/phase' },
+  { id:'example', href:'/#/qe/board/example' },
+]
 const home = { id:'home', icon:House, label:'工作台', title:'工作台', sections:[{pages:[workbench, desk]}] }
 const iqc = { id:'iqc', icon:Checked, label:'IQC', title:'来料检验', sections:[{pages:[ledger]}] }
 const quality = { id:'quality', icon:Folder, label:'QE', title:'项目品质', sections:[{pages:[projects, issues, verify]}] }
@@ -34,21 +38,21 @@ const reset = { id:'reset', icon:RefreshLeft, title:'重置 QE 演示' }
 
 const menus = [home, iqc, quality, boards]
 export const pageMenus = menus.flatMap(item => item.sections.flatMap(section => section.pages))
-export const hrefFor = id => id === 'example' ? '/#/qe/board/example' : pageMenus.find(item => item.id === id)?.href
-export const isQeBoard = view => view === 'example' || project.pages.some(p => p.id === view)
+const routes = [...pageMenus, ...projectTabs]
+export const hrefFor = id => routes.find(item => item.id === id)?.href
+export const isQeBoard = view => view === 'qe' || projectTabs.some(p => p.id === view)
 export const isQeView = view => isQeBoard(view) || view === 'review' || view.startsWith('#/qe')
 
 export function routeView(hash) {
   if (hash === '#/boards' || hash === '#/iqc/board') return 'B'
-  if (hash === hrefFor('example').slice(1)) return 'example'
   if (/^#\/qe(?:\/(?:projects|verify|ledger(?:\/[A-Za-z0-9_-]+)?))?$/.test(hash)) return hash
-  const page = pageMenus.find(item => item.href === '/' + hash)
+  const page = routes.find(item => item.href === '/' + hash)
   return !page || page === ledger ? '' : page.id
 }
 
 export function activeMenu(view) {
   if (!view) return 'ledger'
-  if (view === 'example') return 'phase'
+  if (isQeBoard(view)) return 'qe'
   if (view === '#/qe/ledger' || view.startsWith('#/qe/ledger/')) return 'issues'
   return pageMenus.find(item => item.href === '/' + view)?.id || view
 }

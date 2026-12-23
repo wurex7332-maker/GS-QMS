@@ -1,5 +1,5 @@
 <script setup>
-import {computed,ref,watch,nextTick} from 'vue'
+import {computed,ref,watch,nextTick,onDeactivated} from 'vue'
 import {ElButton,ElMessage,ElTag,ElSelect,ElOption,ElDatePicker,ElTable,ElTableColumn,ElDialog,ElPagination,ElScrollbar} from 'element-plus'
 import 'element-plus/es/components/scrollbar/style/css'
 import {Filter,InfoFilled} from '@element-plus/icons-vue'
@@ -7,12 +7,35 @@ import 'element-plus/es/components/date-picker/style/css'
 import 'element-plus/es/components/pagination/style/css'
 import 'element-plus/es/components/empty/style/css'
 import {stages,dates,replay,atStage,tally,ratio} from './projects'
+import TimelinessBoard from '../qe/TimelinessBoard.vue'
 import {db,commit} from '../qe/store'
 import {lanes} from '../qe/trial.js'
 import {projectLabel,projectOptions} from '../qe/model'
 import {hrefFor} from './iqcMenus'
 const trial=import.meta.env.DEV&&location.port==='5176'
 const props=defineProps({view:{type:String,required:true}})
+// 沿用现有看板路由，查询参数只负责直达页内的及时率视图。
+const timePanel=ref()
+const timely=ref(props.view==='qe'&&new URLSearchParams(location.search).get('qeTab')==='timeliness')
+const visitedTime=ref(timely.value)
+function updateAddress(){
+  const url=new URL(location.href)
+  if(timely.value)url.searchParams.set('qeTab','timeliness')
+  else url.searchParams.delete('qeTab')
+  if(url.href!==location.href)history.replaceState(history.state,'',url)
+}
+function tab(next){
+  timely.value=next==='timeliness'
+  if(timely.value)visitedTime.value=true
+  updateAddress()
+  const dest=timely.value?'list':next
+  if(mode.value!==dest)switchTo(dest)
+}
+function leaveTiming(){
+  if(timely.value){timely.value=false;updateAddress()}
+}
+watch(()=>props.view,view=>{if(view!=='qe')leaveTiming()})
+onDeactivated(leaveTiming)
 const projects=computed(()=>db.projects)
 const labels=computed(()=>new Map(projects.value.map(p=>[p.code,projectLabel(p)])))
 const phases=p=>p.phases||stages
@@ -115,16 +138,21 @@ watch(rows, list=>{
 })
 </script>
 <template>
-  <div class="qe">
+  <div class="qe" :class="{'timely-view':timely}">
     <div class="qe-head">
       <div class="inline"><ElButton size="small" @click="returnDesk">‹ 返回工作台</ElButton>
-      <h1><ElTag v-if="trial" type="warning" effect="dark">QE 试改版 · S03-R8</ElTag> QE 项目问题 · {{mode==='list'?'项目进度对比':mode==='phase'?'阶段分析':'跨阶段示例'}}</h1></div>
+      <h1>QE 项目问题看板</h1><ElTag v-if="trial" type="warning" effect="dark">QE 试改版 · S04-T13</ElTag></div>
+      <div class="view-tabs" aria-label="项目问题看板视图">
+        <ElButton v-for="[v,label] in [['list','项目进度对比'],['phase','阶段分析'],['timeliness','结案及时率']]" :key="v"
+          text :class="{current:timely?v==='timeliness':mode===v}" :aria-pressed="timely?v==='timeliness':mode===v" @click="tab(v)">{{label}}</ElButton>
+      </div>
       <div class="inline">
-        <ElButton :type="mode==='example'?'primary':'default'" @click="switchTo('example')">跨阶段示例</ElButton>
-        <ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
+        <ElButton :type="mode==='example'?'primary':'default'" @click="tab('example')">跨阶段示例</ElButton>
+        <ElButton :icon="InfoFilled" @click="timely?timePanel.showRules():rules=true">统计口径</ElButton>
       </div>
     </div>
-    <div class="qe-main">
+    <TimelinessBoard v-if="visitedTime" v-show="timely" ref="timePanel" :visible="timely" :projects="projects"/>
+    <div class="qe-main" v-show="!timely">
       <div class="q-panel controls-q" v-if="mode==='list'">
         <div class="inline">
           <ElSelect :model-value="filters.group" clearable filterable allow-create default-first-option
@@ -271,7 +299,11 @@ watch(rows, list=>{
 .qe-head,.qe-head .inline,.controls-q .inline{flex-wrap:wrap}
 .qe .controls-q .el-select{min-width:120px}
 .qe-head{padding:14px 20px;background:#fff;border-bottom:1px solid var(--line)}
-.qe-head h1{font-size:22px}
+.qe-head h1{font-size:21px}
+.qe.timely-view{min-width:0}
+.qe .view-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.view-tabs .el-button{font-size:15px;height:37px;border-radius:0;color:#50677e}
+.view-tabs .el-button.current{box-shadow:inset 0 -3px #2684eb;color:#146acb;font-weight:600}
 .project-name{display:block;max-width:126px;overflow:hidden;text-overflow:ellipsis}
 .qe .project-scroll :deep(.el-table__header .cell){font-size:13px}
 .inline{justify-content:flex-start;gap:10px}
@@ -279,7 +311,7 @@ watch(rows, list=>{
 .q-panel{background:white;border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .qe .el-button+.el-button{margin-left:0}
 .qe .board-back{justify-content:flex-start}
-.qe :deep(.el-table__row .el-button--small:not(.is-link)){width:88px;height:26px}
+.qe-main :deep(.el-table__row .el-button--small:not(.is-link)){width:88px;height:26px}
 .controls-q{padding:10px 16px}
 .controls-q .el-select{flex:1}
 .extra{margin-top:12px;flex-wrap:wrap}

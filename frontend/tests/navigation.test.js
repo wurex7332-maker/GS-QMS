@@ -12,7 +12,7 @@ test('IQC、QE 与看板可双向跳转，每页仅有一个对应菜单项', ()
     assert.deepEqual(groups[0], [['workbench','desk']])
     assert.deepEqual(groups[1], [['ledger']])
     assert.deepEqual(groups[2][0], ['projects','issues','verify'])
-    assert.deepEqual(groups[3], [['A','B','C','D'],['qe','phase']])
+    assert.deepEqual(groups[3], [['A','B','C','D'],['qe']])
     assert.deepEqual(menus[3].sections.map(s => s.code+' '+s.title), ['IQC 来料品质','QE 项目问题'])
     const pages = menus.flatMap(m => m.sections.flatMap(s => s.pages))
     const ids = pages.map(m => m.id)
@@ -20,7 +20,7 @@ test('IQC、QE 与看板可双向跳转，每页仅有一个对应菜单项', ()
     assert.equal(new Set(ids).size, ids.length)
     assert.equal(new Set(hrefs).size, hrefs.length)
     assert.ok(ids.includes(activeMenu(view)), view)
-    for (const id of ['workbench','ledger','A','B','C','D','desk','qe','phase']) {
+    for (const id of ['workbench','ledger','A','B','C','D','desk','qe']) {
       assert.ok(ids.includes(id), view + ' → ' + id)
       assert.ok(hrefFor(id).startsWith('/#/'))
     }
@@ -31,14 +31,19 @@ test('IQC、QE 与看板可双向跳转，每页仅有一个对应菜单项', ()
   }
 })
 
-test('所有看板均可直达，旧首页书签落在同料号对比，示例归入阶段分析', () => {
+test('所有看板均可直达，阶段分析与跨阶段示例共用项目看板入口', () => {
   for (const id of ['A','B','C','D','qe','phase']) {
     assert.equal(routeView(hrefFor(id).slice(1)), id)
   }
   assert.equal(routeView('#/boards'), 'B')
   assert.equal(routeView('#/qe/board'), 'qe')
   assert.equal(routeView('#/qe/board/phase'), 'phase')
-  assert.equal(activeMenu(routeView('#/qe/board/example')), 'phase')
+  assert.equal(routeView('#/qe/board/example'), 'example')
+  for (const view of ['qe','phase','example']) {
+    assert.ok(isQeBoard(view))
+    assert.equal(activeMenu(view), 'qe')
+    assert.equal(routeView(hrefFor(view).slice(1)), view)
+  }
   assert.equal(routeView('#/qe/ledger/RX'), '#/qe/ledger/RX')
 })
 
