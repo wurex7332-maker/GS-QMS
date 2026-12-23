@@ -10,7 +10,7 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { demoBatches, key, last, statusOf, workMatches, clone, stageInspection, teamKey, takeOver, canWork, pendingLabel, stageLabels, prepareSubmission, recheckCause } from './iqc'
 import Report from './Report.vue'
 import InspectionActor from './InspectionActor.vue'
-import {templateStore,catalog,startBatch} from './iqcTemplate'
+import {templateStore,readVersions,catalog,startBatch} from './iqcTemplate'
 const TemplateManager=defineAsyncComponent(()=>import('./TemplateManager.vue'))
 import {readCalendar,startClock,clockText} from './iqcMetrics'
 import {leadKey,assign} from './lead'
@@ -44,9 +44,20 @@ watch(actor,()=>{
   if(!active.value&&!isQeView(board.value)&&board.value!=='workbench')go('workbench')
 })
 const archive=ref(null)
-const versions=ref(JSON.parse(localStorage.getItem(templateStore)||'[]'))
+const versions=ref([]),templateFailure=ref(false)
+function reloadTemplates(){
+ try{
+   const next=readVersions()
+   readCalendar()
+   versions.value=next
+   templateFailure.value=false
+ }catch{
+   templateFailure.value=true
+ }
+}
+reloadTemplates()
 const templates=computed(()=>catalog(versions.value))
-provide(leadKey,{templateMode,transfer,versions,templates,filters,archive,addExamples})
+provide(leadKey,{reloadTemplates,templateMode,transfer,versions,templates,filters,archive,addExamples})
 function addExamples(rows){
  if(actor.value!=='leader'||!rows.length||rows.some(row=>batches.value.some(b=>b.id.toLowerCase()===row.id.toLowerCase())))return false
  return persist([...rows,...batches.value])
@@ -65,6 +76,7 @@ const board=ref(boardRoute())
 const qeShell=ref()
 const quality=ref()
 async function navigate(view){
+  if(templateFailure.value&&['standards','complaints'].includes(view))return ElMessage.warning('请先恢复本机 IQC 数据')
   if(view==='complaints'&&actor.value==='leader'){openComplaints();return}
   if(view==='standards'&&isIqc(actor.value)){templateMode.value='standards';return}
   if(view==='reset')return qeShell.value?.reset()
@@ -131,7 +143,7 @@ function read() {
 const batches = ref(read())
 // 空闲标签页接收其他演示账号保存的版本。正在录入时保留输入并由 persist 校验，禁止覆盖。
 function onStorage(event){
-  if(event.key===templateStore&&!templateMode.value)versions.value=JSON.parse(event.newValue||'[]')
+  if(event.key===templateStore&&!templateMode.value)reloadTemplates()
   if(event.key===storeKey&&!complaintOpen.value)complaints.value=readComplaints()
   if(event.key!==key)return
   if(active.value){
@@ -211,6 +223,7 @@ function clearSelection(){
 }
 const report = ref()
 function persist(data) {
+  if(templateFailure.value){ElMessage.error('本机 IQC 配置读取失败，请先恢复后再保存');return false}
   try {
     if (snapshot !== localStorage.getItem(key)) {
       ElMessage.error('其他标签页已更新记录，本次未保存。请返回列表核对经办人与草稿')
@@ -292,11 +305,15 @@ async function reset() {
 <template>
   <ElConfigProvider :locale="zhCn">
     <AppFrame :view="navView" @select="navigate">
+      <div v-if="templateFailure&&!isQeView(board)" role="alert">
+        IQC 模板或日历读取失败，已暂停写入。请检查本机存储，原有记录已保留。
+        <ElButton @click="reloadTemplates">重新读取</ElButton>
+      </div>
       <KeepAlive>
         <QeShell ref="qeShell" v-if="isQeView(board)" :path="board"/>
-        <QualityBoard ref="quality" v-else-if="board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
+        <QualityBoard ref="quality" v-else-if="!templateFailure&&board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
       </KeepAlive>
-      <div v-if="!board||board==='reports'" class="iqc-surface">
+      <div v-if="(!templateFailure||active)&&(!board||board==='reports')" class="iqc-surface">
         <main class="container">
           <div v-if="(board==='reports'&&!historyOpen)||(!board&&!active)" class="screen-heading">
             <div class="back-line"><ElButton size="small" :icon="ArrowLeft" @click="go('workbench')">返回 IQC 工作台</ElButton>

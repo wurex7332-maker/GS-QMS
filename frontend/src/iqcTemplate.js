@@ -83,8 +83,15 @@ export function saveVersion(versions,form,actor,time){
    sourceVersion:source?.version||0,source:form.source||'模板管理'}
  return [...versions,entry]
 }
+export function readVersions(){
+ const raw=localStorage.getItem(templateStore)
+ const list=raw===null?[]:JSON.parse(raw)
+ if(!Array.isArray(list)||list.some(v=>!v?.code||!Array.isArray(v.standardPoints)||v.standardPoints.some(p=>!p||!p.kind)))
+   throw Error('检验模板格式无效')
+ return list
+}
 export function publish(versions,form,actor){
- const saved=JSON.parse(localStorage.getItem(templateStore)||'[]')
+ const saved=readVersions()
  if(JSON.stringify(saved)!==JSON.stringify(versions))throw Error('其他页面已更新模板，请重新打开核对')
  const next=saveVersion(versions,form,actor,new Date().toLocaleString('sv-SE'))
  localStorage.setItem(templateStore,JSON.stringify(next))

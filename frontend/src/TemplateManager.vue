@@ -6,10 +6,10 @@ import {Plus,CopyDocument,Clock,ArrowLeft} from '@element-plus/icons-vue'
 import {dateRange,inRange,dayText} from './iqcMetrics'
 import {leadKey} from './lead'
 import {actorKey,accounts} from './disposition'
-import {standards,compareStandards,reviewProblem,versionText,publish,templateStore} from './iqcTemplate'
+import {standards,compareStandards,reviewProblem,versionText,publish} from './iqcTemplate'
 import Measurements from './Measurements.vue'
 import TemplateChanges from './TemplateChanges.vue'
-const {templates,versions,templateMode,filters}=inject(leadKey)
+const {templates,versions,templateMode,filters,reloadTemplates}=inject(leadKey)
 const actor=inject(actorKey)
 const selected=ref(''),form=ref(null),mode=ref('edit'),history=ref(templateMode.value==='history'),review=ref(false)
 const current=computed(()=>templates.value.find(t=>t.code===selected.value))
@@ -77,7 +77,7 @@ function save(){
   ElMessage.success('已生效 · '+form.value.code+' '+versionText(next.at(-1).version)+'，已有草稿及报告保持原样')
  }catch(e){ElMessage.warning(e.message)}
 }
-onUnmounted(()=>{versions.value=JSON.parse(localStorage.getItem(templateStore)||'[]')})
+onUnmounted(reloadTemplates)
 </script>
 <template>
  <ElDialog :model-value="true" :title="history?'模板变更履历':review?'核对共用模板变更':'检验模板管理'" width="min(1120px,95vw)" top="4vh" append-to-body class="iqc-lookup template-editor" :close-on-click-modal="false" :before-close="close">
