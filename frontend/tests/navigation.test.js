@@ -3,15 +3,16 @@ import assert from 'node:assert/strict'
 import { activeMenu, hrefFor, menusFor, routeView, isQeBoard } from '../src/quality/iqcMenus.js'
 
 test('IQC、QE 与看板可双向跳转，每页仅有一个对应菜单项', () => {
-  for (const view of ['', 'workbench', 'A', 'B', 'C', 'D', '#/qe',
+  for (const view of ['', 'reports', 'workbench', 'A', 'B', 'C', 'D', '#/qe',
     '#/qe/ledger/RX', '#/qe/projects', '#/qe/verify', 'qe', 'phase', 'example', 'review']) {
     const menus = menusFor(view)
     assert.deepEqual(menus.map(m => m.label), ['工作台','IQC','QE','看板'])
     assert.ok(menus.every(m => !m.href))
     const groups = menus.map(m => m.sections.map(s => s.pages.map(p => p.id)))
-    assert.deepEqual(groups[0], [['workbench','desk']])
-    assert.deepEqual(groups[1], [['ledger']])
-    assert.deepEqual(groups[2][0], ['projects','issues','verify'])
+    const qe=isQeBoard(view)||view==='review'||view.startsWith('#/qe')
+    assert.deepEqual(groups[0],qe?[['workbench','desk']]:[['workbench']])
+    assert.deepEqual(groups[1],qe?[['ledger']]:[['ledger','reports'],['standards']])
+    assert.deepEqual(groups[2][0],qe?['projects','issues','verify']:['desk','projects','issues','verify'])
     assert.deepEqual(groups[3], [['A','B','C','D'],['qe']])
     assert.deepEqual(menus[3].sections.map(s => s.code+' '+s.title), ['IQC 来料品质','QE 项目问题'])
     const pages = menus.flatMap(m => m.sections.flatMap(s => s.pages))

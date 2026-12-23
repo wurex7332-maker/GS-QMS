@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { ElDialog, ElButton, ElTable, ElTableColumn, ElPagination, ElTag } from 'element-plus'
+import {ElButton,ElTable,ElTableColumn,ElPagination,ElTag} from 'element-plus'
+import {ElDialog} from '../iqcDialog'
 import { vendors, parts, mm, outside } from './samples'
 const props=defineProps({request:Object})
 const emit=defineEmits(['close'])
@@ -43,19 +44,19 @@ function back(){
       </div>
       <small>独立模拟记录 · 红字为超差值，底色标出所查读数。“—”为缺测。此处只读，不更改原始初检结果。</small>
     </template>
-    <template v-else>
+    <div v-show="!report">
       <div class="range">{{request?.context}}　·　共 {{rows.length}} {{request?.bin!=null?'件':'批'}}</div>
-      <ElTable :data="rows.slice((page-1)*7,page*7)" :row-key="row=>row.lot.report+'-'+row.j" empty-text="当前范围没有明细">
+      <ElTable max-height="44vh" :data="rows.slice((page-1)*7,page*7)" :row-key="row=>row.lot.report+'-'+row.j" empty-text="当前范围没有明细">
         <ElTableColumn prop="lot.date" label="初检日期" width="121"/>
         <ElTableColumn v-if="request?.overview" label="供应商 / 料号" width="130"><template #default="{row}">{{vendors[row.lot.vendor].name}}<small>{{parts[row.lot.part].code}}</small></template></ElTableColumn>
         <ElTableColumn prop="lot.lot" label="来料批次" min-width="121"/>
         <ElTableColumn v-if="request?.bin!=null" label="样品" width="85"><template #default="{row}">第 {{row.j+1}} 件</template></ElTableColumn>
         <ElTableColumn label="初检" prop="lot.initial" width="95"/>
         <ElTableColumn label="最新有效结果" min-width="158"><template #default="{row}">{{row.lot.result}} <ElTag v-if="row.lot.previous" type="info">原{{row.lot.previous}}</ElTag></template></ElTableColumn>
-        <ElTableColumn label="原始报告" width="166"><template #default="{row}"><ElButton link type="primary" @click="report=row.lot">{{row.lot.report}}</ElButton></template></ElTableColumn>
+        <ElTableColumn label="原始报告" width="166"><template #default="{row}"><ElButton size="small" @click="report=row.lot">{{row.lot.report}}</ElButton></template></ElTableColumn>
       </ElTable>
       <ElPagination v-if="rows.length>7" v-model:current-page="page" :page-size="7" :total="rows.length" layout="prev,pager,next"/>
-    </template>
+    </div>
     <template #footer><ElButton @click="back">{{report&&rows.length?'返回明细':request?.backLabel || '返回看板'}}</ElButton></template>
   </ElDialog>
 </template>

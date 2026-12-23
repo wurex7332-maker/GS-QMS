@@ -1,17 +1,36 @@
-import {applyAction,isException,progress} from './disposition.js'
+import {accounts,isIqc,applyAction,isException,progress} from './disposition.js'
 import {classifyPoint} from './matchPoints.mjs'
 export const key = 'gs-qms.iqc.demo.v1'
 export const clone = data => JSON.parse(JSON.stringify(data))
+export const teamKey=Symbol('iqc-team')
+// 旧版只有陈敏一个 IQC 演示账号；兼容旧批次时不补写缺失的报告签名。
+export const ownerOf=batch=>batch.owner||(batch.records.length||batch.draft?'iqc':'')
+export const canWork=(batch,actor)=>isIqc(actor)&&(!ownerOf(batch)||ownerOf(batch)===actor)
+export function takeOver(batch,actor,time){
+  const from=ownerOf(batch)
+  if(!isIqc(actor)||!from||actor===from||!workMatches(batch,'全部'))throw Error('请核对经办人与当前任务')
+  return {...batch,owner:actor,activity:[...(batch.activity||[]),{type:'接手工作',time,from,actor,
+    detail:accounts[from]+' → '+accounts[actor]}]}
+}
+export function auditTrail(batch){
+  const entries=[...(batch.activity||[])]
+  if(!entries.length&&batch.draft)entries.push({type:'原有草稿',detail:batch.draft.record.type,time:batch.draft.savedAt})
+  for(const r of batch.records){
+    entries.push({time:r.time,type:r.type+' · '+r.decision,detail:r.id,person:r.inspector})
+    for(const e of r.actions||[])entries.push({time:e.time,type:({self:'自主处置',sign:'签署建议',request:'提交异常',apply:'采购申请',approve:'批准',reject:'驳回',early:'提前结案',label:'已贴标'})[e.type],person:e.person,detail:e.result||e.label||e.note})
+  }
+  return entries.sort((a,b)=>(a.time||'').localeCompare(b.time||''))
+}
 export const pending = '待工程判定'
 export const last = batch => batch.records.at(-1)
-// 加工、挑选后复检的改贴规则尚未确认，不自动新发合格标。
-export function needsRelabelRule(batch){
-  return batch.records.length>1 && last(batch).decision==='合格' &&
-    ['加工','挑选'].includes(progress(batch.records[0]).result)
+// 同一批只从最近一次有效处置派生复检，草稿和历史轮次不重复派单。
+export function recheckCause(batch){
+  const state=progress(last(batch))
+  return state.marked&&['加工','挑选'].includes(state.result)?state.result:''
 }
 export function pendingLabel(batch){
   const record=last(batch)
-  if(!record||batch.draft||needsRelabelRule(batch))return null
+  if(!record||batch.draft)return null
   const {label,marked,decision}=progress(record)
   if(!label||marked)return null
   return {id:batch.id,reportId:record.id,decisionId:decision?.id??record.id,label}
@@ -23,6 +42,7 @@ export function stageLabels(batches,targets,actor,time,note=''){
   const next=batches.map(batch=>{
     const selected=pending.get(batch.id)
     if(!selected)return batch
+    if(!canWork(batch,actor))throw Error('请先接手该批次')
     const current=pendingLabel(batch)
     if(!current||['reportId','decisionId','label'].some(k=>current[k]!==selected[k]))
       throw Error('待贴标状态已变化，请重新核对批次')
@@ -38,16 +58,16 @@ export function statusOf(batch){
   if(batch.draft)return '草稿'
   if(!r)return '未检'
   const s=progress(r)
-  if(s.marked)return '已贴标'
+  if(s.marked)return recheckCause(batch)?'待复检':'已贴标'
   if(pendingLabel(batch))return '待贴标'
   if(!isException(r))return '已检'
   if(s.application)return '采购复核中'
   return s.waiting.length?'待签核':'待处置'
 }
 export const finalOf = report => report?.engineering?.result || report?.decision
-export const tone = value => ({ 合格: 'success', 不合格: 'danger', 未检: 'info', 草稿: 'warning', [pending]: 'warning' })[value] || 'primary'
-export const inspectionAction = batch => batch.draft ? '继续检验' : !last(batch) ? '开始检验' : isException(last(batch))?'查看处置':'查看记录'
-export const inspectionTabs = ['全部','未检','草稿','待处置','待签核','采购复核中','待贴标','已贴标','已检']
+export const tone = value => ({ 合格: 'success', 不合格: 'danger', 未检: 'info', 草稿: 'warning', 待复检:'warning', [pending]: 'warning' })[value] || 'primary'
+export const inspectionAction = batch => batch.draft ? '继续检验' : recheckCause(batch)?'开始复检': !last(batch) ? '开始检验' : isException(last(batch))?'查看处置':'查看记录'
+export const inspectionTabs = ['全部','未检','草稿','待处置','待签核','采购复核中','待贴标','待复检','已贴标','已检']
 export const workTabs=inspectionTabs.filter(t=>!['已贴标','已检'].includes(t))
 export function workMatches(batch,tab){
   const status=statusOf(batch)
@@ -68,7 +88,13 @@ function editablePoint(p){
 export function resumeReport(batch){
   if(!batch.draft)return createReport(batch)
   const draft=clone(batch.draft.record)
+  // 旧草稿有单独的自主处置依据，恢复录入时合并到唯一的说明框。
+  if(draft.plan?.type==='self'&&draft.plan.note?.trim()){
+    draft.note=[...new Set([draft.note,draft.plan.note].filter(v=>v?.trim()))].join('\n')
+    draft.plan.note=''
+  }
   draft.points=draft.points.map(editablePoint)
+  if(batch.qty&&draft.visual===undefined)draft.visual=newVisual(batch.qty)
   return draft
 }
 
@@ -88,7 +114,7 @@ export function receiptBatch(template,{lot,qty,supplier}){
 }
 
 // 先生成下一份完整快照，写入成功后再切换页面数据。每批最多保留一份进行中的检验。
-export function stageInspection(batches,active,record,asDraft){
+export function stageInspection(batches,active,record,asDraft,actor='iqc'){
   const next=clone(batches)
   let batch=next.find(b=>b.id===active.id)
   if(!batch){
@@ -96,7 +122,33 @@ export function stageInspection(batches,active,record,asDraft){
     delete batch.seed
     next.unshift(batch)
   }
+  if(!canWork(batch,actor))throw Error('请先接手该批次')
+  if(!batch.records.length&&!batch.draft&&active.templateVersion!=null){
+    batch.templateVersion=active.templateVersion
+    batch.standardPoints=clone(active.standardPoints)
+    batch.drawing=active.drawing
+    batch.name=active.name
+    batch.isNew=active.isNew
+  }
+  const events=(batch.activity??=[])
+  if(!batch.records.length&&!batch.draft&&active.createdAt&&!events.some(e=>e.type==='建立初检')){
+    const {createdAt,createdBy,dueAt}=active
+    Object.assign(batch,{createdAt,createdBy,dueAt})
+    events.push({actor:createdBy,time:createdAt,type:'建立初检',detail:'应完成 '+dueAt})
+  }
+  batch.owner=actor
+  const time=new Date().toLocaleString('sv-SE')
+  const spec=points=>JSON.stringify(points.map(({values,recommended,...rest})=>rest))
+  const prior=batch.draft?.record
+  if(prior&&record.templateVersion!=null&&(prior.templateVersion||0)!==record.templateVersion){
+    events.push({actor,time,type:'本批模板版本更新',detail:'V'+(prior.templateVersion||0)+' → V'+record.templateVersion+' · '+record.basis})
+  }
+  if(!prior||spec(prior.points)!==spec(record.points)){
+    events.push({actor,time,type:prior?'调整本批检验点':record.type+' · 检验点确认',detail:(record.source||'本批手工建点')+' · '+record.points.length+' 项'})
+  }
   if(asDraft){
+    const totals=summary(record.points)
+    events.push({actor,time,type:'保存'+record.type+'草稿',detail:'已录 '+(totals.count-totals.missing)+' / '+totals.count})
     batch.draft={record:clone(record),savedAt:stamp()}
   }else{
     batch.records.push(clone(record))
@@ -120,14 +172,70 @@ export function excelRows(batch) {
   ]
 }
 
+// WS-021 B12，IQC 一般检验水平Ⅱ。按字码查表，不能横读批量所在行的样本数。
+// 只列 AQL 1.0 栏明确的样本量。空白 / 箭头位置、特殊原料不外推。
+const sampleBands=[
+  [8,'A'],[15,'B'],[25,'C'],[50,'D'],[90,'E'],[150,'F'],[280,'G'],
+  [500,'H'],[1200,'J'],[3200,'K'],[10000,'L'],[35000,'M'],[150000,'N'],
+  [500000,'P'],[Infinity,'Q']
+]
+const sampleSizes={E:13,H:50,J:80,K:125,L:200,M:315,N:500,P:800,Q:1250}
+export function newVisual(qty,special=false){
+  const code=!special&&Number.isSafeInteger(+qty)&&+qty>=2?sampleBands.find(([max])=>+qty<=max)[1]:''
+  return {code,recommended:sampleSizes[code]??null,special,actual:'',defects:'',note:'',decision:''}
+}
+export function visualError(v,qty){
+  if(v?.special){
+    if(!v.amount?.trim())return '请核对特殊原料并记录实检用量和单位'
+    return ['合格','不合格'].includes(v.decision)?'':'请人工判定外观'
+  }
+  if(!v||!/^\d+$/.test(v.actual)||+v.actual<1||+v.actual>qty)return '外观实检数应为 1 至 '+qty+' 的整数'
+  if(!/^\d+$/.test(v.defects)||+v.defects>+v.actual)return '外观不良数应为 0 至实检数的整数'
+  if(!['合格','不合格'].includes(v.decision))return '请人工判定外观'
+  return ''
+}
+export function pointTitle(p){
+  return p.name?.trim()||p.original?.trim()||(p.no?'点号 '+p.no:p.kind+' '+p.id)
+}
+export function prepareSubmission(batch,draft,time,actor){
+  const record=clone(draft)
+  if(record.id!==batch.id+'-'+(batch.records.length+1))throw Error('检验记录已更新，请核对当前批次')
+  if(!canWork(batch,actor))throw Error('请使用本批经办人的 IQC 账号提交')
+  if(record.recheck&&record.recheck.decisionId!==progress(last(batch)).decision?.id)throw Error('上轮处置已变更，请重新核对')
+  if(record.visual?.special){
+    delete record.visual.actual
+    delete record.visual.defects
+  }else if(record.visual)delete record.visual.amount
+  const message=record.recheck&&!record.visual?'':visualError(record.visual,batch.qty)
+  if(message)throw Error(message)
+  const totals=summary(record.points)
+  if((!record.points.length&&!(record.recheck&&record.visual))||totals.pendingStandards||totals.missing||!record.basis.trim()||!['合格','不合格'].includes(record.decision))throw Error('请补全检验记录')
+  if(totals.over&&record.decision==='合格'&&!record.note.trim())throw Error('尺寸超差判合格，必须填写原因')
+  const plan=record.plan
+  delete record.plan
+  record.time=time
+  if(record.decision!=='不合格'||!plan||plan.type==='later')return record
+  if(!['self','request'].includes(plan.type))throw Error('请核对处置方式')
+  return applyAction(record,actor,{type:plan.type,result:plan.result,note:plan.note},time)
+}
 export function createReport(batch) {
   const prev = last(batch)
   const points = clone(prev?.points ?? batch.seed ?? [])
-  points.forEach(p => { p.values = Array(5).fill('') })
+  const cause=recheckCause(batch)
+  const appendOnly=!!cause||prev?.decision==='合格'
+  points.forEach(p => {
+    delete p.recommended
+    if(prev&&issues(p))p.recommended=true
+    p.values=Array(5).fill('')
+  })
+  const visualRequired=!appendOnly||prev.visual?.decision==='不合格'||points.some(p=>p.kind==='外观'&&p.recommended)
+  const visual=visualRequired?newVisual(batch.qty,!!cause&&!!prev.visual?.special):null
   return {
     id: batch.id + '-' + (batch.records.length+1), type: labelOf(batch.records.length),
     basis: prev?.basis || (batch.seed ? batch.drawing : ''), source: prev ? '沿用 ' + prev.id + ' 检验点' : batch.seed?'纸单检验 · 模拟模板':'',
-    points:points.map(editablePoint), decision:'', note:'', time:''
+    templateVersion:prev?.templateVersion??batch.templateVersion??0,
+    visual, ...(appendOnly?{recheck:{cause,from:prev.id,...(cause?{decisionId:progress(prev).decision.id}:{})}}:{}),
+    points:(appendOnly?points.filter(p=>p.recommended):points).map(editablePoint), decision:'', note:'', time:''
   }
 }
 
@@ -164,7 +272,7 @@ export function requirements(p) {
   return range+' '+pointUnit(p)
 }
 export function validatePoint(p) {
-  if (!p.name.trim()) return '请填写检验项目'
+  if (p.kind==='螺纹'&&!p.name.trim()&&!p.original?.trim())return '请填写螺纹规格'
   if (p.kind === '外观'||p.kind==='螺纹')return ''
   return limitError(p) || (pointUnit(p)?'':'请核对单位')
 }
@@ -213,6 +321,19 @@ export function summary(points) {
     text:flags.join(' · ')||(!values.length?'待录入':missing?'未完成':'未见超差或异常') }
 }
 
+export function reportSummary(record){
+  const totals=summary(record.points)
+  if(totals.text==='未见超差或异常')totals.text='逐项读数正常'
+  if(!totals.count&&record.recheck&&record.visual)totals.text='仅外观复检'
+  if(record.visual?.decision==='不合格'){
+    totals.visualFailed=true
+    totals.text+=' · 外观人工判定不合格'
+  }else if(record.visual?.defects>0){
+    totals.text+=' · 外观不良 '+record.visual.defects+' 件'
+  }
+  return totals
+}
+
 export function fillExample(points, over) {
   let first = true
   for (const p of points) {
@@ -249,6 +370,7 @@ export function demoBatches() {
       drawing:'图纸 DW-' + code + ' / A版', isNew:i===1, records:[] }
     if ([2,3,5].includes(i)) {
       const r = createReport(batch)
+      delete r.visual // 历史样本没有抽样汇总，不回填数据
       r.basis = batch.drawing
       r.points = excelRows(batch)
       // 保留原演示历史记录中的单条外观结果。

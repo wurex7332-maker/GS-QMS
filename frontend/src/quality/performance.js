@@ -1,4 +1,4 @@
-import {batchSummary, period} from './samples.js'
+import {batchSummary, annualPeriod as period} from './samples.js'
 
 export const defaults=[100,80,30,50,0]
 export function score(stats,weights){

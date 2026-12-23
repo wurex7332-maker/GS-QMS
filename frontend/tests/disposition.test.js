@@ -27,9 +27,10 @@ test('恢复旧主轴草稿时拆分点号和标准，历史数据不变',()=>{
  assert.equal(validatePoint(visual),'')
  assert.equal(batch.draft.record.points[0].name,'2 · M3.5*0.6')
 })
-test('自主处置须填写依据，不生成贴标待办，不改变初检',()=>{
+test('自主处置须选择结果，判定说明选填，不生成贴标待办，不改变初检',()=>{
  const r=sample()
- assert.throws(()=>step(r,'iqc','self','接受入库'))
+ assert.throws(()=>step(r,'iqc','self',''),/选择/)
+ assert.equal(progress(step(r,'iqc','self','接受入库')).result,'接受入库')
  const next=step(r,'iqc','self','接受入库','已核对标准')
  assert.equal(progress(next).label,'合格标')
  assert.equal(progress(next).decision.person,accounts.iqc)
@@ -105,7 +106,8 @@ test('螺纹、同编号底径和点号 9 的标准分别识别，外观要求�
  const {points}=extract([['编号','检测项目','检测仪器'],[2,'M3.5*0.6','TZ'],['','底径￠3.35-￠3.45','CP'],[9,'0.2','粗糙仪'],[10,'外观','目视']])
  assert.deepEqual(points.map(p=>p.no),['2','2','9','10'])
  assert.deepEqual(points.map(p=>p.kind),['螺纹','尺寸','尺寸','外观'])
- assert.equal(points[2].name,'0.2')
+ assert.equal(points[2].name,'')
+ assert.equal(points[2].original,'0.2')
  assert.ok(validatePoint(points[2]))
  assert.equal(validatePoint(points[3]),'')
  assert.equal(validatePoint(points[0]),'')

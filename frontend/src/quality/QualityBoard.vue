@@ -1,26 +1,29 @@
 <script setup>
-import {computed,ref,watch} from 'vue'
-import {ElButton,ElDatePicker,ElSelect,ElOption,ElIcon,ElTag,ElDialog,ElEmpty} from 'element-plus'
+import {inject,computed,ref,watch,nextTick} from 'vue'
+import {ElButton,ElDatePicker,ElSelect,ElOption,ElIcon,ElTag,ElEmpty} from 'element-plus'
+import {ElDialog} from '../iqcDialog'
 import {Search,InfoFilled,ArrowRight,Operation} from '@element-plus/icons-vue'
 import 'element-plus/es/components/date-picker/style/css'
 import 'element-plus/es/components/pagination/style/css'
 import 'element-plus/es/components/tooltip/style/css'
 import 'element-plus/es/components/empty/style/css'
-import {vendors,vendorsFor,parts,period,lots,categories,colors,percent,mm,outside,summarize} from './samples'
+import {vendors,vendorsFor,parts,period,annualLots as lots,categories,colors,percent,mm,outside,summarize} from './samples'
 import Distribution from './Distribution.vue'
 import Rates from './Rates.vue'
 import SupplierOverview from './SupplierOverview.vue'
 import FitAnalysis from './FitAnalysis.vue'
 import Records from './Records.vue'
 import Picker from './PointPicker.vue'
+import {actorKey,accounts} from '../disposition'
 import InspectionActor from '../InspectionActor.vue'
 import IqcWorkbench from './IqcWorkbench.vue'
 import {pageMenus as menus} from './iqcMenus'
 import './quality.css'
+const deskActor=inject(actorKey)
 import {monthRange,defaults as defaultWeights} from './performance'
 
 const props=defineProps({view:String,batches:Array})
-const emit=defineEmits(['go','inspect','mark-labels'])
+const emit=defineEmits(['go','inspect'])
 const rules=ref(false), request=ref(null)
 const defaults=()=>({ dates:[...period],item:0,point:0,ids:[0,1,2],main:0 })
 const draft=ref(defaults()), filters=ref(defaults())
@@ -74,7 +77,32 @@ function reset(){
   selected.value=11
   focus.value=2
 }
+const shell=ref(),trail=ref([]),names={workbench:'我的工作台',A:'供应商趋势',B:'同料号对比',C:'尺寸分析',D:'配合分析'}
+let restore=null
+const copy=x=>JSON.parse(JSON.stringify(x))
+function remember(){
+  return {view:props.view,draft:copy(draft.value),filters:copy(filters.value),overview:copy(overview.value),
+    focus:focus.value,selected:selected.value,y:window.scrollY,
+    scroll:[...shell.value.querySelectorAll('.el-scrollbar__wrap,.night')].map(e=>[e.scrollLeft,e.scrollTop])}
+}
+function goBack(index){
+ const target=trail.value[index]
+ if(!target){trail.value=[];emit('go','workbench');return}
+ restore=target
+ trail.value=trail.value.slice(0,index)
+ draft.value=target.draft;filters.value=target.filters;overview.value=target.overview
+ focus.value=target.focus;selected.value=target.selected
+ emit('go',target.view)
+}
 function go(view,supplier,bin){
+  if(view===props.view)return
+  if(view==='workbench'){goBack(trail.value.findIndex(e=>e.view==='workbench'));return}
+  if(names[view]&&names[props.view]){
+    const prior=trail.value.findIndex(e=>e.view===view)
+    if(prior>=0)trail.value=trail.value.slice(0,prior)
+    trail.value.push(remember())
+  }
+
   if(props.view==='A' && ['B','C'].includes(view)){
     draft.value.dates=[...overview.value.dates]
     const {item,ids}=overview.value
@@ -107,7 +135,22 @@ function go(view,supplier,bin){
   emit('go',view)
 }
 defineExpose({go})
-watch(()=>props.view,()=>{rules.value=false;settings.value=false;request.value=null;window.scrollTo(0,0)})
+watch(()=>props.view,async view=>{
+ const saved=restore?.view===view?restore:null
+ restore=null
+ if(view==='workbench'||!names[view])trail.value=[]
+ rules.value=false;settings.value=false;request.value=null
+ await nextTick()
+ if(!saved){window.scrollTo(0,0);return}
+ requestAnimationFrame(()=>{
+  if(!shell.value||props.view!==view)return
+  shell.value.querySelectorAll('.el-scrollbar__wrap,.night').forEach((el,i)=>{
+   if(saved.scroll[i])el.scrollTo(...saved.scroll[i])
+  })
+  window.scrollTo(0,saved.y)
+ })
+})
+watch(deskActor,()=>{trail.value=[];restore=null})
 function showLots(s,j){
   const subset=j==='n'?s.done:j==='pending'?s.rows.filter(r=>r.category===null):s.done.filter(r=>r.category===j)
   const name=j==='n'?'已定案':j==='pending'?'未定案':categories[j]
@@ -124,21 +167,25 @@ function pick(k){
 </script>
 <template>
 <div class="kb iqc-surface">
-  <div class="shell">
-    <div class="title">
+  <div ref="shell" class="shell iqc-board-shell">
+    <div v-if="view!=='workbench'" class="return-row">
+      <ElButton size="small" @click="go('workbench')">‹ 返回我的工作台</ElButton>
+      <ElButton v-for="(item,i) in trail" v-show="item.view!=='workbench'" :key="item.view" size="small" @click="goBack(i)">‹ 返回{{names[item.view]}}</ElButton>
+    </div>
+    <div class="title" :class="{'desk-titlebar':view==='workbench'}">
       <div class="row">
-        <div><div class="crumb">GS QMS　/　{{view==='workbench'?'来料检验':'IQC 来料品质'}}</div><h1>{{view==='C'?point.name+'实测值分布':menus.find(m=>m.id===view)?.title}}</h1></div>
+        <div><div class="crumb">GS QMS　/　{{view==='workbench'?'来料检验':'IQC 来料品质'}}</div><h1>{{view==='workbench'?(deskActor==='leader'?'我的工作台 · IQC 组长':'我的工作台 · IQC'):view==='C'?point.name+'实测值分布':menus.find(m=>m.id===view)?.title}}</h1></div>
         <ElTag type="info">模拟数据</ElTag>
       </div>
       <div v-if="view==='workbench'" class="row">
-        <InspectionActor/>
+        <InspectionActor desk/>
       </div>
-      <div v-else class="row"><ElButton v-if="view==='A'" :icon="Operation" @click="settings=true">评分设置</ElButton><span v-else class="mut cutoff">统计截至 {{period[1]}}</span><ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
-        <div class="identity"><div class="badge">王</div>品质经理 · 王峰</div>
+      <div v-else class="row"><ElButton v-if="view==='A'" :icon="Operation" @click="settings=true">评分设置</ElButton><span v-else class="mut cutoff">{{view==='D'?'配合样本截至 '+period[1]:'模拟数据 · 2026 年'}}</span><ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
+        <div class="identity"><div class="badge">{{accounts[deskActor].split(' · ').at(-1)[0]}}</div>{{accounts[deskActor]}}</div>
       </div>
     </div>
-    <KeepAlive><IqcWorkbench v-if="view==='workbench'" :batches="batches" :weights="weights" :scope="overview" @go="go" @inspect="(batch,id)=>emit('inspect',batch,id)" @mark-labels="targets=>emit('mark-labels',targets)"/></KeepAlive>
-    <SupplierOverview v-if="view==='A'" v-model="overview" v-model:weights="weights" v-model:settings="settings" @compare="go('B')"/>
+    <KeepAlive><IqcWorkbench v-if="view==='workbench'" :batches="batches" :weights="weights" :scope="overview" @go="go" @inspect="(batch,id)=>emit('inspect',batch,id)"/></KeepAlive>
+    <KeepAlive><SupplierOverview v-if="view==='A'" v-model="overview" v-model:weights="weights" v-model:settings="settings" @compare="go('B')"/></KeepAlive>
     <KeepAlive><FitAnalysis v-if="view==='D'"/></KeepAlive>
     <template v-if="view==='B'||view==='C'">
     <div class="controls point-controls">
@@ -161,7 +208,7 @@ function pick(k){
               <span class="chip fresh" v-if="s===best && ranking.length>1 && best.counts[0]/best.n>worst.counts[0]/worst.n">合格率最高</span>
               <span class="chip warm" v-else-if="s.high && !s.low">超上限 {{s.high}} 件</span>
             </div>
-            <ElButton type="primary" link @click="go('A',s.i)">查看单家<ElIcon><ArrowRight/></ElIcon></ElButton>
+            <ElButton size="small" @click="go('A',s.i)">查看单家<ElIcon><ArrowRight/></ElIcon></ElButton>
           </div>
           <div class="between">
             <ElButton link @click="showLots(s,'n')">已定案　{{s.n}} 批</ElButton>
@@ -191,7 +238,7 @@ function pick(k){
         <div class="compare"><small>检验合格率差距<span v-if="ranking.length>1"> · {{best.name}}与{{worst.name}}</span></small><span class="data">{{gap}}</span></div>
         <div class="compare"><small>对比组 · {{groups.length}} 家</small><span class="data">{{n}} 批已定案</span>　<span class="chip">{{pending}} 批未定案</span></div>
         <div class="scale"><small>合格率 0–100%　·　其余四项 0–{{barScale}}%</small><small>切换尺寸同步所有供应商，红色为超差件。</small></div>
-        <ElButton link type="primary" @click="go('C')">比较尺寸<ElIcon><ArrowRight/></ElIcon></ElButton>
+        <ElButton size="small" @click="go('C')">比较尺寸<ElIcon><ArrowRight/></ElIcon></ElButton>
       </div>
     </div>
     <div v-else class="board c-board">
@@ -215,13 +262,13 @@ function pick(k){
             <div class="track"><i :style="{background:g.color,width:(highShare?100*share(g)/highShare:0)+'%'}"/></div>
             <span v-if="!g.m">无数据</span><span v-else class="data">{{g.bins[selected]}} / {{format(g.m)}}　{{percent(g.bins[selected],g.m)}}</span>
           </button>
-          <div class="x"><div class="between"><b>{{chosen.name}} · {{hits.length}} 件</b><ElButton type="primary" link :disabled="!hits.length" @click="showSamples()">查原始记录 →</ElButton></div>
+          <div class="x"><div class="between"><b>{{chosen.name}} · {{hits.length}} 件</b><ElButton v-if="hits.length" size="small" @click="showSamples()">查原始记录</ElButton><small v-else>该读数无样品</small></div>
             <small>点击折线选择读数，选择供应商查看对应样品。</small></div>
         </div>
       </div>
       <div class="grid analysis">
         <div class="panel">
-          <div class="section"><h2>批次结果与尺寸对照</h2><div class="row"><small>{{n}} 批已定案　·　{{pending}} 批未定案</small><ElButton link type="primary" @click="go('B')">查看对比 →</ElButton></div></div>
+          <div class="section"><h2>批次结果与尺寸对照</h2><div class="row"><small>{{n}} 批已定案　·　{{pending}} 批未定案</small><ElButton size="small" @click="go('B')">查看对比</ElButton></div></div>
           <Rates :groups="groups" :focus="focus" detail @focus="i=>focus=i" @records="showLots"/>
         </div>
         <div class="panel">
@@ -232,7 +279,7 @@ function pick(k){
             <div class="val"><span v-for="(v,i) in sample.lot.points[filters.point]" :key="i" :class="{hot:i===sample.j,red:outside(v)}">{{mm(point,v)}}</span></div>
             <div class="kv"><small>初检结论</small><b :class="sample.lot.initial==='合格'?'b':'red'">{{sample.lot.initial}}</b></div>
             <div class="kv"><small>最新处置</small><b>{{sample.lot.result}}</b></div>
-            <div class="kv"><small>{{point.number}} {{point.position}} · 样品 {{sample.j+1}}</small><ElButton type="primary" link @click="showSamples(true)">查看检验报告 →</ElButton></div>
+            <div class="kv"><small>{{point.number}} {{point.position}} · 样品 {{sample.j+1}}</small><ElButton size="small" @click="showSamples(true)">查看检验报告</ElButton></div>
           </div>
           <div v-else class="blank">{{chosen.m?"本供应商没有该读数，请改选数据点。":"当前供应商在该检验点无实测数据。"}}</div>
         </div>
@@ -244,7 +291,7 @@ function pick(k){
   <Records v-if="request" :request="request" @close="request=null"/>
   <ElDialog v-model="rules" title="IQC 看板统计口径" width="min(590px,94vw)">
     <div class="kb-rules">
-      <b>模拟数据 · 2026-10-05 至 2026-12-13</b>
+      <b>模拟数据 · 供应商绩效覆盖 2026 年，尺寸按筛选区间统计</b>
       <p>筛选初检日期。各供应商以已定案批次数为分母，同批只按最新有效结果计一次。未定案单列，分母为零时显示“—”。供应商趋势支持全部、工艺或品类、多家和单家。合计使用所选批次重算。</p>
       <p>检验合格率包含正常合格和 IQC 自行接受。工程、QE 或品质经理确认生效的特采单列。加工、挑选和退货分别计算，不改变初检不合格记录。</p>
       <p>综合得分按已定案批数加权，使用评分设置中的分值。多月和年度仅汇总有数据的月份，比较上月时两期使用同一组分值。周趋势按周一分组，仅列有已定案批次的周。尺寸按同一料号、图纸版本和检验点比较，示例取已定案批次的初检实测值。缺测不补零。</p>
@@ -254,3 +301,13 @@ function pick(k){
   </ElDialog>
 </div>
 </template>
+
+<style scoped>
+.kb .shell>.title.desk-titlebar{min-width:0;height:auto;min-height:67px;flex-wrap:wrap;gap:8px;padding-block:8px}
+.desk-titlebar h1{display:inline-block;vertical-align:middle;margin-right:8px}
+.desk-titlebar :deep(.inspection-actor){flex-wrap:wrap}
+@container iqc (max-width:700px){
+  .desk-titlebar :deep(.inspection-actor small){display:none}
+  .desk-titlebar .row>.el-tag{display:none}
+}
+</style>

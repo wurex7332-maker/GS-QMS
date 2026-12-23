@@ -1,0 +1,17 @@
+.el-dialog.iqc-layer,.el-message-box.iqc-layer{max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);display:flex;flex-direction:column;box-sizing:border-box;overflow-wrap:anywhere}
+.el-message-box.iqc-layer{display:inline-flex;width:440px;max-width:calc(100vw - 48px);vertical-align:middle;text-align:left}
+.el-message-box.iqc-layer .el-message-box__header{padding-right:42px}
+.el-dialog.iqc-layer{margin-block:auto;top:0;position:relative}
+.el-overlay-dialog:has(>.el-dialog.iqc-layer){display:flex;align-items:center;justify-content:center;padding:0;overflow:hidden}
+.iqc-layer :is(.el-dialog__header,.el-message-box__header){cursor:move;touch-action:none;flex:none;min-height:36px}
+.iqc-layer :is(.el-dialog__title,.el-message-box__title){width:fit-content;max-width:calc(100% - 32px);cursor:text;user-select:text}
+.iqc-layer :is(.el-dialog__body,.el-message-box__content){min-height:0;overflow:auto;overscroll-behavior:contain}
+.iqc-layer :is(.el-dialog__footer,.el-message-box__btns){flex:none}
+.iqc-layer .el-dialog__footer{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px}
+.iqc-layer .el-dialog__footer>.tools{width:100%}
+.iqc-layer .el-dialog__footer>.el-button+.el-button{margin-left:0}
+.iqc-layer .el-dialog__footer>.el-button.is-link{margin-right:auto}
+.iqc-layer .el-message-box__btns .el-button--danger{background:#fff0f0;border-color:#f5aaaa;color:#b93232}
+.iqc-layer .el-message-box__btns .el-button--danger:hover{background:#c53f3f;color:#fff}
+.iqc-layer .el-dialog__body .el-table{max-width:100%}
+.iqc-layer .hint-inline,.iqc-surface .hint-inline{color:#965510;font-size:13px;line-height:1.5}
