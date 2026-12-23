@@ -97,3 +97,15 @@ test('IQC-T35 最终贴标后拒绝原报告、旧页及草稿再次录入',asyn
  }
  for(const result of ['加工','挑选'])assert.equal(inspectionClosed(confirm([self(result)])[0]),false)
 })
+
+test('IQC-T35 旧版最终贴标后残留草稿保留原文但不计待办或允许转交',async()=>{
+ const {assign,bucket}=await import('../src/lead.js')
+ const [done]=confirm([demoBatches()[3]])
+ const draft={record:{...createReport(done),note:'旧版输入'},savedAt:time}
+ const legacy={...done,draft},before=JSON.stringify(legacy)
+ assert.equal(statusOf(legacy),'已贴标')
+ assert.equal(bucket(legacy),'已完成')
+ assert.equal(workMatches(legacy,'全部'),false)
+ assert.throws(()=>assign(legacy,'iqc2','测试','leader',time))
+ assert.equal(JSON.stringify(legacy),before)
+})

@@ -132,7 +132,7 @@ function enter(b){
      <ElTableColumn label="操作" width="184" align="center" fixed="right"><template #default="{row}">
       <div class="task-actions">
       <ElButton v-if="canWork(row,'leader')&&pendingLabel(row)" type="success" size="small" @click="mark([row])">确认已贴标</ElButton>
-      <ElButton v-else-if="last(row)||canWork(row,'leader')" :type="canWork(row,'leader')&&(!last(row)||row.draft)?'primary':canWork(row,'leader')&&statusOf(row)==='待复检'?'warning':'default'" size="small" @click="enter(row)">{{canWork(row,'leader')&&row.draft?'继续检验':canWork(row,'leader')&&statusOf(row)==='待复检'?'开始复检':last(row)?'查看报告':'开始检验'}}</ElButton>
+      <ElButton v-else-if="last(row)||canWork(row,'leader')" :type="canWork(row,'leader')&&(!last(row)||statusOf(row)==='草稿')?'primary':canWork(row,'leader')&&statusOf(row)==='待复检'?'warning':'default'" size="small" @click="enter(row)">{{canWork(row,'leader')&&statusOf(row)==='草稿'?'继续检验':canWork(row,'leader')&&statusOf(row)==='待复检'?'开始复检':last(row)?'查看报告':'开始检验'}}</ElButton>
       <ElButton v-if="bucket(row)!=='已完成'" size="small" class="transfer-action" @click="choose(row)">转交</ElButton>
       </div>
      </template></ElTableColumn>

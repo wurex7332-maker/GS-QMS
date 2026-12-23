@@ -60,6 +60,7 @@ export function stageLabels(batches,targets,actor,time,note=''){
 }
 export function statusOf(batch){
   const r=last(batch)
+  if(inspectionClosed(batch))return '已贴标'
   if(batch.draft)return '草稿'
   if(!r)return '未检'
   const s=progress(r)
@@ -71,7 +72,7 @@ export function statusOf(batch){
 }
 export const finalOf = report => report?.engineering?.result || report?.decision
 export const tone = value => ({ 合格: 'success', 不合格: 'danger', 未检: 'info', 草稿: 'warning', 待复检:'warning', [pending]: 'warning' })[value] || 'primary'
-export const inspectionAction = batch => batch.draft ? '继续检验' : recheckCause(batch)?'开始复检': !last(batch) ? '开始检验' : isException(last(batch))?'查看处置':'查看记录'
+export const inspectionAction = batch => inspectionClosed(batch)?'查看记录':batch.draft ? '继续检验' : recheckCause(batch)?'开始复检': !last(batch) ? '开始检验' : isException(last(batch))?'查看处置':'查看记录'
 export const inspectionTabs = ['全部','未检','草稿','待处置','待签核','采购复核中','待贴标','待复检','已贴标','已检']
 export const workTabs=inspectionTabs.filter(t=>!['已贴标','已检'].includes(t))
 export function workMatches(batch,tab){

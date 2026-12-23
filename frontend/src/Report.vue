@@ -57,6 +57,7 @@ const state=computed(()=>progress(record.value))
 const latest=computed(()=>last(props.batch))
 const whole=computed(()=>batchConclusion(props.batch))
 const stage=computed(()=>{
+ if(closed.value)return ''
  if(props.batch.draft)return '复检草稿'
  if(recheckCause(props.batch))return '待复检 · 等待实物返回'
  const s=progress(latest.value)
