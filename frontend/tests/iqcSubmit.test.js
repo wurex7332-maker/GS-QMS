@@ -40,3 +40,10 @@ test('IQC-T33 只校验本轮，具体定位螺纹空格、数值错误、人工
  r.plan={type:'self',result:''}
  assert.equal(submissionIssue(b,r).field,'result')
 })
+
+test('IQC-T37 复检反序选项时按原表顺序定位首个待补项目',()=>{
+ const b=demoBatches()[3],r=createReport(b)
+ addRetest(r,b.records[0].points[2])
+ addRetest(r,b.records[0].points[0])
+ assert.equal(submissionIssue(b,r).id,b.records[0].points[0].id)
+})

@@ -1,6 +1,6 @@
 <script setup>
 import {computed,ref} from 'vue'
-import {ElButton,ElCheckbox,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag} from 'element-plus'
+import {ElMessage,ElButton,ElCheckbox,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag} from 'element-plus'
 import {ElDialog,mayDiscard} from './iqcDialog'
 import {Upload} from '@element-plus/icons-vue'
 import {modes,recommendMode,readingMode} from './iqcReading.js'
@@ -75,6 +75,10 @@ const blocked=computed(()=>{
  return ''
 })
 function confirm(){
+  if(blocked.value){
+    ElMessage.warning({message:blocked.value,grouping:true})
+    return
+  }
   const data=chosen.value.map(r=>{
     const p=point(0,r.name.trim(),String(r.low??'').trim(),String(r.high??'').trim(),r.tool,r.kind==='外观'?r.spec:'')
     p.kind=r.kind
@@ -103,8 +107,8 @@ if(!props.batch.isNew)standard()
           <ElOption v-for="(s,i) in sheets" :key="i" :value="i" :label="s.name"/>
         </ElSelect>
         <span>共 {{rows.length}} 行 · 可导入 {{available.length}} 行</span>
-        <ElButton link type="primary" @click="rows.forEach(r=>r.selected=state(r)==='可导入')">全选可导入项</ElButton>
-        <ElButton link @click="rows.forEach(r=>r.selected=false)">清空</ElButton>
+        <ElButton size="small" type="primary" plain @click="rows.forEach(r=>r.selected=state(r)==='可导入')">全选可导入项</ElButton>
+        <ElButton size="small" @click="rows.forEach(r=>r.selected=false)">清空</ElButton>
       </div>
       <div :class="{mismatch}" class="match-info">
         <b>来源料号 {{source.code||'未识别'}}　→　当前 {{batch.code}} · {{batch.name}}</b>
@@ -150,9 +154,9 @@ if(!props.batch.isNew)standard()
       <span v-if="duplicate" class="danger">所选行存在重复，请取消重复项。</span>
     </template>
     <template #footer>
-      <small role="status" class="hint-inline">{{blocked||('将追加 '+chosen.length+' 项，跳过 '+(rows.length-chosen.length)+' 行')}}</small>
+      <small role="status" class="hint-inline" aria-live="polite">{{blocked||('将追加 '+chosen.length+' 项，跳过 '+(rows.length-chosen.length)+' 行')}}</small>
       <ElButton @click="cancelImport">取消</ElButton>
-      <ElButton type="primary" :disabled="!!blocked" @click="confirm">追加 {{chosen.length}} 个检验点</ElButton>
+      <ElButton type="primary" :loading="busy" :plain="!!blocked" @click="confirm">追加 {{chosen.length}} 个检验点</ElButton>
     </template>
   </ElDialog>
 </template>

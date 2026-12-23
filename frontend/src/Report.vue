@@ -206,7 +206,6 @@ const printReport=()=>window.print()
         <small v-if="batch.draft">{{dirty?'有未保存的修改 · ':''}}草稿保存于 {{batch.draft.savedAt}}</small>
         <ElButton :icon="Printer" :disabled="photosBusy" @click="showPreview(true)">打印草稿</ElButton>
         <ElButton :disabled="photosBusy" :loading="downloading" @click="download">下载草稿 PDF</ElButton>
-        <ElButton :icon="Document" :disabled="photosBusy" @click="saveDraft">保存草稿</ElButton>
       </div>
       <div v-else class="actions">
         <InspectionActor v-if="!readOnly" in-report :before-change="canLeave"/>
@@ -294,7 +293,8 @@ const printReport=()=>window.print()
           <ElInput data-task="note" v-model="record.note" :placeholder="needReason?'必填，请说明超差仍判合格的原因':'选填，补充检验情况或复检原因'" type="textarea" :rows="2"/>
         </ElFormItem>
       </ElForm>
-      <div class="save" v-if="editing">
+    </section>
+    <div class="save submit-strip" v-if="editing">
         <small role="status" style="margin-right:auto">
           <b v-if="batch.draft&&!dirty" class="success">草稿已保存，可离开后继续检验。 </b>
           <b v-if="record.visual?.decision==='不合格'&&record.decision==='合格'" class="danger">外观不合格，请复核本批结论。 </b>
@@ -304,9 +304,7 @@ const printReport=()=>window.print()
         <ElButton v-if="latest" :disabled="photosBusy||downloading" @click="cancelRecheck">取消本次复检</ElButton>
         <ElButton :disabled="photosBusy||downloading" @click="saveDraft">保存{{inspectionType}}草稿</ElButton>
         <ElButton :disabled="photosBusy||downloading" type="primary" @click="save">{{submitTitle}}</ElButton>
-      </div>
-
-    </section>
+    </div>
     <DispositionPanel ref="disposition" v-else :label-host="quickLabel?labelHost:null" :historical="!isLatest" :key="record.id" :record="record" :can-label="canLabel" :read-only="locked" @act="input=>emit('act',record.id,input)"/>
     <WorkLog v-if="!editing" :batch="batch"/>
   </div>
@@ -318,7 +316,11 @@ const printReport=()=>window.print()
 .revoke-option{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 14px;gap:8px;margin-bottom:8px;border:1px solid #e4e8ef;background:white;color:#54667b;border-radius:6px}
 .tools-recheck{justify-content:space-between}
 .label-priority{background:#f1faf5;border:1px solid #bbdfcb;border-radius:7px;margin-bottom:8px}
-.screen .save{gap:8px;align-items:center}
+.screen .save{gap:8px;align-items:center;background:white;border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+@media screen and (min-height:600px) and (min-width:900px){
+ .screen .submit-strip{position:sticky;bottom:5px;z-index:8;box-shadow:0 -3px 12px #193d5c10}
+ .screen :deep(input),.screen :deep(textarea){scroll-margin-bottom:96px}
+}
 .screen .save small{flex:1 1 240px;line-height:1.6}
 .screen .save .el-button{margin:0}
 .screen :deep([data-task]),.screen :deep(.measure input){scroll-margin-block:16px}

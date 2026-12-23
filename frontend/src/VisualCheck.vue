@@ -51,7 +51,7 @@ function changeMaterial(special){
       <b v-if="history.length">{{round}} · 本次</b>
       <label v-if="data.special">实检用量 <ElInput data-task="amount" aria-label="外观实检用量" v-model.trim="data.amount" placeholder="含单位"/></label>
       <label v-else>实检数 <ElInput data-task="actual" aria-label="外观实检数" inputmode="numeric" v-model.trim="data.actual" placeholder="件"/></label>
-      <ElButton v-if="data.recommended" link type="primary" @click="data.actual=String(data.recommended)">按推荐数填写</ElButton>
+      <ElButton v-if="data.recommended" size="small" plain type="primary" @click="data.actual=String(data.recommended)">按推荐数填写</ElButton>
       <label v-if="!data.special">不良数 <ElInput data-task="defects" aria-label="外观不良数" inputmode="numeric" v-model.trim="data.defects" placeholder="件"/></label>
       <ElInput v-if="!withPhotos(data)" class="note" v-model="data.note" aria-label="外观不良描述" placeholder="不良描述（选填）" clearable/>
       <ElRadioGroup data-task="appearance" aria-label="外观判定" v-model="data.decision">

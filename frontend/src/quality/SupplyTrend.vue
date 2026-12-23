@@ -1,7 +1,7 @@
 <script setup>
 import {computed} from 'vue'
 import {score,monthlyStats} from './performance'
-import {ElTooltip} from 'element-plus'
+import {ElButton,ElTooltip} from 'element-plus'
 const props=defineProps({groups:Array,metric:Number,highlight:Number,monthly:Boolean,weights:Array})
 
 const series=computed(()=>props.groups.map(g=>({
@@ -47,13 +47,13 @@ const paths=computed(()=>series.value.map(g=>({
             <span v-if="!s.points.some(w=>w.date===date)">—</span>
           </div>
         </template>
-        <button type="button" class="week" :aria-label="date+(monthly?'':' 所在周')" :style="{left:x(i)/862*100+'%'}"></button>
+        <ElButton class="week" :aria-label="date+(monthly?'':' 所在周')" :style="{left:x(i)/862*100+'%'}"></ElButton>
       </ElTooltip>
   </div>
   <div v-else class="blank">暂无已定案批次</div>
 </template>
 <style scoped>
 .trend-graph {position:relative;max-width:815px;margin:auto}
-.week {position:absolute;top:3%;height:94%;width:8%;transform:translateX(-50%);background:transparent;border:0;cursor:help}
+.week.el-button {margin:0;padding:0;position:absolute;top:3%;height:94%;width:8%;transform:translateX(-50%);background:transparent;border:0;cursor:help}
 .week:hover,.week:focus-visible {background:#3874dc10}
 </style>

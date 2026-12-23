@@ -53,7 +53,7 @@ function confirm(){
    <p v-if="updated.points.some(p=>p.retained)">已测且被移除、量纲或读数方式改变的项目会标为「本批保留」，不参与模板同步。</p>
   </template>
   <TemplateChanges :items="diffs"/>
-  <p v-if="pushing&&!diffs.length">当前检验标准与共用模板一致。</p>
+  <p v-if="pushing&&!diffs.length">当前检验标准与共用模板一致，请先修改检验点或检验依据。</p>
   <template #footer>
    <ElButton @click="mode=''">{{pushing?'取消':'继续沿用原版'}}</ElButton>
    <ElButton type="primary" :disabled="pushing&&!diffs.length" @click="confirm">{{pushing?'确认同步并生效':'本批采用新版'}}</ElButton>

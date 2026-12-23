@@ -98,7 +98,7 @@ const responsible=b=>accounts[ownerOf(b)]?.split(' · ')[1]||'共同待检'
   <ElTable :data="rows" ref="table" row-key="id" :max-height="compact?414:620" @selection-change="picked=$event" empty-text="当前没有匹配的待办，已完成批次请查历史报告。">
     <ElTableColumn v-if="picking" type="selection" width="43" :selectable="b=>canWork(b,actor)"/>
     <ElTableColumn label="来料批次" prop="id" min-width="144" sortable fixed show-overflow-tooltip>
-      <template #default="{row}"><ElButton size="small" type="primary" link :disabled="!iqc&&!last(row)" @click="open(row,true)">{{row.id}}</ElButton></template>
+      <template #default="{row}"><ElButton size="small" class="batch-link" plain type="primary" :disabled="!iqc&&!last(row)" @click="open(row,true)">{{row.id}}</ElButton></template>
     </ElTableColumn>
     <ElTableColumn label="料号" prop="code" sortable min-width="122"/>
     <ElTableColumn label="品名" prop="name" sortable min-width="86"/>
@@ -153,10 +153,10 @@ const responsible=b=>accounts[ownerOf(b)]?.split(' · ')[1]||'共同待检'
 .pending-list :deep(.el-table .task-button:not(.el-button--primary,.el-button--success,.el-button--warning)){background:#f3f5f8;border-color:#d5dfe9;color:#465d74}
 .pending-list :deep(.el-table .el-table-column--selection .cell){padding:0}
 .pending-list :deep(.el-table .cell){line-height:20px}
-.pending-list :deep(.el-table .el-button.is-link){max-width:100%;overflow:hidden}
+.pending-list :deep(.el-table .el-button.batch-link){max-width:100%;height:auto;min-height:26px;padding:3px 6px;white-space:normal;overflow-wrap:anywhere}
 .pending-list.compact :deep(.el-table .cell){padding-inline:6px}
 .pending-list.compact :deep(.el-table td:first-child .cell),.pending-list.compact :deep(.el-table th:first-child .cell){padding-left:12px}
-.pending-list.compact :deep(.el-table .el-button.is-link){font-size:13px}
+.pending-list.compact :deep(.el-table .el-button.batch-link){font-size:13px}
 .pending-list.compact :deep(.el-table small){font-size:12px}
 details{margin-top:14px}summary{cursor:pointer}
 </style>

@@ -122,7 +122,7 @@ function show(s,j){
     </ElSelect></div>
     <div class="row"><small>供应商</small><ElSelect v-model="scope.ids" filterable multiple :reserve-keyword="false" collapse-tags collapse-tags-tooltip aria-label="供应商多选" placeholder="搜索供应商" style="width:177px">
       <template #tag><span class="supplier-label">{{scope.ids.length===1?title:(all?'全部':'已选')+' '+scope.ids.length+' 家'}}</span></template>
-      <template #header><div class="between"><ElButton link type="primary" @click="selectAll">全选</ElButton><ElButton link @click="scope.ids=[]">清空</ElButton></div></template>
+      <template #header><div class="between"><ElButton class="iqc-drill" size="small" type="primary" @click="selectAll">全选</ElButton><ElButton class="iqc-drill" size="small" @click="scope.ids=[]">清空</ElButton></div></template>
       <ElOption v-for="i in available" :key="i" :label="vendors[i].name+' · '+vendors[i].type" :value="i"/>
     </ElSelect></div>
     <div class="row"><small>料号</small><ElSelect v-model="scope.item" filterable aria-label="概览料号" style="width:155px" @change="byPart">
@@ -196,13 +196,13 @@ function show(s,j){
         <ElButton v-if="scope.item!==-1" size="small" @click="emit('compare')">查看同料号对比 →</ElButton></div>
       </div>
       <ElTable :data="groups" row-key="name" :row-class-name="({row})=>row.i===active.i?'focusrow':''" @row-click="row=>selected=row.i" max-height="280" scrollbar-always-on>
-        <ElTableColumn label="供应商" min-width="123"><template #default="{row}"><ElButton link size="small" @click="selected=row.i"><i class="dot" :style="{background:row.color}"/><b>{{row.name}}</b></ElButton></template></ElTableColumn>
+        <ElTableColumn label="供应商" min-width="123"><template #default="{row}"><ElButton class="iqc-drill" size="small" @click="selected=row.i"><i class="dot" :style="{background:row.color}"/><b>{{row.name}}</b></ElButton></template></ElTableColumn>
         <ElTableColumn label="工艺 / 品类" prop="type" width="104"/>
         <ElTableColumn v-for="k in ['n','pending']" :key="k" :label="k==='n'?'已定案':'未定案'" width="83" align="right">
-          <template #default="{row}"><ElButton link size="small" @click.stop="show(row,k)">{{row[k]}} 批</ElButton></template>
+          <template #default="{row}"><ElButton class="iqc-drill" size="small" @click.stop="show(row,k)">{{row[k]}} 批</ElButton></template>
         </ElTableColumn>
         <ElTableColumn v-for="(c,j) in categories" :key="j" :label="c+'率'" align="right" min-width="112">
-          <template #default="{row}"><ElButton link size="small" @click.stop="show(row,j)"><b :class="{b:!j,a:j===1}">{{row.rates[j]}}</b>　<small>{{row.counts[j]}} 批</small></ElButton></template>
+          <template #default="{row}"><ElButton class="iqc-drill" size="small" @click.stop="show(row,j)"><b :class="{b:!j,a:j===1}">{{row.rates[j]}}</b>　<small>{{row.counts[j]}} 批</small></ElButton></template>
         </ElTableColumn>
         <ElTableColumn v-if="compare" label="较上月" width="86" align="right">
           <template #default="{row}"><span :class="{b:+row.change>0,red:+row.change<0}">{{row.change}}</span></template>

@@ -250,3 +250,11 @@
 .kb .dimension-switch .el-select {max-width:clamp(150px,12.5vw,182px)}
 .kb .c-detail .val {gap:4px}
 .kb .reading .value {white-space:nowrap}
+
+.kb .iqc-board-shell .el-button.iqc-drill{min-height:24px;padding:3px 4px;max-width:100%;height:auto;font-variant-numeric:tabular-nums}
+.kb .iqc-board-shell .el-table .el-button:hover{text-decoration:none}
+.kb .iqc-board-shell .iqc-drill>span{white-space:normal;overflow-wrap:anywhere}
+.kb .iqc-board-shell .rate-row.el-button>span,.kb .iqc-board-shell .reading .r.el-button>span{display:contents}
+.kb .iqc-board-shell button.rate-row.el-button{margin:0;border-radius:0;white-space:normal}
+.kb .iqc-board-shell .reading .r.el-button{height:auto;min-height:26px}
+.kb .iqc-board-shell .reading .r.el-button>span>.data{min-width:112px;text-align:right}

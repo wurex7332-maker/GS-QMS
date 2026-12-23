@@ -75,7 +75,7 @@ defineExpose({afterSave,expand:()=>{open.value=true}})
   <div class="sort-head"><small>按本轮实物核算，挑选后仍需复检，未自动放行。</small>
    <template v-if="editing">
     <span class="danger" v-if="stats.error">{{stats.error}}</span>
-    <ElButton type="primary" :disabled="busy" @click="emit('save',!stats.error&&afterSave)">{{stats.error?'保存草稿':'保存并继续复检'}}</ElButton>
+    <ElButton v-if="!stats.error" :disabled="busy" @click="emit('save',afterSave)">保存并继续复检</ElButton>
    </template>
   </div>
  </template>

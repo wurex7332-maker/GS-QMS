@@ -239,7 +239,10 @@ export function submissionIssue(batch,record){
       {field:'add',message:'请先新增或导入检验点'}
   if(!record.basis?.trim())return {field:'basis',message:'请填写检验依据'}
   let over=false
-  for(const p of record.points){
+  const order=new Map()
+  for(const previous of batch.records)for(const p of previous.points)if(!order.has(p.id))order.set(p.id,order.size)
+  const points=repeat?[...record.points].sort((a,b)=>(order.get(a.id)??Infinity)-(order.get(b.id)??Infinity)):record.points
+  for(const p of points){
     const name=pointTitle(p)
     const error=validatePoint(p)
     if(error)return {field:'standard',id:p.id,message:name+' · '+error}

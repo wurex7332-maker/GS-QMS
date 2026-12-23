@@ -197,7 +197,7 @@ function cellState(p,v){
       <ElTableColumn label="点号" width="66" :fixed="pinColumns"><template #default="{row}">{{row.no||'—'}}</template></ElTableColumn>
       <ElTableColumn label="项目 / 标准与限值" min-width="194" :fixed="pinColumns">
         <template #default="{row}">
-          <ElButton v-if="editing&&!row.prior" :data-edit-point="row.id" link size="small" type="primary" :icon="EditPen" @click="open(row)">{{ pointTitle(row) }}</ElButton>
+          <ElButton v-if="editing&&!row.prior" :data-edit-point="row.id" class="edit-point" plain size="small" type="primary" :icon="EditPen" @click="open(row)">{{ pointTitle(row) }}</ElButton>
           <b v-else>{{ pointTitle(row) }}</b>
           <small v-if="row.original&&row.original!==pointTitle(row)">原文 {{row.original}}</small>
           <small v-if="!templateOnly">{{ requirements(row) }}</small>
@@ -311,7 +311,7 @@ function cellState(p,v){
 .readings :deep(.current-cycle td:first-child){box-shadow:inset 3px 0 #409eff}
 .readings :deep(td.el-table__cell){height:49px}
 .readings :deep(.cell){padding-inline:6px}
-.readings :deep(.el-button.is-link){height:auto;white-space:normal;text-align:left;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.readings :deep(.el-button.edit-point){max-width:100%;height:auto;min-height:26px;padding:4px 7px;white-space:normal;text-align:left;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
 .readings :deep(.el-table__body-wrapper .el-scrollbar__wrap){scroll-padding-block:4px}
 .readings :deep(.el-table__header-wrapper){background:#f4f8fb}
 .measure .bar,.measure .actions{flex-wrap:wrap;gap:8px;min-width:0}
