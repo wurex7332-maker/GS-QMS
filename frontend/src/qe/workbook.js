@@ -40,7 +40,8 @@ export function makeBook(p,rows,columns,template=false){
     help.columns=[{width:24},{width:85}]
     help.addRows([['项目名称',p.name||projectLabel(p)],['规格',p.spec||''],['项目组',p.group],['项目工程师',p.engineer],['当前阶段',p.phases[p.stage]],['NO','主问题可留空。追加跟进时先列出主问题 1，后续使用 1.1、1.2 或 1*1、1*2。'],['问题点说明','主问题必填。相同描述跳过，不覆盖既有记录。'],['阶段',p.phases.slice(0,p.stage+1).join('、')+'，留空使用当前阶段'],['实际完成、验证人','保留原文，仍须 QE 验证，导入不结案。'],['类别',p.categories.join('、')],['等级','A、B 或 C，空白为 B'],['涉及型号',p.models.join('、')+'，多个用顿号分隔，留空默认全部'],['图片','将标准内嵌图放在问题点说明、原因分析、对策或验证人对应行列。'],['其他','每次最多 500 行，单文件不超过 50 MB。']])
   }else{
-    sheet(book,'问题台账',title+'　问题点跟进台账　'+rows.length+' 条',ledgerTable(rows,columns))
+    const table=ledgerTable(rows,columns)
+    sheet(book,'问题台账',title+'　问题点跟进台账　'+table.values.length+' 行',table)
     sheet(book,'跟进记录',title+'　跟进记录',historyTable(rows,p))
   }
   return book

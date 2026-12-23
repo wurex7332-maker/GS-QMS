@@ -50,11 +50,27 @@ export function completion(action={}){
   const note=action.note??(raw&&!asDate(raw)?raw:!actual?action.finished||'':'')
   return {actual,note}
 }
+export const futureActual=a=>completion(a).actual>localDay()
+export const disableFuture=date=>localDay(date)>localDay()
 export function isComplete(a){
-  return !!(a?.plan?.trim()&&a?.owner?.trim()&&completion(a).actual)
+  return !!(a?.plan?.trim()&&a?.owner?.trim()&&completion(a).actual&&!futureActual(a))
 }
 export const actionStart=i=>i.events.findLast(e=>e.actionStart!=null)?.actionStart??0
 export const activeActions=i=>i.actions.slice(actionStart(i)).filter(a=>!a.disposition)
+export function singleIndex(i){
+  const live=activeActions(i)
+  return live.length===1?i.actions.indexOf(live[0]):-1
+}
+// 措施仅追加，停用保留位置。存量数据按不可变的项目问题号和原始位置补标识。
+export const actionKey=(i,n)=>i.actions[n]?.actionId||i.id+'/m'+(n+1)
+export function needsReview(old,next){
+  return !!old&&((old.kind||'永久')!==(next.kind||'永久')||['plan','cause'].some(k=>(old[k]||'').trim()!==(next[k]||'').trim())||
+    completion(old).actual!==completion(next).actual)
+}
+export function canAssign(i,user){
+  const live=activeActions(i)
+  return live.length?live.some(a=>a.owner===user):i.assignedOwner===user||(!i.actions.length&&i.owner===user)
+}
 export const actionNumber=(i,index)=>String(index-actionStart(i)+1).padStart(2,'0')
 export const queues=['当前待验证','延期验证','后续阶段验证','待确认结案','已结案待复查']
 export function clearCause(actions){
@@ -68,6 +84,8 @@ export function effective(a){
 }
 export function actionResult(a){
   if(a.disposition)return a.disposition.type
+  if(futureActual(a))return '完成日期待核对'
+  if(a.reviewMissing)return '旧验证待核对'
   if(!a.plan?.trim())return '待补措施'
   if(!isComplete(a))return '待实施'
   if(a.result==='无效')return '改善无效'
@@ -91,6 +109,41 @@ export function issueState(i){
 }
 export function localDay(d=new Date()){
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+}
+// 只在加载旧记录时补全可证明的事实，保留原履历与已结案状态。
+export function restoreLegacy(p,i){
+  const start=actionStart(i)
+  const history=i.events.slice(Math.max(0,i.events.findLastIndex(e=>e.actionStart!=null||e.recurrence||e.occurrence)))
+  for(const [n,a] of i.actions.entries()){
+    a.actionId??=actionKey(i,n)
+    if(n<start||a.disposition||a.result!=='有效控制'||a.evidence?.trim()||i.events.at(-1).status==='已结案')continue
+    const matches=b=>b&&!needsReview(a,b)&&b.owner===a.owner
+    const unique=i.actions.slice(start).filter(matches).length===1
+    const e=history.findLast(e=>{
+      if(!['验证','措施'].includes(e.kind))return false
+      const key=e.actionId||e.action?.actionId
+      if(key)return key===a.actionId
+      if(Number.isInteger(e.actionIndex))return e.actionIndex===n
+      return matches(e.action)
+    })
+    const known=e?.actionId||e?.action?.actionId||Number.isInteger(e?.actionIndex)
+    const prefix=a.plan+' · 有效控制 · '
+    const proof=e?.action?.evidence?.trim()||(e?.detail?.startsWith(prefix)?e.detail.slice(prefix.length).trim():'')
+    if((known||unique)&&e?.kind==='验证'&&e.control==='有效控制'&&e.verified&&
+       [p.lead,...p.assist||[]].includes(e.verified)&&a.verifier===e.verified&&matches(e.action)&&proof){
+      a.evidence=proof
+      delete a.reviewMissing
+    }else a.reviewMissing=true
+  }
+  const imported=[]
+  for(const e of i.events){
+    if(!e.imported)continue
+    if(e.action)imported.push(e.action)
+    if(e.status==='待分析'&&imported.length)e.status=e.control=pendingState({events:[],actions:imported})
+  }
+  if(i.events.at(-1).status!=='已结案'&&i.actions.at(-1)?.disposition){
+    i.owner=activeActions(i).at(-1)?.owner||i.assignedOwner||''
+  }
 }
 export function verificationGroup(i,p,day=localDay()){
   const state=issueState(i)

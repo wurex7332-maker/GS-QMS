@@ -1,4 +1,4 @@
-import {asDate,activeActions} from './trial.js'
+import {asDate,activeActions,localDay} from './trial.js'
 import {allowed,actionStart,again,copy,current,follow,fuzzyMatch,issueNumber,register} from './model.js'
 import {ledgerRow,measureFields} from './ledger.js'
 
@@ -16,7 +16,13 @@ function matchingLines(row,entries,owner){
 }
 export function filterRows(rows,filters,except,owner){
   const entries=Object.entries(filters).filter(([k])=>k!==except)
-  return rows.filter(r=>matchingLines(r,entries,owner).length)
+  return rows.flatMap(row=>{
+    const matched=matchingLines(row,entries,owner)
+    if(!matched.length)return []
+    // 界面仍展示同组措施供对照，输出只保留命中的措施。
+    return owner||entries.some(([key])=>measureFields.includes(key))
+      ?[{...row,matchedMeasures:matched.map(m=>m.measureNo)}]:[row]
+  })
 }
 export function filterOptions(rows,filters,key,owner){
   const entries=Object.entries(filters).filter(([k])=>k!==key)
@@ -60,6 +66,7 @@ export function saveInline(p,i,user,d){
   if(d.repeat&&!d.cause.trim())throw Error('请填写本次情况或原因，尚未查明可填「待分析」')
   const closing=d.state==='已结案'
   const verifying=d.result!=='待验证'
+  if(asDate(d.actual)>localDay())throw Error('实际完成日期不能晚于今天')
   if(d.actual&&!asDate(d.actual))throw Error('请填写有效的实际完成日期')
   if(closing&&verifying&&d.result!=='有效控制')throw Error('验证结果须为有效控制才能结案')
   if(closing&&d.repeat)throw Error('请先保存本次发生，再验证结案')
@@ -86,11 +93,15 @@ export function saveInline(p,i,user,d){
       due:d.due||'',owner:d.owner,recordedVerifier:d.verifier.trim()}
     Object.assign(a,{note:d.note||'',finished:asDate(d.actual),images:copy(d.images),noteImages:copy(d.noteImages||[]),causeImages:copy(d.causeImages)})
     record({kind:'措施',index,action:a,detail:'',resp:d.resp,inlineActual:d.actual||''})
-    i.actions[index<0?i.actions.length-1:index].proof=copy(d.proofImages)
-    current(i).action.proof=copy(d.proofImages)
+    const saved=i.actions[index<0?i.actions.length-1:index]
+    if(saved.result||!old?.result){
+      saved.proof=copy(d.proofImages)
+      current(i).action.proof=copy(d.proofImages)
+    }
   }
   for(const k of ['grade','owner','type','resp','models','part','number','extra','pictures'])i[k]=copy(d[k])
   i.title=d.title.trim()
+  if(!activeActions(i).length&&d.owner!==before.owner)i.assignedOwner=d.owner
   const progress=d.progress.trim()
   const modified=Object.keys(before).some(k=>JSON.stringify(before[k])!==JSON.stringify(d[k]))
   if(!d.repeat&&!modified&&!progress&&!verifying)throw Error('请先修改本行或补充进展')

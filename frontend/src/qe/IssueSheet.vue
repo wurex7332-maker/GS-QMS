@@ -6,7 +6,7 @@ import {copy,today,current,allowed,follow,ownerOptions,projectLabel,responsibili
 import {commit} from './store'
 import {pendingImages} from './imageFile'
 import {discardChanges} from './discard'
-import {completion,isComplete,activeActions,effective,issueState,actionResult} from './trial'
+import {canAssign,disableFuture,futureActual,needsReview,completion,isComplete,activeActions,effective,issueState,actionResult} from './trial'
 import {snapshot} from './inline.js'
 import {ledgerRow} from './ledger.js'
 import VerificationPanel from './VerificationPanel.vue'
@@ -25,7 +25,7 @@ const closed=computed(()=>event.value.status==='已结案')
 const first=computed(()=>actionStart(props.issue))
 const actions=computed(()=>activeActions(props.issue))
 const canEdit=computed(()=>!props.issue.voided&&!closed.value)
-const canAdd=computed(()=>canEdit.value&&(access.value.qe||access.value.engineer&&props.issue.owner===props.user))
+const canAdd=computed(()=>canEdit.value&&(access.value.qe||access.value.engineer&&canAssign(props.issue,props.user)))
 const canVerify=computed(()=>canEdit.value&&access.value.qe)
 const canChange=row=>canEdit.value&&!row.a.disposition&&row.index>=first.value&&(access.value.qe||access.value.engineer&&row.a.owner===props.user)
 const draft=ref(null),verify=ref(null),operation=ref(null),error=ref('')
@@ -118,7 +118,7 @@ function edit(row,key){
   const i=props.issue,a=row?.a
   const shared=actions.value.findLast(x=>x.cause?.trim())?.cause||''
   const action=a?{images:[],causeImages:[],noteImages:[],...copy(a),finished:completion(a).actual,note:completion(a).note}:
-    {kind:'永久',owner:i.owner||'',cause:shared,plan:'',due:'',finished:'',note:'',images:[],causeImages:[],noteImages:[]}
+    {kind:'永久',owner:access.value.engineer?props.user:i.owner||'',cause:shared,plan:'',due:'',finished:'',note:'',images:[],causeImages:[],noteImages:[]}
   draft.value={index:row?row.index:i.actions.length,action,resp:i.resp,check:null,adding:!row,shared:!row&&!!shared}
   rememberForm()
   reveal('.writing')
@@ -126,6 +126,7 @@ function edit(row,key){
 }
 function saveAction(){
   const d=draft.value
+  if(futureActual(d.action))return report(error,'实际完成日期不能晚于今天','.writing .measure-finished',table.value.$el)
   if(!d.action.plan.trim())return report(error,'措施 '+number(d.index)+' 请填写改善措施','.writing .measure-plan',table.value.$el)
   submit({kind:'措施',detail:'',action:d.action,index:d.adding?-1:d.index,resp:d.resp,check:d.check})
 }
@@ -235,7 +236,7 @@ function logImages(e){
             <ElOption v-if="row.a.kind==='原表'" value="原表"/>
           </ElSelect>
           <ElAutocomplete v-else-if="k==='owner'" v-model="row.a.owner" size="small" :aria-label="label" :disabled="access.engineer" :fetch-suggestions="owners" :debounce="0" :suffix-icon="ArrowDown"/>
-          <ElDatePicker v-else v-model="row.a[k]" :aria-label="label" size="small" type="date" value-format="YYYY-MM-DD" placeholder="选择日期" style="width:100%"/>
+          <ElDatePicker v-else :disabled-date="k==='finished'?disableFuture:undefined" v-model="row.a[k]" :aria-label="label" size="small" type="date" value-format="YYYY-MM-DD" placeholder="选择日期" style="width:100%"/>
         </div>
         <template v-else>
           <button class="action-cell" :aria-label="number(row.index)+' '+label+' '+(value(row.a,k)||'空白')" :disabled="busy||!canChange(row)" @click="edit(row,k)">{{value(row.a,k)||'—'}}</button>
@@ -275,8 +276,9 @@ function logImages(e){
     <b>{{draft.adding?'新增':'编辑'}}措施 {{number(draft.index)}}</b>
     <small v-if="error" role="alert">{{error}}</small>
     <small v-else-if="pendingImages">正在处理图片，请稍候</small>
+    <small v-else-if="issue.actions[draft.index]?.result&&needsReview(issue.actions[draft.index],draft.action)" class="blocked">原因、措施或实际完成日期已变更，保存后须重新验证</small>
     <small v-else-if="!draft.action.owner">负责人可后补，验证前须指定</small>
-    <small v-else>{{draft.shared?'已带出本次已有原因，可清空或另填':draft.adding?'原因选填，结案前至少保留一条明确原因':'修改措施后需要重新验证'}}</small>
+    <small v-else>{{draft.shared?'已带出本次已有原因，可清空或另填':draft.adding?'原因选填，结案前至少保留一条明确原因':'仅补充备注、图片或调整预计日期可保留原验证'}}</small>
     <template v-if="access.qe">
       <ElSelect v-model="draft.resp" aria-label="责任类别" size="small" style="width:128px"><ElOption v-for="v in responsibilities" :key="v" :value="v"/></ElSelect>
       <ElSelect v-model="draft.check" clearable aria-label="安排验证阶段" placeholder="安排验证阶段" size="small" style="width:146px">

@@ -1,4 +1,4 @@
-import {completion,actionStart,actionResult,issueState} from './trial.js'
+import {actionKey,asDate,localDay,pendingState,completion,actionStart,actionResult,issueState} from './trial.js'
 import {issueNumber,register,responsibilities,copy,current,allowed,occurrenceNo,again} from './model.js'
 
 // 字段名与表格、模板、打印共用。旧栏位配置只迁移布局，保留自定义值。
@@ -21,7 +21,7 @@ const normalize=s=>String(s??'').trim().replace(/\s+/gu,'').toLowerCase()
 const keyOf=s=>normalize(s).normalize('NFKC').replace(/[*]$/,'').replace(/:/g,'')
 const aliases=new Map(definitions.flatMap(([key,name,,...words])=>[name,...words].map(w=>[keyOf(w),key])))
 const extra=columns=>columns.filter(c=>c[0].startsWith('extra')&&!c[3]&&!c[4])
-export const reservedHeader=name=>!!photoLabels[keyOf(name)]||aliases.has(keyOf(name))||['项目','状态','登记人','跟进记录'].includes(keyOf(name))
+export const reservedHeader=name=>!!photoLabels[keyOf(name)]||aliases.has(keyOf(name))||['项目','状态','登记人','跟进记录','措施序号'].includes(keyOf(name))
 export function ledgerColumns(saved=[]){
   const existing=saved||[]
   const defaults=definitions.slice(2).map(([id,name,width],i)=>[id,name,width,i>=9])
@@ -88,10 +88,15 @@ export function occurrenceRows(i,p){
 }
 export function ledgerTable(rows,columns){
   const visible=columns.filter(c=>!c[3]&&!c[4])
+  const numbered=rows.some(i=>i.measureNo)
+  const values=rows.flatMap(i=>[i,...i.otherMeasures||[]]
+    .filter(line=>!i.matchedMeasures||i.matchedMeasures.includes(line.measureNo))
+    .map(line=>[i.serial??issueNumber(i),i.title,...(numbered?[line.measureNo||'']:[]),
+      ...visible.map(([k])=>k==='models'?i.models.join('、'):measureFields.includes(k)?line[k]??'':i.extra?.[k]??i[k]??'')]))
   return {
-    titles:['NO','问题点说明',...visible.map(c=>c[1])],
-    widths:[8,32,...visible.map(c=>Math.min(42,Math.max(10,Math.round(c[2]/8))))],
-    values:rows.map(i=>[i.serial??issueNumber(i),i.title,...visible.map(([k])=>k==='models'?i.models.join('、'):i.extra[k]??i[k]??'')])
+    titles:['NO','问题点说明',...(numbered?['措施序号']:[]),...visible.map(c=>c[1])],
+    widths:[8,32,...(numbered?[11]:[]),...visible.map(c=>Math.min(42,Math.max(10,Math.round(c[2]/8))))],
+    values
   }
 }
 export function historyTable(rows,p){
@@ -197,6 +202,7 @@ export function previewRows(source,p,columns,config={}){
     }
     if(Object.keys(inherited).length)warnings.push('合并行带入')
     if(!v.cause||!v.plan)warnings.push('原因或对策缺失')
+    if(asDate(v.actual)>localDay())errors.push('实际完成日期不能晚于今天，请核对')
     if(v.actual&&!completion({reportedActual:v.actual}).actual)warnings.push('完成原文转备注')
     // 旧汇总表各分类分别编号。只识别独占一行的分类标题，不用编号跨分类关联。
     const nonempty=row.values.filter(Boolean)
@@ -279,12 +285,17 @@ export function insertRows(p,rows,user){
     delete e.action
     if(v.cause||v.plan||v.due||v.actual||v.verifier||v.note||photos.images||photos.causeImages||photos.noteImages||photos.proofImages){
       const parsed=completion({reportedActual:v.actual})
-      const a={kind:'原表',phase:stage,owner:v.owner||'',cause:v.cause||'',plan:v.plan||'',due:v.due||'',
+      if(parsed.actual>localDay())throw Error('实际完成日期不能晚于今天')
+      e.actionIndex=issue.actions.length
+      e.actionId=actionKey(issue,e.actionIndex)
+      e.added=true
+      const a={actionId:e.actionId,kind:'原表',phase:stage,owner:v.owner||'',cause:v.cause||'',plan:v.plan||'',due:v.due||'',
         reportedActual:v.actual||'',reportedVerifier:v.verifier||'',finished:parsed.actual,note:[parsed.note,v.note].filter(Boolean).join('\n'),
         verifier:'',result:'',noteImages:copy(photos.noteImages||[]),images:copy(photos.images||[]),causeImages:copy(photos.causeImages||[]),proof:copy(photos.proofImages||[])}
       issue.actions.push(a)
       e.action=copy(a)
     }
+    e.status=e.control=pendingState(issue)
     if(row.isChild)issue.events.push(e)
     else issue.events[0]=e
     issue.owner=e.owner

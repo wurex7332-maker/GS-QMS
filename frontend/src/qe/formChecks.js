@@ -1,3 +1,4 @@
+import {futureActual} from './trial.js'
 // 以下检查仅提供输入定位，业务层仍在写入前独立校验。
 export function projectProblem(r,needsSpec){
   if(!r.name)return ['name','请填写项目名称']
@@ -19,6 +20,8 @@ export function projectProblem(r,needsSpec){
 export function measureGap(a){
   if(!a.plan?.trim())return '缺改善措施'
   if(!a.owner?.trim())return '缺负责人'
+  if(futureActual(a))return '实际完成日期晚于今天，请核对'
+  if(a.reviewMissing)return '旧验证待核对，请重新验证'
   if(!a.actual)return '缺实际完成日期'
   if(a.result==='暂时控制')return '暂时控制，仍需验证'
   if(a.result==='无效')return '改善无效，需重新改善'

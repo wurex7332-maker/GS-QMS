@@ -1,4 +1,4 @@
-import {asDate,isComplete,actionStart,actionNumber,activeActions,pendingState,effective,clearCause,localDay,verificationGroup} from './trial.js'
+import {actionKey,canAssign,futureActual,needsReview,asDate,isComplete,actionStart,actionNumber,activeActions,pendingState,effective,clearCause,localDay,verificationGroup} from './trial.js'
 import { projects as samples, stages, dates, isClosed } from '../quality/projects.js'
 
 export const categories = ['组装','可靠性测试','客户反馈','结构检查']
@@ -150,7 +150,7 @@ export function roleOf(p,user){
   if(p.lead===user)return '主负责 QE'
   if(p.assist.includes(user))return '协助 QE'
   if(user==='品质主管')return '品质主管'
-  if(engineers.includes(user) && (p.engineer===user || p.issues.some(i=>i.owner===user||i.actions.some(a=>a.owner===user))))return '工程'
+  if(engineers.includes(user) && (p.engineer===user || p.issues.some(i=>canAssign(i,user))))return '工程'
   return ''
 }
 
@@ -159,6 +159,10 @@ export function allowed(p,user){
   return {lead:role==='主负责 QE',qe:role.endsWith('QE'),engineer:role==='工程',manager:role==='品质主管'}
 }
 
+export function issueSnapshot(i){
+  const {title,grade,type,resp,models,owner}=i
+  return {title,grade,type,resp,models:[...models],owner}
+}
 export function register(p,form,user){
   if(!allowed(p,user).qe) throw Error('请由项目 QE 登记')
   if(!form.title.trim()||!form.models.length) throw Error('请填写问题描述并选择适用型号')
@@ -173,6 +177,8 @@ export {clearCause,actionStart}
 export function closureBlock(i){
   const actions=activeActions(i)
   if(!actions.length)return '请先添加改善措施并验证'
+  if(actions.some(futureActual))return '请核对实际完成日期，不能晚于今天'
+  if(actions.some(a=>a.reviewMissing))return '旧验证依据无法唯一关联，请人工核对并重新验证'
   const blocks=actions.filter(a=>!effective(a))
   if(blocks.length){
     const ids=blocks.map(a=>actionNumber(i,i.actions.indexOf(a))).join('、')
@@ -199,9 +205,10 @@ export function disposeAction(p,i,user,{index,replacement,detail,kind}){
   const type=replacing?'已被替代':'已取消'
   const target=replacing?replacement:null
   const message='措施 '+actionNumber(i,index)+(replacing?' 由措施 '+actionNumber(i,target)+'「'+i.actions[target].plan+'」替代':' 已取消')
-  a.disposition={type,target,reason:detail.trim(),author:user,date:today()}
+  i.owner=activeActions(i).filter(x=>x!==a).at(-1)?.owner||''
+  a.disposition={type,target,targetId:replacing?actionKey(i,target):null,reason:detail.trim(),author:user,date:today()}
   const e={kind,stage:p.stage,date:today(),time:new Date().toTimeString().slice(0,5),author:user,inlineVersion:1,
-    actionIndex:index,replacement:target,detail:message+' · '+detail.trim(),owner:i.owner,resp:i.resp}
+    actionIndex:index,actionId:actionKey(i,index),replacement:target,replacementId:a.disposition.targetId,detail:message+' · '+detail.trim(),owner:i.owner,resp:i.resp}
   e.status=e.control=pendingState(i)
   if(!activeActions(i).some(x=>!effective(x)))clearSchedule(i)
   i.events.push(e)
@@ -233,7 +240,7 @@ export function follow(p,i,user,form){
   const {kind,detail,action,index}=form
   if(kind==='取消措施'||kind==='替代措施')return disposeAction(p,i,user,form)
   if(!role.qe && !(role.engineer && kind==='措施' && action.owner===user &&
-    (index>=0?i.actions[index].owner===user:i.owner===user)))throw Error('没有该项操作权限')
+    (index>=0?i.actions[index]?.owner===user:canAssign(i,user))))throw Error('没有该项操作权限')
   if(closed && !['复发','复查','复查通过','取消安排'].includes(kind))throw Error('已结案问题可安排复查或确认复发')
   if(!closed && ['复发','复查','复查通过'].includes(kind))throw Error('问题尚未结案')
   const e={stage:p.stage,date:today(),time:new Date().toTimeString().slice(0,5),author:user,kind,detail:detail.trim(),pictures:form.pictures||[],status:prev.status,inlineVersion:1}
@@ -243,14 +250,23 @@ export function follow(p,i,user,form){
     const inline=role.qe && typeof form.inlineActual==='string'
     if(!inline&&!action.plan?.trim())throw Error('请填写改善措施')
     if(action.finished&&!asDate(action.finished))throw Error('请选择有效的实际完成日期')
-    const a={...copy(action),phase:p.stage,result:'',verifier:'',proof:[],evidence:''}
+    if(futureActual(action))throw Error('实际完成日期不能晚于今天')
+    const n=index>=0?index:i.actions.length,old=i.actions[n]
+    const keep=old&&!needsReview(old,action)
+    e.actionIndex=n
+    e.actionId=actionKey(i,n)
+    e.added=!old
+    const a={...copy(action),actionId:e.actionId,phase:p.stage,result:keep?old.result:'',verifier:keep?old.verifier:'',
+      proof:keep?copy(old.proof||[]):[],evidence:keep?old.evidence:''}
+    if(!keep)delete a.reviewMissing
     // 更新后的措施按本次填写展示，导入原文仍留在原阶段事件。
     delete a.reportedActual
     delete a.reportedVerifier
-    if(!inline)delete a.recordedVerifier
+    if(!inline&&!keep)delete a.recordedVerifier
     if(index>=0&&!inline)e.priorAction=copy(i.actions[index])
     if(index>=0)i.actions[index]=a
     else i.actions.push(a)
+    delete i.assignedOwner
     i.owner=a.owner
     i.resp=form.resp||i.resp
     e.detail=[a.cause,a.plan,a.owner,a.note].filter(Boolean).join(' · ')||'更新措施资料'
@@ -258,9 +274,12 @@ export function follow(p,i,user,form){
     e.action=copy(a)
   }else if(kind==='验证'){
     const a=i.actions[index]
+    if(futureActual(a))throw Error('实际完成日期不能晚于今天')
     if(!isComplete(a))throw Error('请补齐改善措施、负责人和实际完成日期')
     if(!['有效控制','暂时控制','无效'].includes(form.result)||!e.detail)throw Error('请选择验证结果并填写验证依据')
+    delete a.reviewMissing
     a.result=form.result
+    e.actionId=actionKey(i,index)
     if(a.proof?.length)e.priorProof=copy(a.proof)
     a.verifier=user
     a.evidence=e.detail
@@ -280,12 +299,15 @@ export function follow(p,i,user,form){
     e.status='已结案'
     e.verified=evidence.verifier
     e.confirmed=user
+    e.snapshot=issueSnapshot(i)
     e.control='有效控制'
     i.check=null
   }else if(kind==='复发'||kind==='再次发生'){
     if(!e.detail)throw Error('请说明复发情况')
     e.occurrence=true
     i.pictures=[]
+    delete i.assignedOwner
+    i.owner=''
     e.actionStart=i.actions.length
     if(closed){e.recurrence=true;e.control='复发重开'}
     i.check=null

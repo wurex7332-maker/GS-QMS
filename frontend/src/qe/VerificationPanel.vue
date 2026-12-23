@@ -4,7 +4,7 @@ import {computed,ref} from 'vue'
 import {ElButton,ElRadioGroup,ElRadioButton,ElAutocomplete,ElSelect,ElOption,ElMessage,ElIcon,ElTag} from 'element-plus'
 import {CircleCheckFilled,Check,ArrowDown} from '@element-plus/icons-vue'
 import {actionStart,clearCause,closureBlock,copy,follow,saveVerification,testers} from './model.js'
-import {activeActions,completion,isComplete} from './trial.js'
+import {singleIndex,activeActions,completion,isComplete} from './trial.js'
 import {commit} from './store'
 import {pendingImages} from './imageFile'
 import Pictures from './Pictures.vue'
@@ -14,11 +14,11 @@ const emit=defineEmits(['done','cancel'])
 const action=computed(()=>props.issue.actions[props.index])
 const actions=computed(()=>activeActions(props.issue))
 const panel=ref()
-const single=computed(()=>props.issue.actions.length-actionStart(props.issue)===1)
+const single=computed(()=>singleIndex(props.issue)===props.index)
 const num=computed(()=>String(props.index-actionStart(props.issue)+1).padStart(2,'0'))
 const previous=action.value
 const result=ref(''),detail=ref(''),verifier=ref(props.issue.assignedVerifier||props.user),photos=ref(copy(previous.proof||[])),check=ref(null),error=ref('')
-const viewing=ref(!!previous.result)
+const viewing=ref(!!previous.result&&!previous.reviewMissing)
 const initial=JSON.stringify([verifier.value,photos.value])
 const dirty=computed(()=>!viewing.value&&!!(result.value||detail.value||check.value!=null||initial!==JSON.stringify([verifier.value,photos.value])))
 defineExpose({dirty})

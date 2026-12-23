@@ -163,16 +163,50 @@ function unsaved(){
 function warnUnload(e){
   if(unsaved()){e.preventDefault();e.returnValue=true}
 }
-onActivated(()=>window.addEventListener('beforeunload',warnUnload))
-onDeactivated(()=>window.removeEventListener('beforeunload',warnUnload))
-onUnmounted(()=>window.removeEventListener('beforeunload',warnUnload))
-watch(()=>props.path,async path=>{
-  if(lastPath===path)return
-  if(lastPath&&unsaved()&&!await discardChanges(true)){
-    backState=null
-    location.replace(lastPath)
+// 共用路由切换会先停用 KeepAlive 中的台账，必须在切换前完成确认。
+let confirming=false,approvedTarget=''
+async function guard(event){
+  const before=event.type==='navigate'
+  if(before&&(!event.hashChange||!event.cancelable))return
+  const target=before?event.destination.url:location.href
+  if(approvedTarget===target){
+    if(!before)approvedTarget=''
     return
   }
+  if(!lastPath||new URL(target).hash===lastPath||(!confirming&&!unsaved()))return
+  // 优先在写入浏览历史前取消。旧浏览器在 hashchange 前恢复原路径。
+  if(before)event.preventDefault()
+  else history.replaceState(history.state,'',lastPath)
+  if(confirming)return
+  confirming=true
+  const leave=await discardChanges(true)
+  confirming=false
+  if(!leave){backState=null;pendingScope=null;return}
+  showProject.value=false
+  config.value=null
+  notes.clear()
+  fileRef.value?.dismiss()
+  inlineDraft.value=null
+  issueId.value=''
+  approvedTarget=target
+  if(before&&event.navigationType==='traverse')window.navigation.traverseTo(event.destination.key)
+  else if(before)location.assign(target)
+  else location.replace(target)
+}
+onActivated(()=>{
+  window.navigation?.addEventListener('navigate',guard)
+  window.addEventListener('beforeunload',warnUnload)
+  window.addEventListener('popstate',guard)
+})
+function removeGuard(){
+  window.navigation?.removeEventListener('navigate',guard)
+  window.removeEventListener('beforeunload',warnUnload)
+  window.removeEventListener('popstate',guard)
+}
+onDeactivated(removeGuard)
+onUnmounted(removeGuard)
+watch(()=>props.path,path=>{
+  if(lastPath===path)return
   showProject.value=false
   config.value=null
   notes.clear()
@@ -428,7 +462,7 @@ defineExpose({navigate,reset})
       <ElButton v-if="previousPage&&!drill" size="small" @click="goBack">‹ 返回{{previousPage}}</ElButton>
     </div>
     <div><small>GS QMS　/　新产品质量</small><h1>{{view==='工作台'?'QE 工作台':view==='问题台账'?'问题点跟进主表':view}}</h1></div>
-    <ElTag v-if="trialLabel" type="warning" effect="dark">{{trialLabel}} · S03-R8</ElTag>
+    <ElTag v-if="trialLabel" type="warning" effect="dark">{{trialLabel}} · QE-R9</ElTag>
     <template v-if="view==='问题台账'&&p">
       <ElSelect :disabled="!!inlineDraft" aria-label="当前项目" :model-value="p.code" filterable style="width:200px" :title="projectLabel(p)" @change="navigate('问题台账',$event)"><ElOption v-for="x in visible" :key="x.code" :value="x.code" :label="projectLabel(x)"/></ElSelect>
       <ElTag>{{p.phases[p.stage]}}</ElTag>

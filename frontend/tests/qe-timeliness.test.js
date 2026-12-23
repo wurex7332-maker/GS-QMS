@@ -83,7 +83,8 @@ test('行内日期跨月变更及历史截止日，普通跟进不能改写原�
   assert.equal(summary([p],jan).today.length,1)
   assert.equal(summary([p],jan).overall.rate,'0.0%')
 })
-test('首次、复查、未结时再次发生及结案后复发不混算，确认日独立于改善日',()=>{
+test('首次、复查、未结时再次发生及结案后复发不混算，确认日独立于改善日',t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-28T12:00:00')})
   const {p,i,edit,add,close,stamp}=setup()
   edit({...plan('2026-12-21'),actual:'2026-12-16'})
   edit({...plan('2026-12-22'),actual:'2026-12-17'},true)
