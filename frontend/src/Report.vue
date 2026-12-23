@@ -3,7 +3,7 @@ import { computed, ref, inject, nextTick, onMounted, onUnmounted } from 'vue'
 import {ElMessage,ElButton,ElForm,ElFormItem,ElInput,ElRadioButton,ElRadioGroup,ElTag} from 'element-plus'
 import {ElMessageBox} from './iqcDialog'
 import { Printer, Plus, Document } from '@element-plus/icons-vue'
-import { inspectionClosed, resumeReport, reportSummary, tone, pendingLabel, submissionIssue, recheckCause, last, canWork, newVisual } from './iqc'
+import { clone, canRevokeRecheck, inspectionClosed, resumeReport, reportSummary, tone, pendingLabel, submissionIssue, recheckCause, last, canWork, newVisual } from './iqc'
 import {batchConclusion,inspector} from './iqcRounds'
 import IqcPaper from './IqcPaper.vue'
 import TemplateLink from './TemplateLink.vue'
@@ -20,7 +20,7 @@ import {accounts,actorKey,isException,progress,selfResults,isIqc} from './dispos
 const actor=inject(actorKey)
 const {versions}=inject(leadKey)
 const props=defineProps({ batch:Object,batches:{type:Array,default:()=>[]},target:String,readOnly:Boolean,embedded:Boolean })
-const emit=defineEmits(['save','save-draft','act'])
+const emit=defineEmits(['save','save-draft','act','revoke'])
 const closed=computed(()=>inspectionClosed(props.batch))
 const mine=computed(()=>!props.readOnly&&!closed.value&&canWork(props.batch,actor.value))
 const index=ref((props.readOnly||closed.value)?Math.max(0,props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.records.length-1):props.target==='@recheck'?-1:props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.draft&&mine.value?-1:props.batch.records.length-1)
@@ -104,6 +104,18 @@ async function locateIssue(problem){
   el?.scrollIntoView({block:'center',inline:'center'})
   el?.focus({preventScroll:true})
   if(el&&el.matches('input[type=radio]'))el.closest('.el-radio-group')?.scrollIntoView({block:'center',inline:'nearest'})
+}
+const revocable=computed(()=>mine.value&&(editing.value||isLatest.value)&&canRevokeRecheck(props.batch,actor.value))
+async function revoke(){
+ if(!revocable.value||photosBusy.value||downloading.value)return
+ const expected=clone(props.batch.draft)
+ const warning=dirty.value?'本次未保存的输入将丢失。':''
+ try{
+   await ElMessageBox.confirm('批次 '+props.batch.id+'，草稿保存于 '+expected.savedAt+'。'+warning+
+    '确认后撤销此草稿并恢复原报告待贴合格标，已保存内容保留撤销记录。','撤销本次复检？',
+    {confirmButtonText:'确认撤销并恢复待贴标',cancelButtonText:'保留复检草稿',type:'warning',confirmButtonClass:'el-button--danger'})
+ }catch{return}
+ if(revocable.value)emit('revoke',expected)
 }
 async function cancelRecheck(){
   if(!editing.value||!latest.value||!mine.value)return
@@ -209,6 +221,10 @@ const printReport=()=>window.print()
       <b v-if="stage">{{stage}}</b><b v-if="whole.pending">采购复核中</b>
       <b>{{whole.label}}</b><b v-if="closed" class="success">本批检验已完成</b><b>未放行</b>
     </div>
+    <div v-if="revocable" class="revoke-option">
+      <span>取消录入会保留草稿。如需恢复原待贴标任务，请撤销本次复检。</span>
+      <ElButton type="danger" plain :disabled="photosBusy||downloading" @click="revoke">撤销本次复检</ElButton>
+    </div>
     <div v-if="quickLabel" ref="labelHost" class="label-priority"></div>
     <div class="history" v-if="batch.records.length">
       <span>检验记录</span>
@@ -299,6 +315,7 @@ const printReport=()=>window.print()
 </template>
 
 <style scoped>
+.revoke-option{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 14px;gap:8px;margin-bottom:8px;border:1px solid #e4e8ef;background:white;color:#54667b;border-radius:6px}
 .tools-recheck{justify-content:space-between}
 .label-priority{background:#f1faf5;border:1px solid #bbdfcb;border-radius:7px;margin-bottom:8px}
 .screen .save{gap:8px;align-items:center}
