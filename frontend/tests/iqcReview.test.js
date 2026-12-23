@@ -1,3 +1,4 @@
+import {addRetest} from '../src/iqcRounds.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {reportSummary,demoBatches,stageInspection,stageLabels,createReport,prepareSubmission,canWork,ownerOf,workMatches,takeOver,pendingLabel,fillExample,last,auditTrail,resumeReport,clone} from '../src/iqc.js'
@@ -60,16 +61,18 @@ test('1B 仅正式记录进入独立查询，完成后不能接手；菜单无�
  assert.equal(menusFor('workbench')[1].sections[0].pages.filter(p=>p.id==='reports').length,1)
  assert.equal(prep().records.length,0)
 })
-test('2A 只带异常尺寸，异常外观可单独复检，草稿不增加正式轮次',()=>{
+test('本轮 1A 人工选择尺寸，异常外观可单独复检，草稿不增加正式轮次',()=>{
  for(const [dim,visual] of [[true,false],[true,true],[false,true],[false,false]]){
   const b=failed(dim,visual),before=clone(last(b)),r=createReport(b)
-  assert.equal(r.points.length,dim?1:0)
-  assert.equal(!!r.visual,visual)
+  assert.deepEqual(r.points,[])
+  assert.equal(r.visual,null)
   const [draft]=stageInspection([b],b,r,true)
   assert.deepEqual(resumeReport(draft),r)
   assert.deepEqual(last(draft),before)
   fillExample(r.points,false)
-  if(visual) Object.assign(r.visual,{actual:'50',defects:'0',decision:'合格'})
+  if(dim){addRetest(r,before.points[0]);fillExample(r.points,false)}
+  if(visual)r.visual={actual:'50',defects:'0',decision:'合格'}
+  r.sorting.bad='0'
   r.decision='合格'
   if(!dim&&!visual)assert.throws(()=>prepareSubmission(b,r,now,'iqc'))
   else{

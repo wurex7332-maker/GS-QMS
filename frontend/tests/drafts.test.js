@@ -1,3 +1,4 @@
+import {addRetest} from '../src/iqcRounds.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createReport,demoBatches,excelRows,stageInspection,resumeReport,inspectionAction,statusOf,summary,clone,last,fillExample} from '../src/iqc.js'
@@ -46,6 +47,7 @@ test('复检暂存不影响原始不合格，正式复检仅追加一次',()=>{
   const rows=demoBatches(), batch=rows[5], original=clone(last(batch))
   const report=createReport(batch)
   report.decision='合格'
+  addRetest(report,original.points[0])
   report.points[0].values[1]='20.001'
   const next=stageInspection(rows,batch,report,true)
   assert.equal(last(next[5]).decision,'不合格')

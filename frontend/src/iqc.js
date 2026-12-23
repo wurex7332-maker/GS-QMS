@@ -1,5 +1,6 @@
 import {accounts,isIqc,applyAction,isException,progress} from './disposition.js'
 import {classifyPoint} from './matchPoints.mjs'
+import {newSorting,sortingSummary} from './iqcSorting.js'
 export const key = 'gs-qms.iqc.demo.v1'
 export const clone = data => JSON.parse(JSON.stringify(data))
 export const teamKey=Symbol('iqc-team')
@@ -94,7 +95,8 @@ export function resumeReport(batch){
     draft.plan.note=''
   }
   draft.points=draft.points.map(editablePoint)
-  if(batch.qty&&draft.visual===undefined)draft.visual=newVisual(batch.qty)
+  if(batch.records?.length&&recheckCause(batch)==='挑选'&&!draft.sorting)draft.sorting=newSorting(batch.qty)
+  if(batch.qty&&!draft.recheck&&draft.visual===undefined)draft.visual=newVisual(batch.qty)
   return draft
 }
 
@@ -138,7 +140,7 @@ export function stageInspection(batches,active,record,asDraft,actor='iqc'){
   }
   batch.owner=actor
   const time=new Date().toLocaleString('sv-SE')
-  const spec=points=>JSON.stringify(points.map(({values,recommended,...rest})=>rest))
+  const spec=points=>JSON.stringify(points.map(({values,recommended,remark,...rest})=>rest))
   const prior=batch.draft?.record
   if(prior&&record.templateVersion!=null&&(prior.templateVersion||0)!==record.templateVersion){
     events.push({actor,time,type:'本批模板版本更新',detail:'V'+(prior.templateVersion||0)+' → V'+record.templateVersion+' · '+record.basis})
@@ -202,6 +204,11 @@ export function prepareSubmission(batch,draft,time,actor){
   if(record.id!==batch.id+'-'+(batch.records.length+1))throw Error('检验记录已更新，请核对当前批次')
   if(!canWork(batch,actor))throw Error('请使用本批经办人的 IQC 账号提交')
   if(record.recheck&&record.recheck.decisionId!==progress(last(batch)).decision?.id)throw Error('上轮处置已变更，请重新核对')
+  if(recheckCause(batch)==='挑选'){
+    if(!record.sorting)throw Error('请登记挑选结果')
+    const error=sortingSummary(record.sorting,batch.qty).error
+    if(error)throw Error(error)
+  }
   if(record.visual?.special){
     delete record.visual.actual
     delete record.visual.defects
@@ -220,22 +227,22 @@ export function prepareSubmission(batch,draft,time,actor){
 }
 export function createReport(batch) {
   const prev = last(batch)
-  const points = clone(prev?.points ?? batch.seed ?? [])
   const cause=recheckCause(batch)
-  const appendOnly=!!cause||prev?.decision==='合格'
-  points.forEach(p => {
+  const appendOnly=!!prev
+  const points=prev?[]:clone(batch.seed??[])
+  for(const p of points){
     delete p.recommended
-    if(prev&&issues(p))p.recommended=true
+    delete p.remark
     p.values=Array(5).fill('')
-  })
-  const visualRequired=!appendOnly||prev.visual?.decision==='不合格'||points.some(p=>p.kind==='外观'&&p.recommended)
-  const visual=visualRequired?newVisual(batch.qty,!!cause&&!!prev.visual?.special):null
+  }
+  const visual=prev?null:newVisual(batch.qty)
   return {
     id: batch.id + '-' + (batch.records.length+1), type: labelOf(batch.records.length),
-    basis: prev?.basis || (batch.seed ? batch.drawing : ''), source: prev ? '沿用 ' + prev.id + ' 检验点' : batch.seed?'纸单检验 · 模拟模板':'',
+    basis: prev?.basis || (batch.seed ? batch.drawing : ''), source: prev ? '对照 ' + prev.id + ' · 人工选项' : batch.seed?'纸单检验 · 模拟模板':'',
     templateVersion:prev?.templateVersion??batch.templateVersion??0,
     visual, ...(appendOnly?{recheck:{cause,from:prev.id,...(cause?{decisionId:progress(prev).decision.id}:{})}}:{}),
-    points:(appendOnly?points.filter(p=>p.recommended):points).map(editablePoint), decision:'', note:'', time:''
+    ...(cause==='挑选'?{sorting:newSorting(batch.qty)}:{}),
+    points:points.map(editablePoint), decision:'', note:'', time:''
   }
 }
 

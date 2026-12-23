@@ -1,3 +1,4 @@
+import {addRetest} from '../src/iqcRounds.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {demoBatches,point,judge,rowResult,summary,stageInspection,createReport,readingText,validatePoint,resumeReport} from '../src/iqc.js'
@@ -151,5 +152,7 @@ test('通止规草稿与正式回查逐件保留原文，复检清空',()=>{
  const [done]=stageInspection([saved],saved,draft,false)
  assert.deepEqual(done.records[0].points[0].values,p.values)
  assert.equal(summary(draft.points).missing,0)
- assert.deepEqual(createReport(done).points[0].values,Array(5).fill(''))
+ const retest=createReport(done)
+ addRetest(retest,p)
+ assert.deepEqual(retest.points[0].values,Array(5).fill(''))
 })

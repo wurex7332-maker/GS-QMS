@@ -1,3 +1,4 @@
+import {addRetest} from '../src/iqcRounds.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {utils,write} from '@e965/xlsx'
@@ -41,6 +42,8 @@ test('只有点号和限值，无检验项目也可提取。跳过表前说明�
 const now='2026-12-21 13:00:00'
 function record(b,result='不合格'){
  const r=createReport(b)
+ if(r.recheck)addRetest(r,last(b).points.at(-1))
+ if(r.sorting)r.sorting.bad='0'
  r.decision=result
  fillExample(r.points,result==='不合格')
  if(r.visual)Object.assign(r.visual,{actual:'5',defects:'0',decision:'合格'})
@@ -112,7 +115,7 @@ test('C 挑选贴标、复检不良再加工、复检合格贴合格标，三轮
  assert.ok(workMatches(b,'待复检'))
  const r=record(b)
  assert.equal(r.points[0].name,'外径')
- assert.equal(r.points[0].recommended,true)
+ assert.equal(r.points[0].recommended,undefined)
  assert.equal(r.recheck.from,original.id)
  r.plan={type:'self',result:'加工',note:'仍有超差'}
  b=submit(b,r)

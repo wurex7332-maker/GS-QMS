@@ -24,7 +24,7 @@ const members=[...operators,'']
 const matching=(b,id)=>id==='all'||ownerOf(b)===id
 const matchDate=d=>inRange(d,dateRange(filters.range,today.value,filters.dates))
 const period=computed(()=>props.batches.filter(b=>matchDate(b.date)))
-const rows=computed(()=>period.value.filter(b=>matching(b,filters.person)))
+const rows=computed(()=>period.value.filter(b=>matching(b,filters.taskPerson)))
 const pending=computed(()=>props.batches.filter(b=>bucket(b)!=='已完成'&&matching(b,filters.taskPerson)))
 const allLots=computed(()=>filters.lotView)
 const suppliers=computed(()=>[...new Set(props.batches.map(b=>b.supplier))])
@@ -66,8 +66,7 @@ function openList(s='',id=filters.taskPerson){
  taskTable.value?.setScrollTop(0)
  choose(null)
 }
-watch(()=>filters.person,id=>openList(allLots.value?'来料':'',id))
-watch(()=>[filters.range,filters.dates],()=>{if(allLots.value)openList('来料',filters.person)})
+watch(()=>[filters.range,filters.dates],()=>{if(allLots.value)openList('来料')})
 function confirm(){
  if(selected.value&&transfer(selected.value,to.value,reason.value))choose(null)
 }
@@ -85,7 +84,7 @@ function enter(b){
   <ElButton @click="emit('go','reports')">历史报告查询</ElButton>
  </WorkMetrics>
  <div class="live-strip">
-  <ElButton class="arrival" size="small" @click="openList('来料',filters.person)">来料 {{rows.length}} 批 · {{filters.range}}</ElButton>
+  <ElButton class="arrival" size="small" @click="openList('来料')">来料 {{rows.length}} 批 · {{filters.range}}</ElButton>
   <ElButton v-for="s in stageOptions" :key="s" :class="s" size="small" :type="s===filters.state?'primary':'default'" @click="openList(s)">{{statusTitle(s)}} {{countFor(s)}}</ElButton>
   <small>不限统计日期</small>
  </div>
