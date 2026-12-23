@@ -8,7 +8,7 @@ import {groupedPoints} from './iqcRounds'
 const props=defineProps({record:Object,history:Array,qty:Number,editing:Boolean,busy:Boolean})
 const emit=defineEmits(['save'])
 const data=computed(()=>props.record.sorting)
-const stats=computed(()=>sortingSummary(data.value,props.qty))
+const stats=computed(()=>sortingSummary(data.value,props.qty,props.history))
 const open=ref(props.editing&&!data.value.bad)
 const choices=computed(()=>[...groupedPoints(props.history).map(group=>{
  const p=group.at(-1).point

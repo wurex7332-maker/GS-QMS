@@ -47,5 +47,12 @@ export function roundNotes(record,initial){
     if(!Object.hasOwn(names,e.type))continue
     notes.push([e.person||'历史未记录',e.time,names[e.type],e.result||e.effective,e.note,e.rule].filter(Boolean).join(' '))
   }
+  if(flow.request){
+    for(const [id,title] of [['engineering','工程'],['qe','QE']]){
+      if(!flow.opinions.some(e=>e.actor===id))notes.push(flow.decision?title+'未签（提前结案）':'待'+title+'判定')
+    }
+  }else if(!record.engineering&&record.time){
+    notes.push(record.decision==='待工程判定'&&!flow.decision?'待工程判定':'无需工程判定')
+  }
   return notes
 }

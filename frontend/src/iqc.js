@@ -206,7 +206,7 @@ export function prepareSubmission(batch,draft,time,actor){
   if(record.recheck&&record.recheck.decisionId!==progress(last(batch)).decision?.id)throw Error('上轮处置已变更，请重新核对')
   if(recheckCause(batch)==='挑选'){
     if(!record.sorting)throw Error('请登记挑选结果')
-    const error=sortingSummary(record.sorting,batch.qty).error
+    const error=sortingSummary(record.sorting,batch.qty,batch.records).error
     if(error)throw Error(error)
   }
   if(record.visual?.special){

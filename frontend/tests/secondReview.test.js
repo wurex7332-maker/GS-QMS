@@ -44,7 +44,7 @@ test('2A 只读已提交轮次，处置、未签者、检验员和最新标签�
  assert.deepEqual(batchConclusion(data),{first:'不合格',latest:'合格',result:'加工',label:'待贴合格标',pending:false})
  assert.equal(inspector(a),'历史未记录')
  assert.equal(inspector(b),accounts.iqc2)
- assert.match(roundNotes(a,a).join(' '),/林悦.*王峰.*模拟提前/)
+ assert.match(roundNotes(a,a).join(' '),/林悦.*王峰.*模拟提前.*工程未签/)
 })
 test('3B 组长转交可续检，旧经办人不能覆盖，其他角色不可转交，接手另行记录',()=>{
  const b=demoBatches()[0]

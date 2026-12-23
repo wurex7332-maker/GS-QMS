@@ -7,7 +7,7 @@ const batch={id:'SORT',qty:500,records:[{id:'SORT-1',type:'初检',basis:'A',dec
   points:[{...point(1,'外径','9','11'),values:['12'],remark:'试装失败'}],
   visual:{decision:'不合格',photos:[{src:'模拟图片',caption:'初检图'}]},
   actions:[{id:1,person:'组长',type:'self',effective:'挑选',result:'挑选'},{type:'label',label:'待挑选标',decisionId:1}]}]}
-const sample=()=>({...newSorting(500),bad:'14',lines:['8','6','3'].map(count=>({count,category:'尺寸',description:'模拟不良'}))})
+const sample=()=>({...newSorting(500),bad:'14',lines:['8','6','3'].map(count=>({count,pointId:1,pointName:'外径',category:'尺寸',description:'模拟不良'}))})
 test('挑选按件去重，允许部分挑选，空值与越界不通过',()=>{
  const data=sample()
  assert.deepEqual(sortingSummary(data,500),{error:'',sum:17,good:486,remaining:0,rate:'2.80%'})
@@ -43,4 +43,22 @@ test('仅外观复检、挑选校验、图文草稿与提交独立，历史正�
  assert.deepEqual(done.sorting,r.sorting)
  assert.deepEqual(draft.records,batch.records)
  assert.equal(draft.records[0].visual.photos[0].caption,'初检图')
+})
+
+test('挑选关联点必须属于本批，草稿允许待补，签署状态按实际记录',()=>{
+ const r=createReport(batch)
+ r.visual={actual:'50',defects:'0',decision:'合格'}
+ r.decision='合格'
+ for(const id of [null,'',404]){
+  r.sorting=sample()
+  r.sorting.lines[0].pointId=id
+  assert.throws(()=>prepareSubmission(batch,r,'模拟','iqc'),/关联检验点/)
+  assert.equal(stageInspection([batch],batch,r,true,'iqc')[0].draft.record.sorting.lines[0].pointId,id)
+ }
+ r.sorting.lines[0].pointId='visual'
+ assert.ok(prepareSubmission(batch,r,'模拟','iqc'))
+ for(const [decision,status] of [['合格','无需工程判定'],['待工程判定','待工程判定']]){
+   const saved={decision,time:'模拟'}
+   assert.ok(roundNotes(saved,saved).includes(status))
+ }
 })
