@@ -187,38 +187,71 @@ export function newVisual(qty,special=false){
   const code=!special&&Number.isSafeInteger(+qty)&&+qty>=2?sampleBands.find(([max])=>+qty<=max)[1]:''
   return {code,recommended:sampleSizes[code]??null,special,actual:'',defects:'',note:'',decision:''}
 }
-export function visualError(v,qty){
+function visualIssue(v,qty){
   if(v?.special){
-    if(!v.amount?.trim())return '请核对特殊原料并记录实检用量和单位'
-    return ['合格','不合格'].includes(v.decision)?'':'请人工判定外观'
+    if(!v.amount?.trim())return {field:'amount',message:'请核对特殊原料并记录实检用量和单位'}
+  }else{
+    if(!v||!/^\d+$/.test(v.actual)||+v.actual<1||+v.actual>qty)
+      return {field:'actual',message:'外观实检数应为 1 至 '+qty+' 的整数'}
+    if(!/^\d+$/.test(v.defects)||+v.defects>+v.actual)
+      return {field:'defects',message:'外观不良数应为 0 至实检数的整数'}
   }
-  if(!v||!/^\d+$/.test(v.actual)||+v.actual<1||+v.actual>qty)return '外观实检数应为 1 至 '+qty+' 的整数'
-  if(!/^\d+$/.test(v.defects)||+v.defects>+v.actual)return '外观不良数应为 0 至实检数的整数'
-  if(!['合格','不合格'].includes(v.decision))return '请人工判定外观'
-  return ''
+  if(!['合格','不合格'].includes(v.decision))return {field:'appearance',message:'请人工判定外观'}
+  return null
 }
+export const visualError=(v,qty)=>visualIssue(v,qty)?.message||''
+
 export function pointTitle(p){
   return p.name?.trim()||p.original?.trim()||(p.no?'点号 '+p.no:p.kind+' '+p.id)
+}
+// 录入页和正式提交共用检查。每次只定位当前轮次首个未完成项。
+export function submissionIssue(batch,record){
+  const repeat=batch.records.length>0
+  if(!record.points.length&&!(repeat&&record.visual))
+    return repeat?{field:'selection',message:'请选择至少一个复检项目或追加外观复检'}:
+      {field:'add',message:'请先新增或导入检验点'}
+  if(!record.basis?.trim())return {field:'basis',message:'请填写检验依据'}
+  let over=false
+  for(const p of record.points){
+    const name=pointTitle(p)
+    const error=validatePoint(p)
+    if(error)return {field:'standard',id:p.id,message:name+' · '+error}
+    if(!p.values.length)return {field:'standard',id:p.id,message:name+' 请添加样板'}
+    for(let i=0;i<p.values.length;i++){
+      const value=p.values[i],state=judge(p,value)
+      if(state==='超差')over=true
+      if(state!=='空白'&&state!=='无效')continue
+      const reason=state==='空白'?'尚未填写':readingMode(p)==='通止组合'?gaugeReading(value).error:'请填写有效数值'
+      return {field:'sample',id:p.id,sample:i+1,message:name+' · 样板 '+(i+1)+' '+reason}
+    }
+  }
+  if(!repeat||record.visual){
+    const issue=visualIssue(record.visual,batch.qty)
+    if(issue)return issue
+  }
+  if(recheckCause(batch)==='挑选'){
+    if(!record.sorting)return {field:'sorting',message:'请登记挑选结果'}
+    const stats=sortingSummary(record.sorting,batch.qty,batch.records)
+    if(stats.error)return {field:'sorting',message:stats.error,control:stats.control}
+  }
+  if(!['合格','不合格'].includes(record.decision))return {field:'decision',message:'请选择 IQC 人工判定结果'}
+  if(record.decision==='不合格'&&record.plan?.type==='self'&&!record.plan.result)
+    return {field:'result',message:'请选择本次处置结果'}
+  if(over&&record.decision==='合格'&&!record.note?.trim())
+    return {field:'note',message:'尺寸超差判合格，必须填写原因'}
+  return null
 }
 export function prepareSubmission(batch,draft,time,actor){
   const record=clone(draft)
   if(record.id!==batch.id+'-'+(batch.records.length+1))throw Error('检验记录已更新，请核对当前批次')
   if(!canWork(batch,actor))throw Error('请使用本批经办人的 IQC 账号提交')
   if(record.recheck&&record.recheck.decisionId!==progress(last(batch)).decision?.id)throw Error('上轮处置已变更，请重新核对')
-  if(recheckCause(batch)==='挑选'){
-    if(!record.sorting)throw Error('请登记挑选结果')
-    const error=sortingSummary(record.sorting,batch.qty,batch.records).error
-    if(error)throw Error(error)
-  }
+  const issue=submissionIssue(batch,record)
+  if(issue)throw Error('请补全检验记录 · '+issue.message)
   if(record.visual?.special){
     delete record.visual.actual
     delete record.visual.defects
   }else if(record.visual)delete record.visual.amount
-  const message=record.recheck&&!record.visual?'':visualError(record.visual,batch.qty)
-  if(message)throw Error(message)
-  const totals=summary(record.points)
-  if((!record.points.length&&!(record.recheck&&record.visual))||totals.pendingStandards||totals.missing||!record.basis.trim()||!['合格','不合格'].includes(record.decision))throw Error('请补全检验记录')
-  if(totals.over&&record.decision==='合格'&&!record.note.trim())throw Error('尺寸超差判合格，必须填写原因')
   const plan=record.plan
   delete record.plan
   record.time=time

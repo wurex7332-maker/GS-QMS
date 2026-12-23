@@ -15,7 +15,7 @@ import ThreadReading from './ThreadReading.vue'
 import ToolPicker from './ToolPicker.vue'
 import { Plus, Upload, EditPen, ArrowDown } from '@element-plus/icons-vue'
 import { point, pointTitle, clone, fillExample, requirements, judge, issues, abnormal, validatePoint, rowResult, readingText, pointUnit } from './iqc'
-const props = defineProps({ batch:Object, report:Object, editing:Boolean, attempted:Boolean,previous:Object,templateOnly:Boolean })
+const props = defineProps({ batch:Object, report:Object, editing:Boolean, issue:Object, attempted:Boolean,previous:Object,templateOnly:Boolean })
 const points = computed(() => props.report.points)
 const history=computed(()=>{
   if(!props.previous)return []
@@ -167,7 +167,7 @@ function cellState(p,v){
         <slot name="sync"/>
         <ElButton v-if="!templateOnly && points.length && empty" @click="fillExample(points,!batch.records.length)">{{points.some(p=>readingMode(p)==='通止组合')?'填入其他演示读数':'填入演示读数'}}</ElButton>
         <ElButton :type="points.length?'default':'primary'" :icon="Upload" @click="importing=true">导入检验点</ElButton>
-        <ElButton ref="addButton" :icon="Plus" :type="!points.length && batch.isNew?'primary':'default'" @click="open()">新增检验点</ElButton>
+        <ElButton ref="addButton" data-task="add" :icon="Plus" :type="!points.length && batch.isNew?'primary':'default'" @click="open()">新增检验点</ElButton>
       </div>
     </div>
     <ElAlert v-if="previous&&editing&&!points.length&&!report.visual" class="empty-recheck" :closable="false"
@@ -197,7 +197,7 @@ function cellState(p,v){
       <ElTableColumn label="点号" width="66" :fixed="pinColumns"><template #default="{row}">{{row.no||'—'}}</template></ElTableColumn>
       <ElTableColumn label="项目 / 标准与限值" min-width="194" :fixed="pinColumns">
         <template #default="{row}">
-          <ElButton v-if="editing&&!row.prior" link size="small" type="primary" :icon="EditPen" @click="open(row)">{{ pointTitle(row) }}</ElButton>
+          <ElButton v-if="editing&&!row.prior" :data-edit-point="row.id" link size="small" type="primary" :icon="EditPen" @click="open(row)">{{ pointTitle(row) }}</ElButton>
           <b v-else>{{ pointTitle(row) }}</b>
           <small v-if="row.original&&row.original!==pointTitle(row)">原文 {{row.original}}</small>
           <small v-if="!templateOnly">{{ requirements(row) }}</small>
@@ -231,6 +231,7 @@ function cellState(p,v){
           <span v-else-if="!editing" :class="{danger:abnormal(row,row.values[i-1])}">{{ readingText(row,row.values[i-1]) }}</span>
           <DimensionReading v-else v-model="row.values[i-1]" :point="row" :id="'sample-'+row.id+'-'+i"
             :label="label(row,i)" :state="cellState(row,row.values[i-1])"/>
+          <small v-if="attempted&&!row.prior&&issue?.field==='sample'&&issue.id===row.id&&issue.sample===i&&judge(row,row.values[i-1])==='空白'" class="danger">请填写样板 {{i}}</small>
         </template>
       </ElTableColumn>
       <ElTableColumn v-if="!templateOnly" label="备注" min-width="132">
@@ -241,7 +242,7 @@ function cellState(p,v){
       </ElTableColumn>
       <ElTableColumn v-if="!templateOnly" label="判别" align="center" min-width="94">
         <template #default="{row}">
-          <b :class="{danger:issues(row),success:rowResult(row)==='正常',warning:rowResult(row)==='人工判读'||validatePoint(row)}">{{rowResult(row)}}</b>
+          <b :class="{danger:issues(row),success:rowResult(row)==='正常',warning:['人工判读','人工判定'].includes(rowResult(row))||validatePoint(row)}">{{rowResult(row)}}</b>
         </template>
       </ElTableColumn>
       <ElTableColumn v-if="editing" :width="previous?150:103" align="center" :fixed="pinColumns?'right':false" label="操作">
@@ -250,7 +251,7 @@ function cellState(p,v){
           <template v-else-if="row.prior">
             <span v-if="!row.latest">—</span>
             <small v-else-if="row.included">已追加</small>
-            <ElButton v-else type="primary" size="small" plain :icon="Plus" @click="append(row)">复检</ElButton>
+            <ElButton v-else data-task="selection" type="primary" size="small" plain :icon="Plus" @click="append(row)">复检</ElButton>
           </template>
           <ElButton v-else-if="validatePoint(row)" type="primary" plain size="small" @click="open(row)">核对标准</ElButton>
           <ElButton v-else type="primary" size="small" plain :icon="Plus" @click="addSample(row)">加测</ElButton>
