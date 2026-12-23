@@ -141,7 +141,7 @@ watch(rows, list=>{
   <div class="qe" :class="{'timely-view':timely}">
     <div class="qe-head">
       <div class="inline"><ElButton size="small" @click="returnDesk">‹ 返回工作台</ElButton>
-      <h1>QE 项目问题看板</h1><ElTag v-if="trial" type="warning" effect="dark">QE 试改版 · S04-T13</ElTag></div>
+      <h1>QE 项目问题看板</h1><ElTag v-if="trial" type="warning" effect="dark">QE 试改版 · QE-R9</ElTag></div>
       <div class="view-tabs" aria-label="项目问题看板视图">
         <ElButton v-for="[v,label] in [['list','项目进度对比'],['phase','阶段分析'],['timeliness','结案及时率']]" :key="v"
           text :class="{current:timely?v==='timeliness':mode===v}" :aria-pressed="timely?v==='timeliness':mode===v" @click="tab(v)">{{label}}</ElButton>

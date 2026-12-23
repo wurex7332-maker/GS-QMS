@@ -91,9 +91,13 @@ export function atStage(p,stage=p.stage,filter={}){
     if(stage===p.stage&&issue.actions&&!issue.voided)event.status=issueState(issue)
     const firstDate=events[0].date
     if(filter.range && (firstDate<filter.range[0]||firstDate>filter.range[1]))continue
-    if(filter.model&&!issue.models.includes(filter.model))continue
+    const historical=stage<p.stage?last.snapshot||issue.events.find(e=>e.stage>stage&&e.before)?.before:null
+    const models=historical?.models||issue.models
+    if(filter.model&&!models.includes(filter.model))continue
     if(filter.status&&event.status!==filter.status)continue
-    const row={...issue,owner:event.owner??issue.owner,resp:event.resp??issue.resp}
+    const row={...issue,models,title:historical?.title??issue.title,grade:historical?.grade??issue.grade,
+      type:historical?.type??issue.type,owner:stage===p.stage?issue.owner:event.owner??historical?.owner??issue.owner,
+      resp:event.resp??historical?.resp??issue.resp}
     if(['type','owner','grade','resp'].some(k=>filter[k]&&filter[k]!==row[k]))continue
     list.push({...row,events,event,project:p.code,lead:p.lead,closed:isClosed(event,p)})
   }

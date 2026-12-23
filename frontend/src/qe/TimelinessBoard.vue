@@ -40,10 +40,11 @@ const extraFields=[['engineer','项目工程师'],['stage','阶段'],['model','�
 const hasExtra=computed(()=>cutoff.value||extraFields.some(([k])=>filters.value[k]))
 const choices=computed(()=>{
   const list=projects.value,issues=list.flatMap(p=>p.issues)
+  const facts=issues.flatMap(i=>[i,...i.events.flatMap(e=>[e.before,e.snapshot].filter(Boolean))])
   const values={lead:list.flatMap(p=>[p.lead,...p.assist||[]]),stage:list.flatMap(p=>p.phases.slice(0,p.stage+1)),
-    model:issues.flatMap(i=>i.models),owner:issues.flatMap(i=>[i.owner,...i.actions.map(a=>a.owner)]),
-    status:issues.flatMap(i=>i.events.map(e=>e.status))}
-  return Object.fromEntries([...mainFields,...extraFields].map(([key])=>[key,[...new Set((values[key]||(['group','engineer'].includes(key)?list:issues).map(o=>o[key])).filter(Boolean))]]))
+    model:facts.flatMap(i=>i.models||[]),owner:issues.flatMap(i=>[i.owner,...i.actions.map(a=>a.owner)]),
+    status:[...new Set(['待分析','改善中','待验证','暂时控制','待结案','已结案',...issues.flatMap(i=>i.events.map(e=>e.status))])]}
+  return Object.fromEntries([...mainFields,...extraFields].map(([key])=>[key,[...new Set((values[key]||(['group','engineer'].includes(key)?list:facts).map(o=>o[key])).filter(Boolean))]]))
 })
 function reset(){
   filters.value={};period.value='month';month.value=limit.value.slice(0,7);range.value=null;cutoff.value=''
@@ -252,11 +253,14 @@ defineExpose({showRules:()=>rules.value=true})
           <span v-if="['original','adjusted'].includes(key)">{{verdict(record,key,cut)}}</span>
         </div>
       </div>
+      <p v-if="record.warning" class="bad">待核对 · {{record.warning}}，本轮未计入结案及时率。</p>
       <h3>取期依据</h3>
       <p>在用措施取最晚日期。{{record.complete?'': '尚未填写完整，未纳入结案及时率。'}}{{record.wait!=null?'等待验证 '+record.wait+' 天。':''}}</p>
       <ElTable :data="record.all" border empty-text="未记录改善措施">
         <ElTableColumn prop="n" label="序号" width="60"/>
-        <ElTableColumn prop="plan" label="改善措施" min-width="158"/>
+        <ElTableColumn label="改善措施" min-width="158"><template #default="{row}">
+          {{row.plan||'—'}}<small v-if="row.cause" class="line2">原因 · {{row.cause}}</small>
+        </template></ElTableColumn>
         <ElTableColumn prop="owner" label="负责人" width="88"/>
         <ElTableColumn v-for="[k,label] in [['original','原预计完成'],['adjusted','调整后预计'],['finished','实际完成']]" :key="k" :label="label" width="115">
           <template #default="{row}">{{row[k]||'—'}}</template>
