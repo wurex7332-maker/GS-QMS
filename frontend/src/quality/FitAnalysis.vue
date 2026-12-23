@@ -1,6 +1,7 @@
 <script setup>
 import {computed,ref} from 'vue'
-import {ElButton,ElIcon,ElDatePicker,ElSelect,ElOption,ElRadioGroup,ElRadioButton,ElTable,ElTableColumn,ElPagination,ElDialog,ElEmpty,ElInputNumber} from 'element-plus'
+import {ElButton,ElIcon,ElDatePicker,ElSelect,ElOption,ElRadioGroup,ElRadioButton,ElTable,ElTableColumn,ElPagination,ElEmpty,ElInputNumber} from 'element-plus'
+import {ElDialog} from '../iqcDialog'
 import {RefreshLeft,InfoFilled} from '@element-plus/icons-vue'
 import 'element-plus/es/components/input-number/style/css'
 import {parts,vendors,vendorsFor,period,percent,mm} from './samples'
@@ -122,12 +123,12 @@ const differentNominal=computed(()=>{
         <div class="panel chosen">
           <div class="between"><h2>{{kindOf(active.delta)}} · {{inMM(active.delta)}} mm</h2><b>{{fmt(active.n)}} 组</b></div>
           <small>占所有组合 {{percent(active.n,stats.total,2)}} · 示例一组</small>
-          <button v-for="(side,i) in sides" :key="i" @click="openSample(details[0][side.kind],i)">
+          <div class="sample-pair" v-for="(side,i) in sides" :key="i">
             <b>{{side.title}}　{{inMM(details[0][side.kind].value)}} mm</b>
-            <span>查看报告 →</span>
+            <ElButton size="small" style="float:right" @click="openSample(details[0][side.kind],i)">查看报告</ElButton>
             <small>{{details[0][side.kind].lot.lot}} · {{vendors[details[0][side.kind].lot.vendor].name}} · 样品 {{details[0][side.kind].j+1}}</small>
-          </button>
-          <ElButton type="primary" plain @click="page=1;pairsVisible=true">查看该差值全部组合</ElButton>
+          </div>
+          <ElButton @click="page=1;pairsVisible=true">查看该差值全部组合</ElButton>
         </div>
       </div>
       <small>按已定案批次的初检读数演示，含超差实测值。最近批次按初检日期倒序，同日按模拟报告号倒序。正负号只描述尺寸关系。</small>
@@ -135,7 +136,7 @@ const differentNominal=computed(()=>{
     <ElDialog v-model="pairsVisible" width="930px" destroy-on-close :title="'组合明细 · '+(active?inMM(active.delta):'')+' mm'">
       <ElTable :data="details" row-key="id">
         <template v-for="(side,i) in sides" :key="side.kind">
-          <ElTableColumn :label="side.title+'报告'" width="170"><template #default="{row}"><ElButton link type="primary" @click="openSample(row[side.kind],i)">{{row[side.kind].lot.report}}</ElButton></template></ElTableColumn>
+          <ElTableColumn :label="side.title+'报告'" width="170"><template #default="{row}"><ElButton size="small" @click="openSample(row[side.kind],i)">{{row[side.kind].lot.report}}</ElButton></template></ElTableColumn>
           <ElTableColumn label="样品 / 批次" width="151"><template #default="{row}">第 {{row[side.kind].j+1}} 件<small>{{row[side.kind].lot.lot}}</small></template></ElTableColumn>
           <ElTableColumn label="实测 mm"><template #default="{row}">{{inMM(row[side.kind].value)}}</template></ElTableColumn>
         </template>
@@ -170,9 +171,17 @@ const differentNominal=computed(()=>{
 .bars span{position:absolute;top:calc(100% + 6px);font:13px Consolas;color:var(--dim)}
 .note{margin:14px 20px}
 .chosen{display:grid;gap:8px;padding:17px}
-.chosen button:not(.el-button){text-align:left;background:#f2f7fc;cursor:pointer;border:none;padding:9px 14px;border-radius:6px;color:var(--text);font-size:14px}
-.chosen button span{float:right;color:var(--first)}
+.chosen .sample-pair{text-align:left;background:#f2f7fc;cursor:pointer;border:none;padding:9px 14px;border-radius:6px;color:var(--text);font-size:14px}
+
 .chosen .el-button{margin-left:0}
 .fit :deep(.el-pagination){margin-top:12px}
 @container iqc (max-width:1364px){.source>.between{flex-wrap:wrap}.source .row{gap:6px}.source{padding:10px}.selection :deep(.el-radio-button__inner){padding-inline:7px}}
+@container iqc (max-width:1110px){
+ .fit-lower,.sources{grid-template-columns:minmax(0,1fr)}
+ .fit .intro,.source .between{flex-wrap:wrap;gap:8px;height:auto}
+ .outcome{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px 0}
+ .outcome div{padding:0 9px}
+ .bars{min-width:620px}
+ .fit-lower>.panel:first-child{overflow-x:auto}
+}
 </style>

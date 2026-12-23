@@ -1,18 +1,58 @@
 <script setup>
-import { computed, ref, defineAsyncComponent, onUnmounted, provide } from 'vue'
-import { ElButton, ElConfigProvider, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox,
-  ElTable, ElTableColumn, ElTabs, ElTabPane, ElTag } from 'element-plus'
-import { RefreshLeft, Search, ArrowLeft } from '@element-plus/icons-vue'
+import { nextTick, reactive, computed, ref, watch, defineAsyncComponent, onUnmounted, provide } from 'vue'
+import {ElButton,ElConfigProvider,ElMessage,ElTag} from 'element-plus'
+import {ElDialog,ElMessageBox} from './iqcDialog'
+import { RefreshLeft, ArrowLeft } from '@element-plus/icons-vue'
+import PendingTable from './PendingTable.vue'
+import ComplaintRecords from './ComplaintRecords.vue'
+import {complaintKey,readComplaints,storeKey} from './complaints'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { demoBatches, key, last, finalOf, tone, statusOf, clone, stageInspection, inspectionAction, inspectionTabs, pendingLabel, stageLabels } from './iqc'
+import { demoBatches, key, last, statusOf, workMatches, clone, stageInspection, teamKey, takeOver, canWork, pendingLabel, stageLabels, prepareSubmission, recheckCause } from './iqc'
 import Report from './Report.vue'
 import InspectionActor from './InspectionActor.vue'
-import {actorKey,applyAction,tasksFor,accounts,progress,isException} from './disposition'
+import {templateStore,catalog,startBatch} from './iqcTemplate'
+const TemplateManager=defineAsyncComponent(()=>import('./TemplateManager.vue'))
+import {readCalendar,startClock,clockText} from './iqcMetrics'
+import {leadKey,assign} from './lead'
+import {actorKey,applyAction,tasksFor,accounts,progress,isIqc,isException} from './disposition'
 import AppFrame from './AppFrame.vue'
 import {hrefFor, isQeView, routeView} from './quality/iqcMenus'
 
 const actor=ref('iqc')
 provide(actorKey,actor)
+const complaints=ref(readComplaints())
+const complaintFilter=ref('')
+const complaintOpen=ref(false)
+const complaintIds=ref(null)
+const buyerOpen=ref(false)
+function openComplaints(state='',ids=null){
+ complaintIds.value=ids
+ complaintFilter.value=['跟进中','待确认'].includes(state)?state:''
+ complaintOpen.value=true
+}
+provide(complaintKey,{complaints,show:openComplaints,buyer:()=>buyerOpen.value=true})
+const templateMode=ref('')
+const historyOpen=ref(false)
+const archiveSource=ref('')
+const navView=computed(()=>isQeView(board.value)?board.value:
+  (actor.value==='leader'?'lead:':isIqc(actor.value)?'staff:':'guest:')+(board.value||'ledger'))
+const initialFilters=()=>({range:'本月',dates:[],person:'all',taskPerson:'all',lotView:false,state:'',text:'',supplier:'',arrivalDates:[]})
+const filters=reactive(initialFilters())
+watch(actor,()=>{
+  templateMode.value='';complaintOpen.value=false;archive.value=null
+  Object.assign(filters,initialFilters())
+  if(!active.value&&!isQeView(board.value)&&board.value!=='workbench')go('workbench')
+})
+const archive=ref(null)
+const versions=ref(JSON.parse(localStorage.getItem(templateStore)||'[]'))
+const templates=computed(()=>catalog(versions.value))
+provide(leadKey,{templateMode,transfer,versions,templates,filters,archive,addExamples})
+function addExamples(rows){
+ if(actor.value!=='leader'||!rows.length||rows.some(row=>batches.value.some(b=>b.id.toLowerCase()===row.id.toLowerCase())))return false
+ return persist([...rows,...batches.value])
+}
+provide(teamKey,{handoff,markLabels})
+const HistoryReports=defineAsyncComponent(()=>import('./HistoryReports.vue'))
 const QualityBoard = defineAsyncComponent(()=>import('./quality/QualityBoard.vue'))
 const QeShell = defineAsyncComponent(()=>import('./qe/QeShell.vue'))
 function boardRoute() {
@@ -25,8 +65,11 @@ const board=ref(boardRoute())
 const qeShell=ref()
 const quality=ref()
 async function navigate(view){
+  if(view==='complaints'&&actor.value==='leader'){openComplaints();return}
+  if(view==='standards'&&isIqc(actor.value)){templateMode.value='standards';return}
   if(view==='reset')return qeShell.value?.reset()
   if(view==='issues' && qeShell.value?.openLedger())return
+  if(board.value==='reports'){go(view);return}
   if(view==='ledger' && active.value){
     if(await report.value.canLeave())clearSelection()
     return
@@ -39,6 +82,7 @@ function go(view){
   const href=hrefFor(view)
   if(href) location.hash=href.slice(1)
 }
+let deskScroll=null
 async function syncRoute(){
   const view=boardRoute()
   if (view && report.value) {
@@ -48,8 +92,28 @@ async function syncRoute(){
     }
     clearSelection()
   }
+  if(board.value==='workbench'&&view!=='workbench'){
+    deskScroll={y:window.scrollY,actor:actor.value,rows:[...document.querySelectorAll('.iqc-board-shell .el-table__body-wrapper .el-scrollbar__wrap')].map(el=>[el.scrollLeft,el.scrollTop])}
+  }
+  if(view==='reports')archiveSource.value=board.value
+  if(view!=='reports'){historyOpen.value=false;archive.value=null}
+  templateMode.value=''
+  complaintOpen.value=false
+  buyerOpen.value=false
   board.value=view
   window.scrollTo(0,0)
+  if(view==='workbench'&&deskScroll?.actor===actor.value){
+    const saved=deskScroll
+    deskScroll=null
+    await nextTick()
+    requestAnimationFrame(()=>{
+      if(board.value!=='workbench')return
+      document.querySelectorAll('.iqc-board-shell .el-table__body-wrapper .el-scrollbar__wrap').forEach((el,i)=>{
+        if(saved.rows[i])el.scrollTo(...saved.rows[i])
+      })
+      window.scrollTo(0,saved.y)
+    })
+  }
 }
 window.addEventListener('hashchange',syncRoute)
 onUnmounted(()=>window.removeEventListener('hashchange',syncRoute))
@@ -65,35 +129,91 @@ function read() {
   }
 }
 const batches = ref(read())
-const query = ref('')
-const filter = ref('全部')
+// 空闲标签页接收其他演示账号保存的版本。正在录入时保留输入并由 persist 校验，禁止覆盖。
+function onStorage(event){
+  if(event.key===templateStore&&!templateMode.value)versions.value=JSON.parse(event.newValue||'[]')
+  if(event.key===storeKey&&!complaintOpen.value)complaints.value=readComplaints()
+  if(event.key!==key)return
+  if(active.value){
+    // 不同批次可继续录入。仅在本人正在操作的批次也被改动时拒绝旧快照。
+    const current=localStorage.getItem(key)
+    if(current){
+      const next=JSON.parse(current)
+      const remote=next.find(b=>b.id===active.value.id)
+      const baseline=batches.value.find(b=>b.id===active.value.id)
+      if(JSON.stringify(remote)===JSON.stringify(baseline)){
+        snapshot=current
+        batches.value=next.map(b=>b.id===active.value.id?baseline:b)
+        return
+      }
+    }
+    ElMessage.warning('其他标签页已更新模拟记录。当前输入已保留，请返回列表核对后继续。')
+    return
+  }
+  batches.value=read()
+}
+window.addEventListener('storage',onStorage)
+onUnmounted(()=>window.removeEventListener('storage',onStorage))
 const selected = ref('')
 const incoming=ref(null)
 const fromDesk=ref(false)
 const active = computed(() => incoming.value || batches.value.find(b => b.id === selected.value))
 const targetReport=ref('')
-function inspect(batch,reportId=''){
-  targetReport.value=reportId
-  fromDesk.value=true
+const readCompleted=ref(false)
+function beginInspection(batch){
+  const opened=startClock(startBatch(batch,templates.value.find(t=>t.code===batch.code)),actor.value,clockText(),readCalendar())
   selected.value=batch.id
-  incoming.value=batches.value.some(b=>b.id===batch.id)?null:batch
+  incoming.value=opened===batch&&batches.value.some(b=>b.id===batch.id)?null:opened
+}
+function inspect(batch,reportId=''){
+  if(isIqc(actor.value)&&!canWork(batch,actor.value)&&!last(batch)){
+    ElMessage.warning('该草稿由其他经办人处理，请在团队工作中接手')
+    return
+  }
+  targetReport.value=reportId
+  readCompleted.value=actor.value==='leader'&&!!last(batch)&&!workMatches(batch,'全部')
+  fromDesk.value=true
+  beginInspection(batch)
   go('ledger')
+}
+function openFromLedger(batch,id=''){
+  readCompleted.value=false
+  fromDesk.value=false
+  beginInspection(batch)
+  targetReport.value=id
+}
+function transfer(batch,to,reason){
+  try{
+    const current=batches.value.find(b=>b.id===batch.id)
+    if(current!==batch)throw Error('当前记录已变化，请重新核对')
+    const updated=assign(current,to,reason,actor.value,new Date().toLocaleString('sv-SE'))
+    if(!persist(batches.value.map(b=>b.id===updated.id?updated:b)))return
+    ElMessage.success(batch.id+' 已转交给 '+accounts[to])
+    return true
+  }catch(error){ElMessage.warning(error.message)}
+}
+function handoff(batch){
+  try{
+    const current=batches.value.find(b=>b.id===batch.id)
+    if(current!==batch)throw Error('任务已更新，请重新选择')
+    const updated=takeOver(current,actor.value,new Date().toLocaleString('sv-SE'))
+    if(!persist(batches.value.map(b=>b.id===updated.id?updated:b)))return
+    ElMessage.success('已由 '+accounts[actor.value]+' 接手，原记录已保留')
+    return updated
+  }catch(error){ElMessage.warning(error.message)}
 }
 function clearSelection(){
   targetReport.value=''
   selected.value=''
   incoming.value=null
   fromDesk.value=false
+  batches.value=read()
 }
 const report = ref()
-const matches = computed(() => batches.value.filter(b =>
-  [b.id,b.name,b.code,b.supplier].some(v => v.toLowerCase().includes(query.value.trim().toLowerCase()))))
-const byStatus = tab => matches.value.filter(b => tab==='全部' || statusOf(b)===tab)
-const rows = computed(() => byStatus(filter.value))
 function persist(data) {
   try {
     if (snapshot !== localStorage.getItem(key)) {
-      ElMessage.error('其他标签页已更新演示数据，请刷新后重试')
+      ElMessage.error('其他标签页已更新记录，本次未保存。请返回列表核对经办人与草稿')
       return false
     }
     const next = JSON.stringify(data)
@@ -107,28 +227,32 @@ function persist(data) {
   }
 }
 function saveDraft(record){
-  const next=stageInspection(batches.value,active.value,record,true)
-  if(!persist(next))return
-  incoming.value=null
-  filter.value='全部'
-  ElMessage.success('草稿已保存，可从工作台或台账继续检验')
+  try{
+    const next=stageInspection(batches.value,active.value,record,true,actor.value)
+    if(!persist(next))return
+    incoming.value=null
+    ElMessage.success('草稿已保存，可从工作台或台账继续检验')
+  }catch(error){ElMessage.warning(error.message)}
 }
 function save(record){
-  if(actor.value!=='iqc')return
-  const next=stageInspection(batches.value,active.value,{...record,inspector:accounts.iqc},false)
-  if(!persist(next))return
-  incoming.value=null
-  filter.value='全部'
-  report.value.view(active.value.records.length-1)
-  ElMessage.success(record.type+'已另存'+(pendingLabel(active.value)?'，已转待贴标':'，可在记录中回查'))
+  try{
+    const submitted=prepareSubmission(active.value,record,new Date().toLocaleString('sv-SE'),actor.value)
+    const next=stageInspection(batches.value,active.value,{...submitted,inspector:accounts[actor.value],inspectorId:actor.value},false,actor.value)
+    if(!persist(next))return
+    incoming.value=null
+    report.value.view(active.value.records.length-1)
+    ElMessage.success(record.type+'已保存 · '+statusOf(active.value))
+  }catch(error){ElMessage.warning(error.message)}
 }
 function markLabels(targets,note=''){
   try{
     const next=stageLabels(batches.value,targets,actor.value,new Date().toLocaleString('sv-SE'),note)
-    if(persist(next))ElMessage.success('已确认 '+targets.length+' 批贴标，可在来料检验台账查询')
+    const waiting=next.filter(b=>targets.some(t=>t.id===b.id)&&recheckCause(b)).length
+    if(persist(next))ElMessage.success('已确认 '+targets.length+' 批贴标'+(waiting?'，其中 '+waiting+' 批待复检，等实物返回后开始':'，可在台账回查'))
   }catch(err){ElMessage.warning(err.message)}
 }
 function handleAction(reportId,input){
+  if(isIqc(actor.value)&&!canWork(active.value,actor.value))return ElMessage.warning('请先从团队工作接手')
   if(input.type==='label'){
     const target=pendingLabel(active.value)
     if(target?.reportId!==reportId)return ElMessage.warning('请核对最新待贴标报告')
@@ -160,8 +284,6 @@ async function reset() {
     if (persist(demoBatches())) {
       ElMessage.closeAll()
       clearSelection()
-      query.value=''
-      filter.value='全部'
     }
   } catch { /* 已取消 */ }
 }
@@ -169,75 +291,50 @@ async function reset() {
 
 <template>
   <ElConfigProvider :locale="zhCn">
-    <AppFrame :view="board" @select="navigate">
+    <AppFrame :view="navView" @select="navigate">
       <KeepAlive>
         <QeShell ref="qeShell" v-if="isQeView(board)" :path="board"/>
-        <QualityBoard ref="quality" v-else-if="board" :view="board" :batches="batches" @inspect="inspect" @go="go" @mark-labels="markLabels"/>
+        <QualityBoard ref="quality" v-else-if="board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
       </KeepAlive>
-      <div v-if="!board" class="iqc-surface">
-      <main class="container">
-        <template v-if="!active">
-          <div class="page-title"><h1>来料检验台账</h1>
-            <span>共 {{ batches.length }} 批来料</span>
-            <ElTag type="info">本地演示</ElTag>
-            <div style="margin-left:auto"><InspectionActor/></div>
-          <ElButton :icon="RefreshLeft" text @click="reset">重置演示</ElButton>
-          </div>
-          <section class="ledger">
-            <div class="tools">
-              <ElTabs v-model="filter" aria-label="检验状态">
-                <ElTabPane v-for="tab in inspectionTabs.filter(t=>['全部','草稿','未检','已贴标',filter].includes(t)||batches.some(b=>statusOf(b)===t))" :key="tab" :name="tab">
-                  <template #label>{{ tab }}<span class="count">{{ byStatus(tab).length }}</span></template>
-                </ElTabPane>
-              </ElTabs>
-              <ElForm @submit.prevent>
-                <ElFormItem><ElInput v-model="query" :prefix-icon="Search" clearable aria-label="查询来料" placeholder="搜索批次、料号、品名或供应商" /></ElFormItem>
-              </ElForm>
+      <div v-if="!board||board==='reports'" class="iqc-surface">
+        <main class="container">
+          <div v-if="(board==='reports'&&!historyOpen)||(!board&&!active)" class="screen-heading">
+            <div class="back-line"><ElButton size="small" :icon="ArrowLeft" @click="go('workbench')">返回 IQC 工作台</ElButton>
+            <ElButton v-if="board==='reports'&&!archiveSource" size="small" :icon="ArrowLeft" @click="go('ledger')">返回来料台账</ElButton></div>
+            <div class="page-title"><h1>{{board==='reports'?'历史报告查询':'来料检验台账'}}</h1>
+              <ElTag type="info">{{board==='reports'?'只读查询':'未完成业务'}}</ElTag>
+              <div class="actions">
+                <ElButton v-if="board==='reports'&&archiveSource" @click="go('ledger')">来料检验台账</ElButton>
+                <InspectionActor/>
+                <ElButton v-if="!board&&isIqc(actor)" :icon="RefreshLeft" type="danger" plain @click="reset">重置演示</ElButton>
+              </div>
             </div>
-            <ElTable :data="rows" row-key="id" empty-text="未找到来料，请调整搜索词或状态" class="batches">
-              <ElTableColumn label="来料批次" min-width="169">
-                <template #default="{row}"><strong class="serial">{{ row.id }}</strong><small>{{ row.date }}</small></template>
-              </ElTableColumn>
-              <ElTableColumn label="零件 / 料号" min-width="177">
-                <template #default="{row}">
-                  <div class="part">
-                    <svg viewBox="0 0 48 40" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-                      <path v-if="row.shape==='shaft'" d="M4 16h9v-4h5V9h6v4h12v3h8v8h-8v3H24v4h-6v-3h-5v-4H4z M13 16v8m5-12v16m6-15v14m12-11v8"/>
-                      <g v-else-if="row.shape==='ring'"><circle cx="24" cy="20" r="15"/><circle cx="24" cy="20" r="8"/><path stroke-dasharray="4 2" d="M24 1v38"/></g>
-                      <g v-else><path d="M10 9h27v22H10zM14 9v22m19-22v22"/><path stroke-dasharray="4 2" d="M10 15h27M10 25h27"/></g>
-                      <path stroke-width=".9" stroke-dasharray="6 2 1 2" d="M1 20h46"/>
-                    </svg>
-                    <div><b>{{ row.name }}</b> <ElTag v-if="row.isNew" size="small">新件</ElTag><small>{{ row.code }}</small></div>
-                  </div>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn prop="supplier" label="供应商（模拟）" min-width="130"/>
-              <ElTableColumn label="数量 / 件" align="right" prop="qty" min-width="91"/>
-              <ElTableColumn label="检验状态" align="center" min-width="124">
-                <template #default="{row}"><ElTag :type="tone(statusOf(row))">{{row.draft ? row.draft.record.type+'草稿' : statusOf(row)}}</ElTag>
-                  <small v-if="row.draft">{{row.draft.savedAt}}</small></template>
-              </ElTableColumn>
-              <ElTableColumn label="记录数" align="center" min-width="81">
-                <template #default="{row}">{{ row.records.length }}</template>
-              </ElTableColumn>
-              <ElTableColumn label="检验 / 处置" min-width="143" align="center">
-                <template #default="{row}"><b :class="tone(finalOf(last(row)))">{{last(row)?.decision || '—'}}</b><small v-if="isException(last(row))">{{progress(last(row)).status}}</small></template>
-              </ElTableColumn>
-              <ElTableColumn label="操作" align="center" width="130" fixed="right">
-                <template #default="{row}">
-                  <ElButton :disabled="actor!=='iqc'&&!last(row)" :type="actor==='iqc'&&(row.draft||!last(row)) ? 'primary' : 'default'" @click="selected=row.id">{{ actor==='iqc'?inspectionAction(row):'查看记录' }}</ElButton>
-                </template>
-              </ElTableColumn>
-            </ElTable>
-          </section>
-          <footer>演示记录仅保存在当前浏览器</footer>
-        </template>
-        <template v-else>
-          <ElButton class="back" text :icon="ArrowLeft" @click="back">{{fromDesk?'返回 IQC 工作台':'返回来料台账'}}</ElButton>
-          <Report ref="report" :key="active.id" :batch="active" :target="targetReport" @act="handleAction" @save="save" @save-draft="saveDraft"/>
-        </template>
-      </main>
+          </div>
+          <div v-if="archive&&!historyOpen" class="back-line">组长工作台筛选 · 已完成 {{archive.length}} 批 <ElButton size="small" @click="archive=null">查看全部报告</ElButton></div>
+          <HistoryReports v-if="board==='reports'" :batches="archive?batches.filter(b=>archive.includes(b.id)):batches" @detail="v=>historyOpen=v" @desk="go('workbench')"/>
+          <PendingTable v-show="!board&&!active" class="ledger" :batches="batches" @go="go" @inspect="openFromLedger"/>
+          <template v-if="!board&&active">
+            <div class="back-line">
+              <ElButton size="small" :icon="ArrowLeft" @click="go('workbench')">返回 IQC 工作台</ElButton>
+              <ElButton v-if="!fromDesk" size="small" :icon="ArrowLeft" @click="back">返回来料台账</ElButton>
+            </div>
+            <Report :read-only="readCompleted" ref="report" :key="active.id" :batch="active" :batches="batches" :target="targetReport" @act="handleAction" @save="save" @save-draft="saveDraft"/>
+          </template>
+        </main>
       </div>
+      <TemplateManager v-if="isIqc(actor)&&templateMode" />
+      <ComplaintRecords v-if="complaintOpen" :initial-state="complaintFilter" :only-ids="complaintIds" :batches="batches" @close="complaintOpen=false"/>
+      <ElDialog v-if="buyerOpen" :model-value="true" title="采购特别申请 · 选择异常批次" @close="buyerOpen=false">
+        <div v-for="batch in batches.filter(b=>isException(last(b)))" :key="batch.id">
+          <ElButton text @click="buyerOpen=false;board?inspect(batch,last(batch).id):openFromLedger(batch,last(batch).id)">{{batch.id}}　{{batch.name}}　{{progress(last(batch)).status}}</ElButton>
+        </div>
+      </ElDialog>
     </AppFrame>
   </ElConfigProvider>
 </template>
+
+<style scoped>
+.back-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding-top:15px}
+.back-line .el-button+.el-button{margin-left:0}
+@media print{.screen-heading,.back-line{display:none}}
+</style>

@@ -5,6 +5,7 @@ import {
 
 const workbench = { id:'workbench', icon:HomeFilled, title:'IQC 工作台', href:'/#/iqc/workbench' }
 const ledger = { id:'ledger', icon:Document, title:'来料检验台账', href:'/#/iqc' }
+const reports = { id:'reports', icon:Tickets, title:'历史报告查询', href:'/#/iqc/reports' }
 const incoming = {
   code:'IQC', title:'来料品质',
   pages:[
@@ -30,7 +31,7 @@ const projectTabs = [
   { id:'example', href:'/#/qe/board/example' },
 ]
 const home = { id:'home', icon:House, label:'工作台', title:'工作台', sections:[{pages:[workbench, desk]}] }
-const iqc = { id:'iqc', icon:Checked, label:'IQC', title:'来料检验', sections:[{pages:[ledger]}] }
+const iqc = { id:'iqc', icon:Checked, label:'IQC', title:'来料检验', sections:[{pages:[ledger,reports]}] }
 const quality = { id:'quality', icon:Folder, label:'QE', title:'项目品质', sections:[{pages:[projects, issues, verify]}] }
 const boards = { id:'boards', icon:Grid, label:'看板', title:'品质看板', sections:[incoming, project] }
 const review = { id:'review', icon:EditPen, title:'主表操作示例' }
@@ -51,6 +52,7 @@ export function routeView(hash) {
 }
 
 export function activeMenu(view) {
+  if (/^(lead|guest|staff):/.test(view))return view.split(':')[1]
   if (!view) return 'ledger'
   if (isQeBoard(view)) return 'qe'
   if (view === '#/qe/ledger' || view.startsWith('#/qe/ledger/')) return 'issues'
@@ -58,7 +60,16 @@ export function activeMenu(view) {
 }
 
 export function menusFor(view) {
-  if (view === 'review') return [home, iqc, {...quality, sections:[...quality.sections, {pages:[review]}]}, boards]
-  if (view.startsWith('#/qe')) return [home, iqc, {...quality, action:reset}, boards]
-  return menus
+  if(!isQeView(view)){
+    const pages=[]
+    if(view.startsWith('lead:'))pages.push({id:'complaints',icon:Tickets,title:'客户投诉维护'})
+    if(!view.startsWith('guest:'))pages.push({id:'standards',icon:Document,title:'检验模板管理'})
+    const personal={...home,sections:[{pages:[{...workbench,title:'我的工作台'}]}]}
+    const managed=pages.length?{...iqc,sections:[...iqc.sections,{pages}]}:iqc
+    return [personal,managed,{...quality,sections:[{pages:[desk,...quality.sections[0].pages]}]},boards]
+  }
+  const qeIqc = {...iqc,sections:[{pages:[ledger]}]}
+  if (view === 'review') return [home, qeIqc, {...quality, sections:[...quality.sections, {pages:[review]}]}, boards]
+  if (view.startsWith('#/qe')) return [home, qeIqc, {...quality, action:reset}, boards]
+  return isQeBoard(view)?[home,qeIqc,quality,boards]:menus
 }

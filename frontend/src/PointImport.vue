@@ -1,8 +1,10 @@
 <script setup>
 import {computed,ref} from 'vue'
-import {ElButton,ElCheckbox,ElDialog,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag} from 'element-plus'
+import {ElButton,ElCheckbox,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag} from 'element-plus'
+import {ElDialog,mayDiscard} from './iqcDialog'
 import {Upload} from '@element-plus/icons-vue'
-import {point,excelRows,validatePoint,requirements,pointUnit,samePoint,hasLimit,limitError} from './iqc'
+import {templatePoints} from './iqcTemplate'
+import {point,validatePoint,requirements,pointUnit,samePoint,hasLimit,limitError} from './iqc'
 import UnitPicker from './UnitPicker.vue'
 import {readReport,classifyPoint} from './matchPoints.mjs'
 // 本机样板不进入 Git。未提供样板的工作区仍可使用模板和本地 Excel 导入。
@@ -12,10 +14,15 @@ const props=defineProps({batch:Object,points:Array})
 const emit=defineEmits(['confirm','cancel'])
 const file=ref(), sheets=ref([]),sheet=ref(0),name=ref(''),rows=ref([])
 const checked=ref(false),error=ref(''),busy=ref(false)
+let baseline=''
+async function cancelImport(){
+ if(busy.value)return
+ if(await mayDiscard(checked.value||!!baseline&&JSON.stringify(rows.value)!==baseline,'选点和标准调整'))emit('cancel')
+}
 const source=computed(()=>sheets.value[sheet.value])
 const mismatch=computed(()=>source.value?.code!==props.batch.code)
 function state(r){
-  if(!r.name.trim())return '缺少项目'
+  if(r.kind==='螺纹'&&!r.name.trim()&&!r.original)return '缺少规格'
   if(r.kind==='尺寸' && (hasLimit(r.low)||hasLimit(r.high)) && limitError(r))return '限值有误'
   if(props.points.some(p=>samePoint(p,r)))return '已存在'
   return '可导入'
@@ -27,6 +34,7 @@ function selectSheet(i){
     const row=classifyPoint(raw)
     return {...row,unit:pointUnit(row),selected:state(row)==='可导入'&&!validatePoint(row)}
   })
+  baseline=JSON.stringify(rows.value)
 }
 function load(title,data){
   error.value=''
@@ -35,7 +43,7 @@ function load(title,data){
   selectSheet(0)
 }
 function standard(){
-  load('当前料号模板',[{name:props.batch.name,code:props.batch.code,points:excelRows(props.batch).map((p,i)=>({...p,line:i+1,original:p.name}))}])
+  load('当前料号模板',[{name:props.batch.name,code:props.batch.code,points:templatePoints(props.batch).map((p,i)=>({...p,line:i+1,original:p.name}))}])
 }
 function demo(){load('IQC检验模版-718主轴.xls',[sample])}
 async function upload(e){
@@ -55,6 +63,15 @@ const chosen=computed(()=>rows.value.filter(r=>r.selected&&state(r)==='可导入
 const pendingCount=computed(()=>chosen.value.filter(r=>validatePoint(r)).length)
 const available=computed(()=>rows.value.filter(r=>state(r)==='可导入'))
 const duplicate=computed(()=>chosen.value.some((r,i,a)=>a.slice(0,i).some(p=>samePoint(p,r))))
+const blocked=computed(()=>{
+ if(busy.value)return '正在读取报告，请稍候'
+ if(!source.value)return '请先选择模板或线下报告'
+ if(!available.value.length)return '没有可追加项目，请按核对列检查已存在或跳过的行'
+ if(!chosen.value.length)return '请先勾选要追加的检验点'
+ if(duplicate.value)return '所选项目重复，请取消重复行'
+ if(!checked.value)return '请核对图纸并勾选确认框'
+ return ''
+})
 function confirm(){
   const data=chosen.value.map(r=>{
     const p=point(0,r.name.trim(),String(r.low??'').trim(),String(r.high??'').trim(),r.tool,r.kind==='外观'?r.spec:'')
@@ -69,7 +86,7 @@ function confirm(){
 if(!props.batch.isNew)standard()
 </script>
 <template>
-  <ElDialog :model-value="true" title="导入检验点" width="min(1250px,96vw)" class="import-points" @close="emit('cancel')" :close-on-click-modal="false">
+  <ElDialog :model-value="true" title="导入检验点" width="min(1250px,96vw)" class="import-points" :before-close="cancelImport" :close-on-click-modal="false">
     <div class="point-sources">
       <ElButton v-if="!batch.isNew" :disabled="busy" @click="standard">当前料号模板</ElButton>
       <ElButton type="primary" plain :icon="Upload" :loading="busy" @click="file.click()">选择线下 IQC 报告</ElButton>
@@ -96,9 +113,9 @@ if(!props.batch.isNew)standard()
           <ElCheckbox v-model="row.selected" :disabled="state(row)!=='可导入'" :aria-label="'选取第'+row.line+'行'"/>
         </template></ElTableColumn>
         <ElTableColumn label="来源行" prop="line" width="71"/>
-        <ElTableColumn label="点号" prop="no" width="58"/>
+        <ElTableColumn label="点号" min-width="78"><template #default="{row}"><ElInput v-model="row.no" :aria-label="'点号'+row.line" /></template></ElTableColumn>
         <ElTableColumn label="标准原文" min-width="158"><template #default="{row}">{{row.original}}</template></ElTableColumn>
-        <ElTableColumn label="检验项目" min-width="179"><template #default="{row}"><ElInput v-model="row.name" :aria-label="'项目'+row.line"/></template></ElTableColumn>
+        <ElTableColumn label="项目 / 部位（选填）" min-width="172"><template #default="{row}"><ElInput v-model="row.name" :aria-label="'项目'+row.line"/></template></ElTableColumn>
         <ElTableColumn label="量具" width="155"><template #default="{row}"><ToolPicker v-model="row.tool" :aria-label="'量具'+row.line"/></template></ElTableColumn>
         <ElTableColumn label="下限 / 上限 / 单位（可只填一侧）或外观要求" min-width="316"><template #default="{row}">
           <div v-if="row.kind==='尺寸'">
@@ -122,8 +139,9 @@ if(!props.batch.isNew)standard()
       <span v-if="duplicate" class="danger">所选行存在重复，请取消重复项。</span>
     </template>
     <template #footer>
-      <ElButton @click="emit('cancel')">取消</ElButton>
-      <ElButton type="primary" :disabled="busy||!checked||duplicate||!chosen.length" @click="confirm">追加 {{chosen.length}} 个检验点</ElButton>
+      <small role="status" class="hint-inline">{{blocked||('将追加 '+chosen.length+' 项，跳过 '+(rows.length-chosen.length)+' 行')}}</small>
+      <ElButton @click="cancelImport">取消</ElButton>
+      <ElButton type="primary" :disabled="!!blocked" @click="confirm">追加 {{chosen.length}} 个检验点</ElButton>
     </template>
   </ElDialog>
 </template>

@@ -1,33 +1,22 @@
 <script setup>
 import {computed,ref,onDeactivated,inject,watch} from 'vue'
-import {ElAutocomplete,ElButton,ElIcon,ElDialog,ElForm,ElFormItem,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag,ElRadioGroup,ElRadioButton} from 'element-plus'
-import {Plus,Search,ArrowDown,ArrowRight,Document,TrendCharts,DataAnalysis,Histogram,Operation} from '@element-plus/icons-vue'
-import {demoBatches,excelRows,last,statusOf,tone,point,receiptBatch,supplierOptions,inspectionAction,workTabs,workMatches,pendingLabel} from '../iqc'
-import {lots,categories,colors,batchSummary,parts,mm,vendors} from './samples'
+import {ElAutocomplete,ElButton,ElIcon,ElForm,ElFormItem,ElInput,ElSelect,ElOption,ElTag} from 'element-plus'
+import {ElDialog,mayDiscard} from '../iqcDialog'
+import {Plus,ArrowDown,ArrowRight,TrendCharts,DataAnalysis,Histogram,Operation} from '@element-plus/icons-vue'
+import {receiptBatch,supplierOptions} from '../iqc'
+import {versionText} from '../iqcTemplate'
+import {annualLots as lots,categories,colors,batchSummary,parts,vendors} from './samples'
 import {score,points,coverageText} from './performance'
-
-import {actorKey,tasksFor,progress,isException} from '../disposition'
+import {actorKey,tasksFor,progress,isIqc} from '../disposition'
+import WorkMetrics from '../WorkMetrics.vue'
+import LeadDesk from '../LeadDesk.vue'
+import {leadKey} from '../lead'
+import PendingTable from '../PendingTable.vue'
 const actor=inject(actorKey)
-const tasks=computed(()=>actor.value==='iqc'?[]:tasksFor(props.batches,actor.value))
+const tasks=computed(()=>isIqc(actor.value)?[]:tasksFor(props.batches,actor.value))
 const props=defineProps({batches:Array,weights:Array,scope:Object})
-const emit=defineEmits(['inspect','go','mark-labels'])
-const query=ref(''),status=ref('全部')
-const matched=computed(()=>props.batches.filter(b=>[b.id,b.code,b.name,b.supplier].some(v=>v.toLowerCase().includes(query.value.trim().toLowerCase()))))
-const rowsFor=s=>matched.value.filter(b=>workMatches(b,s))
-const rows=computed(()=>rowsFor(status.value))
-const tabs=computed(()=>workTabs.filter(s=>['全部','待贴标',status.value].includes(s)||props.batches.some(b=>workMatches(b,s))))
-const picking=computed(()=>actor.value==='iqc'&&status.value==='待贴标')
-const table=ref(),picked=ref([])
-function clearPicked(){
-  table.value?.clearSelection()
-  picked.value=[]
-}
-watch([query,status,actor,()=>props.batches],clearPicked)
-onDeactivated(clearPicked)
-function mark(selection){
-  if(actor.value!=='iqc'||!selection.length||selection.some(b=>!rows.value.includes(b)||!pendingLabel(b)))return
-  emit('mark-labels',selection.map(pendingLabel))
-}
+const emit=defineEmits(['inspect','go'])
+const queue=ref()
 const stats=computed(()=>{
   const {dates,item,ids}=props.scope
   return batchSummary(lots.filter(l=>l.date>=dates[0]&&l.date<=dates[1]&&ids.includes(l.vendor)&&(item===-1||item===l.part)))
@@ -38,9 +27,9 @@ const links=[
   ['C','尺寸分析','查看分布、超差读数与样品',Histogram],
   ['D','配合分析','查看两件配合的间隙与过盈',Operation]
 ]
-const templates=demoBatches()
+const {templates,templateMode}=inject(leadKey)
 const dialog=ref(false),code=ref(''),lot=ref(''),qty=ref(''),attempted=ref(false)
-const template=computed(()=>templates.find(b=>b.code===code.value))
+const template=computed(()=>templates.value.find(b=>b.code===code.value))
 const supplier=ref('')
 const directory=vendors.map(v=>v.name)
 function suggestSuppliers(text,show){
@@ -49,6 +38,11 @@ function suggestSuppliers(text,show){
 watch(code,()=>{supplier.value=''})
 const duplicate=computed(()=>props.batches.find(b=>b.id.toLowerCase()===lot.value.trim().toLowerCase()))
 const validQty=computed(()=>/^\d+$/.test(qty.value.trim())&&Number.isSafeInteger(+qty.value)&&+qty.value>0)
+async function leaveReceipt(openDuplicate=false){
+  if(!await mayDiscard(code.value||lot.value||qty.value||supplier.value,'来料登记信息'))return
+  if(openDuplicate&&duplicate.value)inspect(duplicate.value)
+  else dialog.value=false
+}
 function start(){
   code.value=supplier.value=lot.value=qty.value=''
   attempted.value=false
@@ -62,35 +56,34 @@ function enter(){
   attempted.value=true
   if(!template.value||!supplier.value.trim()||duplicate.value||!lot.value.trim()||!validQty.value)return
   const batch=receiptBatch(template.value,{lot:lot.value,qty:qty.value,supplier:supplier.value})
-  if(!batch.isNew){
-    const match=parts.find(p=>p.code===batch.code&&batch.drawing.endsWith(p.version+'版'))
-    batch.seed=match?match.points.map((p,i)=>({...point(i+1,p.position+' · '+p.name,mm(p,2),mm(p,10),p.tool),no:p.number})):excelRows(batch)
-  }
-  status.value='全部'
-  query.value=''
+  queue.value?.reset()
   inspect(batch)
 }
 onDeactivated(()=>dialog.value=false)
+watch(actor,()=>dialog.value=false)
 </script>
 <template>
-  <div class="iqc-work">
+  <LeadDesk v-if="actor==='leader'" :batches="batches" @start="start" @inspect="(b,id)=>emit('inspect',b,id)" @go="v=>emit('go',v)"/>
+  <div v-else class="iqc-work">
+    <WorkMetrics v-if="isIqc(actor)" :key="actor" class="individual" :batches="batches"/>
     <div class="desk-main">
-      <div v-if="tasks.length||actor!=='iqc'" class="panel iqc-queue">
+      <div v-if="!isIqc(actor)" class="panel iqc-queue">
         <div class="between"><h2>我的待办 · {{tasks.length}}</h2><small>按当前演示账号显示</small></div>
-        <small v-if="!tasks.length">{{actor==='buyer'?'可从异常报告发起特别申请，已完成批次请查来料检验台账。':'暂无待处理事项，可在来料检验台账查阅原报告。'}}</small>
+        <small v-if="!tasks.length">{{actor==='buyer'?'点击上方采购特别申请选择异常报告，包括已完成批次。':'暂无待处理事项，可在历史报告查询查阅原报告。'}}</small>
         <div class="task-row" v-for="t in tasks" :key="t.record.id">
           <b>{{t.batch.id}} · {{t.batch.name}}</b>
           <span>{{t.batch.code}}　{{progress(t.record).result}}</span>
           <ElTag>{{t.task}}</ElTag>
-          <ElButton type="primary" link @click="emit('inspect',t.batch,t.record.id)">打开报告 →</ElButton>
+          <ElButton size="small" @click="emit('inspect',t.batch,t.record.id)">打开报告</ElButton>
         </div>
       </div>
-      <div v-if="actor==='iqc'" class="panel start-panel">
+      <div v-if="isIqc(actor)" class="panel start-panel">
         <div>
           <span class="start-label">工作待办　/　纸质收货单</span>
           <h2>来料检验</h2>
           <p>按料号调出模板，按收货单确认本批供应商。</p>
           <ElButton type="primary" :icon="Plus" size="large" @click="start">开始来料检验</ElButton>
+          <ElButton size="large" @click="templateMode='standards'">检验模板管理</ElButton>
         </div>
         <svg viewBox="0 0 356 146" aria-label="主轴尺寸示意" role="img">
           <defs>
@@ -107,57 +100,10 @@ onDeactivated(()=>dialog.value=false)
           <g font-size="12" fill="#245d8e" font-family="Consolas"><text x="135" y="131">50 ± 0.10</text><text x="170" y="23">3 ± 0.03</text><text x="266" y="14" fill="#087e74">Φ10 ± 0.02</text></g>
         </svg>
       </div>
-      <div class="panel recent">
-        <div class="between">
-          <h2>来料待办</h2>
-          <ElButton type="primary" link :icon="Document" @click="emit('go','ledger')">来料检验台账 →</ElButton>
-        </div>
-        <div class="between desk-tools">
-          <ElRadioGroup v-model="status" aria-label="待办状态">
-            <ElRadioButton v-for="s in tabs" :key="s" :value="s">{{s}} {{rowsFor(s).length}}</ElRadioButton>
-          </ElRadioGroup>
-          <ElInput v-model="query" :prefix-icon="Search" clearable aria-label="工作台批次查询" placeholder="查批次、料号、品名或供应商"/>
-        </div>
-        <div v-if="picking" class="between label-tools">
-          <span>已选 <b>{{picked.length}}</b> 批　请在实际贴标后确认</span>
-          <ElButton type="primary" :disabled="!picked.length" @click="mark(picked)">批量确认已贴标</ElButton>
-        </div>
-        <ElTable ref="table" :data="rows" row-key="id" max-height="391" empty-text="暂无匹配的待办，已完成批次请查来料检验台账。" @selection-change="picked=$event">
-          <ElTableColumn v-if="picking" type="selection" width="45" align="center"/>
-          <ElTableColumn label="来料批次" min-width="150" show-overflow-tooltip>
-            <template #default="{row}">
-              <ElButton v-if="pendingLabel(row)" link type="primary" @click="inspect(row)">{{row.id}}</ElButton>
-              <b v-else>{{row.id}}</b><small>{{row.date}}</small>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn label="零件 / 料号" min-width="102">
-            <template #default="{row}"><b>{{row.name}}</b><small>{{row.code}}</small></template>
-          </ElTableColumn>
-          <ElTableColumn label="供应商" prop="supplier" min-width="85"/>
-          <ElTableColumn label="数量 / 件" prop="qty" width="84" align="right"/>
-          <ElTableColumn v-if="status==='待贴标'" label="应贴标签" width="105" align="center">
-            <template #default="{row}"><ElTag :type="progress(last(row)).label==='合格标'?'success':'warning'">{{progress(last(row)).label}}</ElTag></template>
-          </ElTableColumn>
-          <ElTableColumn v-else label="检验状态" width="123" align="center">
-            <template #default="{row}"><ElTag :type="tone(statusOf(row))">{{row.draft ? row.draft.record.type+'草稿' : statusOf(row)}}</ElTag>
-              <small v-if="row.draft">{{row.draft.savedAt.slice(5)}}</small>
-              <small v-else-if="pendingLabel(row)">{{pendingLabel(row).label}}</small></template>
-          </ElTableColumn>
-          <ElTableColumn label="检验 / 处置" width="112" align="center">
-            <template #default="{row}">{{last(row)?.decision||'—'}}<small v-if="isException(last(row))">{{progress(last(row)).status}}</small></template>
-          </ElTableColumn>
-          <ElTableColumn label="操作" width="110" fixed="right" align="center">
-            <template #default="{row}">
-              <ElButton v-if="actor==='iqc'&&pendingLabel(row)" link type="primary" @click="mark([row])">确认已贴标</ElButton>
-              <ElButton v-else :disabled="actor!=='iqc'&&!last(row)" link type="primary" @click="inspect(row)">{{actor==='iqc'?inspectionAction(row):'查看记录'}}</ElButton>
-            </template>
-          </ElTableColumn>
-        </ElTable>
-        <small class="desk-note">{{picking?'点击批次查看报告。确认后移出待办，可在台账回查，未自动放行。':'仅显示未完成批次。已贴标记录请查来料检验台账。'}}</small>
-      </div>
+      <PendingTable ref="queue" class="panel recent" compact :batches="batches" @go="id=>emit('go',id)" @inspect="(batch,id)=>emit('inspect',batch,id)"/>
     </div>
     <div class="panel desk-board">
-      <div class="between"><h2>供应商品质</h2><ElButton link type="primary" @click="emit('go','A')">查看趋势 →</ElButton></div>
+      <div class="between"><h2>供应商品质</h2><ElButton size="small" @click="emit('go','A')">查看趋势</ElButton></div>
       <div class="desk-summary">
         <div class="between"><div><b>综合得分 · {{scope.ids.length}} 家</b><small>{{scope.item===-1?scope.types.join(' / ')||'全部品类':parts[scope.item].code}}　{{coverageText(scope.dates)}}</small></div>
           <div class="score">{{points(score(stats,weights))}}<span> 分</span></div></div>
@@ -176,7 +122,8 @@ onDeactivated(()=>dialog.value=false)
         <ElIcon><ArrowRight/></ElIcon>
       </ElButton>
     </div>
-    <ElDialog v-model="dialog" title="开始来料检验" width="540px" destroy-on-close>
+  </div>
+    <ElDialog v-model="dialog" :close-on-click-modal="true" :before-close="()=>leaveReceipt()" title="开始来料检验" width="540px" destroy-on-close>
       <ElForm label-width="108px" @submit.prevent="enter">
         <ElFormItem label="料号" :error="attempted&&!template?'请选择演示料号':''">
           <ElSelect v-model="code" filterable aria-label="纸单料号" placeholder="输入或选择料号，如 GS-1001" no-match-text="没有匹配的模拟料号">
@@ -185,7 +132,7 @@ onDeactivated(()=>dialog.value=false)
         </ElFormItem>
         <div v-if="template" class="paper-info">
           <b>{{template.name}}</b>
-          <small>{{template.drawing}}　{{template.isNew?'新件，按图纸新增检验点':'带入模拟模板，实测值留空'}}</small>
+          <small>{{template.drawing}}　{{versionText(template.version)}}　{{template.isNew?'新件，按图纸新增检验点':'带入模拟模板，实测值留空'}}</small>
         </div>
         <ElFormItem label="本批供应商" :error="attempted&&template&&!supplier.trim()?'请选择或填写本批供应商':''">
           <ElAutocomplete :key="code" v-model="supplier" :disabled="!template" clearable
@@ -204,14 +151,19 @@ onDeactivated(()=>dialog.value=false)
         <ElFormItem label="来料数量" :error="attempted&&!validQty?'请填写正整数件数':''">
           <ElInput v-model="qty" inputmode="numeric" aria-label="纸单数量" placeholder="按收货单填写数量"><template #append>件</template></ElInput>
         </ElFormItem>
-        <div v-if="duplicate" class="paper-info">批次已存在 · {{duplicate.code}} {{duplicate.name}} · {{duplicate.supplier}}　<ElButton link type="primary" @click="inspect(duplicate)">打开原批次 →</ElButton></div>
+        <div v-if="duplicate" class="paper-info">批次已存在 · {{duplicate.code}} {{duplicate.name}} · {{duplicate.supplier}}　<ElButton size="small" @click="leaveReceipt(true)">打开原批次</ElButton></div>
         <small>保存草稿或正式提交后，新供应商会列入该料号的历史选项。</small>
       </ElForm>
-      <template #footer><ElButton @click="dialog=false">取消</ElButton><ElButton type="primary" :disabled="!!duplicate" @click="enter">进入检验</ElButton></template>
+      <template #footer><small class="hint-inline" role="status" v-if="duplicate">请更换批次号或打开已有批次。</small><ElButton @click="leaveReceipt()">取消</ElButton><ElButton type="primary" :disabled="!!duplicate" @click="enter">进入检验</ElButton></template>
     </ElDialog>
-  </div>
 </template>
 <style scoped>
+.individual{grid-column:1 / -1}
+.individual + .desk-main .start-panel{padding:12px 22px}
+.individual + .desk-main .start-panel svg{max-height:116px}
+.individual + .desk-main .start-panel h2{font-size:21px;line-height:1.45}
+.individual + .desk-main .start-panel p{margin-bottom:9px}
+
 .iqc-queue{padding:16px 20px;max-height:275px;overflow:auto!important}
 .task-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid #e1ebf2;margin-top:10px;padding-top:10px}
 .task-row .el-button{margin-left:auto}
@@ -224,16 +176,7 @@ onDeactivated(()=>dialog.value=false)
 .start-panel h2{font-size:25px;line-height:38px;margin-top:4px}
 .start-panel p{margin:0 0 16px;color:#476481}
 .start-panel .el-button{font-size:15px}
-.recent>.between{padding:16px 20px 0}
-.recent .desk-tools{padding:14px 20px;flex-wrap:wrap}
-.recent .label-tools{padding:9px 18px;background:#eef6ff;color:#315575;font-size:14px}
-.label-tools b{color:#1466b8}
-.recent :deep(.el-table .el-table-column--selection .cell){padding:0}
-.desk-tools .el-input{width:258px}
-.desk-tools :deep(.el-radio-button__inner){padding-inline:10px}
 .recent :deep(td.el-table__cell){height:56px!important}
-.recent :deep(.el-table .el-button){color:#196aca}
-.desk-note{padding:12px 20px;border-top:1px solid var(--line)}
 .desk-board{padding:18px 20px;align-self:start}
 .desk-summary{margin:16px 0 12px;padding:16px 18px;background:#153852;border-radius:8px;color:white}
 .desk-summary small{color:#cae2f4;margin:4px 0;font-size:12px}
@@ -266,7 +209,7 @@ onDeactivated(()=>dialog.value=false)
   .desk-rate{height:30px}
 }
 @container iqc (max-width:1194px){
-  .desk-tools .el-input{width:230px}
+
   .iqc-work{grid-template-columns:minmax(0,1fr) 340px;gap:12px;padding:12px}
   .start-panel{padding-inline:20px}
   .desk-board{padding-inline:14px}
@@ -274,6 +217,13 @@ onDeactivated(()=>dialog.value=false)
   .score{font-size:27px}
 }
 @container iqc (max-width:1105px){
-  .iqc-work{grid-template-columns:minmax(0,1fr);min-width:760px}
+  .iqc-work{grid-template-columns:minmax(0,1fr);min-width:0}
+}
+@container iqc (max-width:750px){
+  .start-panel{padding:14px 17px}
+  .start-panel svg{width:40%}
+  .start-panel p{margin-bottom:10px}
+  .desk-summary .between{flex-wrap:wrap}
+  .desk-rate{grid-template-columns:78px 1fr 65px 56px}
 }
 </style>

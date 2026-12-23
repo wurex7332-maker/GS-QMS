@@ -46,7 +46,7 @@ test('六种标签来源按批确认，保留原处置、签署及未选批次',
   assert.equal(last(next[1]).decision,'不合格')
   assert.deepEqual(last(next[2]).actions.slice(0,-1),last(signed).actions)
   assert.equal(next[6],batches[0])
-  assert.ok(next.slice(0,6).every(b=>!workMatches(b,'全部')))
+  assert.deepEqual(next.slice(0,6).map(statusOf),['已贴标','已贴标','已贴标','待复检','待复检','已贴标'])
   assert.equal(tasksFor(next,'iqc').length,0)
 })
 
@@ -75,11 +75,13 @@ test('采购申请期间仍可执行，原贴标不影响经理复核，批准�
   assert.deepEqual(last(done).actions.filter(e=>e.type==='label').map(e=>e.label),['不合格标','特采标'])
 })
 
-test('加工或挑选后复检不擅自改贴合格标',()=>{
+test('加工或挑选贴标后待复检，复检合格再贴合格标',()=>{
   for(const result of ['加工','挑选']){
     const [b]=confirm([self(result)])
     const [next]=stageInspection([b],b,{...createReport(b),decision:'合格'},false)
-    assert.equal(pendingLabel(next),null)
+    assert.equal(statusOf(b),'待复检')
+    assert.equal(statusOf(next),'待贴标')
+    assert.equal(pendingLabel(next).label,'合格标')
     assert.equal(progress(next.records[0]).marked,true)
   }
 })

@@ -11,7 +11,27 @@
 .kb .mut { font-size: 13px; color: var(--dim); font-weight: 400 }
 .kb em { font-style: normal; font-family: Consolas,monospace; font-size: 15px; letter-spacing: .15px }
 .kb .shell { container:iqc / inline-size; overflow-x:auto }
-.kb .shell > :is(.title,.controls,.board,.fit,.footer) { min-width:1000px }
+.kb .iqc-board-shell > :is(.title,.controls,.board,.fit,.footer){min-width:0;max-width:100%}
+.kb .iqc-board-shell .return-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 16px 0;background:white}
+.kb .iqc-board-shell .return-row .el-button{margin:0}
+.kb .iqc-board-shell>.title{height:auto;min-height:56px;flex-wrap:wrap;padding-block:6px}
+.kb .iqc-board-shell>.title .row{flex-wrap:wrap;gap:8px;white-space:normal}
+.kb .iqc-board-shell .title .identity{display:flex;flex-shrink:0;gap:7px}
+.kb .iqc-board-shell .title .cutoff{display:inline}
+.kb .iqc-board-shell .board,.kb .iqc-board-shell .fit{grid-template-columns:minmax(0,1fr)}
+.kb .iqc-board-shell :is(.board,.grid,.fit)>*{min-width:0}
+.kb .iqc-board-shell .controls{flex-wrap:wrap;height:auto;min-height:54px;padding-block:9px}
+.kb .iqc-board-shell .controls .row{max-width:100%;flex-wrap:wrap}
+.kb .iqc-board-shell .footer{height:auto;min-height:32px;flex-wrap:wrap}
+.kb .iqc-board-shell .footer small{white-space:normal}
+.kb .iqc-board-shell .night .plot{min-width:0}
+.kb .iqc-board-shell .night .section{position:relative;flex-wrap:wrap;height:auto;min-height:50px}
+.kb .iqc-board-shell .c-board .el-table{max-width:100%}
+.kb .iqc-board-shell .c-detail .between,.kb .iqc-board-shell .mini{flex-wrap:wrap;height:auto}
+.kb .iqc-board-shell .c-board,.kb .iqc-board-shell .b-board {grid-template-rows:auto auto}
+.kb .iqc-board-shell .mini{padding-block:10px}
+.kb .iqc-board-shell>.title .row>.el-button{margin:0}
+
 .kb .row { display: flex; align-items: center; gap: 10px }
 .kb .title { display: flex; align-items: center; gap: 12px; justify-content: space-between; height: 67px; background: white; border-bottom: 1px solid var(--line); padding: 0 20px; position: relative }
 .kb .between { display: flex; align-items: center; gap: 10px; justify-content: space-between }

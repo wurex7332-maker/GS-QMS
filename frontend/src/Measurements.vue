@@ -1,17 +1,33 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
-import { ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessageBox, ElOption, ElSelect, ElTable, ElTableColumn } from 'element-plus'
+import {ElButton,ElForm,ElFormItem,ElInput,ElOption,ElSelect,ElTable,ElTableColumn} from 'element-plus'
+import {ElDialog,ElMessageBox,mayDiscard} from './iqcDialog'
 import { ElAutocomplete } from 'element-plus'
 import 'element-plus/es/components/autocomplete/style/css'
+import {fullRows,addRetest,restoreAbnormal} from './iqcRounds'
+import {limits} from './matchPoints.mjs'
 import PointImport from './PointImport.vue'
 import UnitPicker from './UnitPicker.vue'
 import ThreadReading from './ThreadReading.vue'
 import ToolPicker from './ToolPicker.vue'
 import { Plus, Upload, EditPen, ArrowDown } from '@element-plus/icons-vue'
-import { point, clone, fillExample, requirements, judge, issues, abnormal, validatePoint, rowResult, readingText, pointUnit } from './iqc'
-const props = defineProps({ batch:Object, report:Object, editing:Boolean, attempted:Boolean })
+import { point, pointTitle, clone, fillExample, requirements, judge, issues, abnormal, validatePoint, rowResult, readingText, pointUnit } from './iqc'
+const props = defineProps({ batch:Object, report:Object, editing:Boolean, attempted:Boolean,previous:Object,templateOnly:Boolean })
 const points = computed(() => props.report.points)
-const sampleCount = computed(() => Math.max(5,...points.value.map(p => p.values.length)))
+const history=computed(()=>{
+  if(!props.previous)return []
+  const i=props.batch.records.findIndex(r=>r.id===props.report.id)
+  return i<0?props.batch.records:props.batch.records.slice(0,i)
+})
+const displayRows=computed(()=>fullRows(history.value,props.report))
+const rowKey=row=>(row.prior?row.sourceId:'new')+'-'+row.id
+function append(row){
+  const p=history.value.flatMap(r=>r.points).findLast(v=>v.id===row.id)
+  if(p)addRetest(props.report,p,props.batch.qty)
+}
+const maxPointId=()=>Math.max(0,...props.batch.records.flatMap(r=>r.points.map(p=>p.id)),...points.value.map(p=>p.id))
+const label=(p,i)=>pointTitle(p)+' 样板'+i
+const sampleCount = computed(() => Math.max(5,...displayRows.value.map(p => p.values.length)))
 function appearanceOptions(query,done){
   done([{value:'正常'},{value:'异常'}])
 }
@@ -20,11 +36,31 @@ const editor = ref(false)
 const draft = ref(point(1))
 const error = ref('')
 const table = ref()
+const addButton=ref()
+function locatePoint(id){
+  const target=id==null?addButton.value?.$el:table.value?.$el.querySelector('[data-edit-point="'+id+'"]')
+  target?.scrollIntoView({block:'center',inline:'nearest'})
+  target?.focus({preventScroll:true})
+}
+defineExpose({locatePoint})
 const existing = computed(() => points.value.find(p => p.id===draft.value.id))
+let originalPoint=''
+async function closeEditor(){
+ if(await mayDiscard(JSON.stringify(draft.value)!==originalPoint,'检验点修改'))editor.value=false
+}
 function open(p) {
-  draft.value = p ? clone(p) : point(Math.max(0,...points.value.map(p=>p.id))+1)
+  draft.value = p ? clone(p) : point(maxPointId()+1)
+  if(!p)draft.value.standardKey=crypto.randomUUID()
   error.value=''
+  originalPoint=JSON.stringify(draft.value)
   editor.value=true
+}
+function matchOriginal(){
+  const p=draft.value
+  if(!p.original?.trim()||p.low!==''||p.high!=='')return
+  const [low,high]=limits(p.original,p.name)
+  p.low=low
+  p.high=high
 }
 function applyPoint() {
   error.value = validatePoint(draft.value)
@@ -35,15 +71,15 @@ function applyPoint() {
 }
 async function removePoint(){
   try {
-    await ElMessageBox.confirm('此检验点和当前填写的读数将一起移除。','移除检验点',{confirmButtonText:'移除',cancelButtonText:'取消'})
+    await ElMessageBox.confirm(props.templateOnly?'从待保存模板中移除此项目，旧版本不变。':'仅移除本批该检验点及当前读数，原模板和历史记录不变。','移除检验点',{confirmButtonText:'移除',cancelButtonText:'取消'})
     points.value.splice(points.value.indexOf(existing.value),1)
     editor.value=false
   } catch { /* 取消移除 */ }
 }
 function importRows(rows,source) {
   const r=props.report
-  let id=Math.max(0,...r.points.map(p=>p.id))
-  r.points.push(...rows.map(p=>({...p,id:++id})))
+  let id=maxPointId()
+  r.points.push(...rows.map(p=>({...p,id:++id,standardKey:crypto.randomUUID()})))
   r.source=[r.source,source].filter(Boolean).join(' · ')
   if(!r.basis)r.basis=props.batch.drawing
   importing.value=false
@@ -54,6 +90,26 @@ async function addSample(p) {
   const input = document.querySelector('#sample-'+p.id+'-'+p.values.length)
   input?.focus()
   input?.scrollIntoView({block:'nearest',inline:'center'})
+}
+// 用实际固定列边界检查可视区。加测与键盘换格后，将焦点完整移到中间读数区。
+function revealSample(event){
+ const input=event.target
+ if(!input.matches('input'))return
+ nextTick(()=>{
+  if(!input.isConnected)return
+  const root=table.value?.$el
+  const wrap=root?.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')
+  const cell=input.closest('td')
+  if(!wrap||!cell)return
+  const row=cell.parentElement
+  const start=row.querySelector('.el-table-fixed-column--left.is-last-column')||[...row.querySelectorAll('.el-table-fixed-column--left')].at(-1)
+  const end=row.querySelector('.el-table-fixed-column--right')
+  const left=start?.getBoundingClientRect().right??wrap.getBoundingClientRect().left
+  const right=end?.getBoundingClientRect().left??wrap.getBoundingClientRect().right
+  const rect=cell.getBoundingClientRect()
+  if(rect.left<left)wrap.scrollLeft+=rect.left-left-2
+  else if(rect.right>right)wrap.scrollLeft+=rect.right-right+2
+ })
 }
 function nextInput(event) {
   if(event.isComposing||event.keyCode===229)return
@@ -71,15 +127,20 @@ function cellState(p,v){
 <template>
   <section class="measure">
     <div class="bar">
-      <h2>检验点与实测数据</h2>
-      <span>{{ points.length }} 个检验点</span>
+      <h2>{{templateOnly?'模板检验点':previous?'原始检验与复检记录':'检验点与实测数据'}}</h2>
+      <span v-if="previous">初检 {{batch.records[0].points.length}} 项　{{report.type}} 选中 {{points.length}} 项</span>
+      <span v-else>{{ points.length }} 个检验点</span>
+      <span v-if="editing&&!templateOnly" class="scope-tip">默认仅调整本批</span>
       <div class="actions" v-if="editing">
-        <ElButton v-if="points.length && empty" @click="fillExample(points,!batch.records.length)">填入演示读数</ElButton>
+        <slot name="sync"/>
+        <ElButton v-if="previous" size="small" type="primary" plain @click="restoreAbnormal(report,previous,batch.qty)">补齐异常项</ElButton>
+        <ElButton v-if="!templateOnly && points.length && empty" @click="fillExample(points,!batch.records.length)">填入演示读数</ElButton>
         <ElButton :type="points.length?'default':'primary'" :icon="Upload" @click="importing=true">导入检验点</ElButton>
-        <ElButton :icon="Plus" :type="!points.length && batch.isNew?'primary':'default'" @click="open()">新增检验点</ElButton>
+        <ElButton ref="addButton" :icon="Plus" :type="!points.length && batch.isNew?'primary':'default'" @click="open()">新增检验点</ElButton>
       </div>
     </div>
-    <div v-if="!points.length" class="drawing">
+    <small v-if="previous&&editing" class="hint">已自动追加上轮异常项。其他项目点行内「＋复检」，仅本轮输入参与判定。</small>
+    <div v-if="!displayRows.length&&!previous&&!templateOnly" class="drawing">
       <svg viewBox="0 0 245 106" role="img" aria-label="演示图纸示意">
         <g stroke="currentColor" fill="none">
           <path stroke-width="2" d="M41 40h160v52H41z"/>
@@ -94,50 +155,72 @@ function cellState(p,v){
         <p>{{ batch.isNew ? '新件首次检验，请对照图纸新增检验点。' : '可从历史 Excel 报告导入检验点，或对照图纸手动新增。' }}</p>
       </div>
     </div>
-    <ElTable v-else ref="table" class="readings" :data="points" row-key="id">
+    <div v-else-if="templateOnly&&!displayRows.length" class="hint">按图纸逐项新增，或导入检验点后核对限值和单位。</div>
+    <ElTable v-else-if="displayRows.length" ref="table" :max-height="templateOnly?'48vh':'clamp(288px,55vh,640px)'" @focusin="revealSample" class="readings"  :data="displayRows" :row-key="rowKey" :row-class-name="({row})=>previous&&!row.prior?'current-cycle':''">
+      <ElTableColumn v-if="previous" label="检验轮次" width="108" fixed>
+        <template #default="{row}"><span v-if="row.prior">{{row.round}} · 只读</span><b v-else>{{report.type}} · 本次</b></template>
+      </ElTableColumn>
       <ElTableColumn label="点号" width="66" fixed><template #default="{row}">{{row.no||'—'}}</template></ElTableColumn>
-      <ElTableColumn label="检验项目 / 要求" min-width="184" fixed>
+      <ElTableColumn label="项目 / 标准与限值" min-width="194" fixed>
         <template #default="{row}">
-          <ElButton v-if="editing" link type="primary" :icon="EditPen" @click="open(row)">{{ row.name }}</ElButton>
-          <b v-else>{{ row.name }}</b><small>{{ requirements(row) }}</small>
+          <ElButton v-if="editing&&!row.prior" link size="small" type="primary" :icon="EditPen" @click="open(row)">{{ pointTitle(row) }}</ElButton>
+          <b v-else>{{ pointTitle(row) }}</b>
+          <small v-if="row.original&&row.original!==pointTitle(row)">原文 {{row.original}}</small>
+          <small v-if="!templateOnly">{{ requirements(row) }}</small>
+          <small v-else-if="row.kind!=='尺寸'||validatePoint(row)">{{requirements(row)}}</small>
+          <small v-if="row.retained" class="warning">本批保留 · 不同步</small>
+          <small v-if="row.recommended&&!row.prior" class="warning">上轮超差 · 推荐复检</small>
         </template>
       </ElTableColumn>
+      <template v-if="templateOnly">
+       <ElTableColumn label="类型" prop="kind" width="84"/>
+       <ElTableColumn v-for="(label,key) in {low:'下限',high:'上限',unit:'单位'}" :key="key" :label="label" min-width="86">
+        <template #default="{row}">{{row.kind!=='尺寸'?'—':key==='unit'?pointUnit(row):row[key]===''?'—':row[key]??'—'}}</template>
+       </ElTableColumn>
+      </template>
       <ElTableColumn label="量具" min-width="90" prop="tool"/>
-      <ElTableColumn v-for="i in sampleCount" :key="i" :label="'样板 '+i" min-width="102" align="center">
+      <ElTableColumn v-for="i in (templateOnly?0:sampleCount)" :key="i" :label="'样板 '+i" min-width="102" align="center">
         <template #default="{row}">
-          <span v-if="editing && validatePoint(row)" class="warning">—</span>
+          <span v-if="row.prior" :class="{danger:abnormal(row,row.values[i-1])}">{{readingText(row,row.values[i-1])}}</span>
+          <span v-else-if="editing && validatePoint(row)" class="warning">—</span>
           <ThreadReading v-else-if="editing&&row.kind==='螺纹'&&i<=row.values.length" v-model:value="row.values[i-1]"
-            :id="'sample-'+row.id+'-'+i" :label="row.name+' 样板'+i" @keydown.enter="nextInput"/>
-          <ElAutocomplete v-else-if="editing && row.kind==='外观'" :id="'sample-'+row.id+'-'+i"
+            :id="'sample-'+row.id+'-'+i" :label="label(row,i)" @keydown.enter="nextInput"/>
+          <ElAutocomplete v-else-if="editing && row.kind==='外观'&&i<=row.values.length" :id="'sample-'+row.id+'-'+i"
             :model-value="row.values[i-1]||''" @update:model-value="v=>row.values[i-1]=v"
             :class="cellState(row,row.values[i-1]??'')" :fetch-suggestions="appearanceOptions"
-            :debounce="0" :suffix-icon="ArrowDown" placeholder="选或填" :aria-label="row.name+' 样板'+i" clearable/>
+            :debounce="0" :suffix-icon="ArrowDown" placeholder="选或填" :aria-label="label(row,i)" clearable/>
           <span v-else-if="i>row.values.length">—</span>
           <span v-else-if="!editing" :class="{danger:abnormal(row,row.values[i-1])}">{{ readingText(row,row.values[i-1]) }}</span>
-          <ElInput v-else v-model="row.values[i-1]" :id="'sample-'+row.id+'-'+i" :aria-label="row.name+' 样板'+i"
+          <ElInput v-else v-model="row.values[i-1]" :id="'sample-'+row.id+'-'+i" :aria-label="label(row,i)"
             class="measure-value" :class="cellState(row,row.values[i-1])" inputmode="decimal" placeholder="—" @keydown.enter="nextInput"/>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="判别" align="center" min-width="94">
+      <ElTableColumn v-if="!templateOnly" label="判别" align="center" min-width="94">
         <template #default="{row}">
           <b :class="{danger:issues(row),success:rowResult(row)==='正常',warning:rowResult(row)==='人工判读'||validatePoint(row)}">{{rowResult(row)}}</b>
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="editing" width="85" align="center" fixed="right" label="样板">
+      <ElTableColumn v-if="editing" width="103" align="center" fixed="right" label="操作">
         <template #default="{row}">
-          <ElButton v-if="validatePoint(row)" type="primary" link @click="open(row)">核对标准</ElButton>
-          <ElButton v-else type="primary" link :icon="Plus" @click="addSample(row)">加测</ElButton>
+          <ElButton v-if="templateOnly" :data-edit-point="row.id" size="small" @click="open(row)">编辑</ElButton>
+          <template v-else-if="row.prior">
+            <span v-if="!row.latest">—</span>
+            <small v-else-if="row.included">已追加</small>
+            <ElButton v-else type="primary" size="small" plain :icon="Plus" @click="append(row)">复检</ElButton>
+          </template>
+          <ElButton v-else-if="validatePoint(row)" type="primary" plain size="small" @click="open(row)">核对标准</ElButton>
+          <ElButton v-else type="primary" size="small" plain :icon="Plus" @click="addSample(row)">加测</ElButton>
         </template>
       </ElTableColumn>
     </ElTable>
-    <div class="hint" v-if="points.length">
+    <div class="hint" v-if="points.length&&!templateOnly">
       {{ report.source || '按图纸手工建立' }}<span v-if="editing">　·　点击项目修改要求，按 Enter 连续录入，可单项加测。外观可逐格选择或填写，描述由 IQC 人工判读。</span>
       <div v-if="editing&&points.some(p=>p.kind==='螺纹')">通止规可输入数字或文字，由 IQC 人工判定。</div>
     </div>
   </section>
 
   <PointImport v-if="importing" :batch="batch" :points="points" @cancel="importing=false" @confirm="importRows"/>
-  <ElDialog v-model="editor" class="point-editor" :title="existing?'编辑检验点':'新增检验点'" width="min(450px, 94vw)">
+  <ElDialog v-model="editor" :close-on-click-modal="true" :before-close="closeEditor" append-to-body class="point-editor" :title="existing?'编辑检验点':'新增检验点'" width="min(450px, 94vw)">
     <p>{{ batch.drawing }}<template v-if="draft.original"> · 原要求 {{draft.original}}</template></p>
     <ElForm label-width="88px" @submit.prevent="applyPoint">
       <ElFormItem label="项目类型">
@@ -146,8 +229,9 @@ function cellState(p,v){
         </ElSelect>
       </ElFormItem>
       <ElFormItem label="点号"><ElInput v-model="draft.no" placeholder="图纸或报告编号（选填）"/></ElFormItem>
-      <ElFormItem label="检验项目"><ElInput v-model="draft.name" placeholder="如外径"/></ElFormItem>
+      <ElFormItem label="项目名称"><ElInput v-model="draft.name" :placeholder="draft.kind==='螺纹'?'螺纹规格，如 M3.5×0.6':'选填，如左轴承位外径'"/></ElFormItem>
       <template v-if="draft.kind==='尺寸'">
+        <ElFormItem label="尺寸标准"><ElInput v-model="draft.original" @change="matchOriginal" placeholder="选填，保留原始标注，以限值判别"/></ElFormItem>
         <ElFormItem label="下限"><ElInput v-model="draft.low" inputmode="decimal" placeholder="仅有上限时留空" clearable/></ElFormItem>
         <ElFormItem label="上限"><ElInput v-model="draft.high" inputmode="decimal" placeholder="仅有下限时留空" clearable/></ElFormItem>
         <ElFormItem label="单位"><UnitPicker :model-value="pointUnit(draft)" aria-label="检验点单位" @update:model-value="v=>draft.unit=v" placeholder="按图纸填写，如 mm、HRB、μm"/></ElFormItem>
@@ -160,7 +244,20 @@ function cellState(p,v){
       <ElFormItem label="量具"><ToolPicker v-model="draft.tool" aria-label="检验点量具" placeholder="下拉选择或自定义输入（选填）"/></ElFormItem>
       <span class="danger" role="alert">{{ error }}</span>
     </ElForm>
-    <template #footer><ElButton v-if="existing" type="danger" link style="float:left" @click="removePoint">移除检验点</ElButton>
-      <ElButton @click="editor=false">取消</ElButton><ElButton type="primary" @click="applyPoint">确定</ElButton></template>
+    <template #footer><ElButton v-if="existing" type="danger" plain style="margin-right:auto" @click="removePoint">移除检验点</ElButton>
+      <ElButton @click="closeEditor">取消</ElButton><ElButton type="primary" @click="applyPoint">{{existing?'保存检验点':'添加检验点'}}</ElButton></template>
   </ElDialog>
 </template>
+
+<style scoped>
+.readings :deep(.current-cycle td.el-table__cell){background:#eef6ff}
+.readings :deep(.current-cycle td:first-child){box-shadow:inset 3px 0 #409eff}
+.readings :deep(td.el-table__cell){height:49px}
+.readings :deep(.cell){padding-inline:6px}
+.readings :deep(.el-button.is-link){height:auto;white-space:normal;text-align:left;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.readings :deep(.el-table__body-wrapper .el-scrollbar__wrap){scroll-padding-block:4px}
+.readings :deep(.el-table__header-wrapper){background:#f4f8fb}
+.measure .bar,.measure .actions{flex-wrap:wrap;gap:8px;min-width:0}
+.measure .actions :deep(.el-button){margin-left:0}
+.scope-tip{color:#637991;font-size:13px}
+</style>

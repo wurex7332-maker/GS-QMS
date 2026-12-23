@@ -1,9 +1,10 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
-import {ElButton,ElDatePicker,ElSelect,ElOption,ElTable,ElTableColumn,ElRadioGroup,ElRadioButton,ElCheckbox,ElDialog,ElInputNumber,ElForm,ElFormItem,ElMessage} from 'element-plus'
+import {ElButton,ElDatePicker,ElSelect,ElOption,ElTable,ElTableColumn,ElRadioGroup,ElRadioButton,ElCheckbox,ElInputNumber,ElForm,ElFormItem,ElMessage} from 'element-plus'
+import {ElDialog,mayDiscard} from '../iqcDialog'
 import {Download,Printer} from '@element-plus/icons-vue'
 import 'element-plus/es/components/checkbox/style/css'
-import {categories,colors,vendors,parts,period,batchSummary,summarize,lots,vendorsFor} from './samples'
+import {categories,colors,vendors,parts,annualPeriod as period,batchSummary,summarize,annualLots as lots,vendorsFor} from './samples'
 import {score,delta,defaults,points,monthRange,priorMonth,coverageText} from './performance'
 import {exportReport} from './supplierReport'
 import MonthComparison from './MonthComparison.vue'
@@ -15,6 +16,9 @@ const settings=defineModel('settings')
 const weights=defineModel('weights')
 const draft=ref([])
 watch(settings,open=>{if(open)draft.value=[...weights.value]})
+async function closeSettings(){
+ if(await mayDiscard(JSON.stringify(draft.value)!==JSON.stringify(weights.value),'评分调整'))settings.value=false
+}
 function save(){
   if(!draft.value.every(v=>Number.isFinite(v)&&v>=0&&v<=100))return ElMessage.warning('每项请输入 0 到 100 的分值')
   weights.value=[...draft.value]
@@ -113,7 +117,7 @@ function show(s,j){
     <ElDatePicker v-else-if="mode==='年度'" :model-value="month.slice(0,4)" type="year" value-format="YYYY" format="YYYY 年" :clearable="false" style="width:148px" @update:model-value="v=>scope.dates=[v+'-01-01',v+'-12-31']"/>
     <ElDatePicker v-else v-model="scope.dates" type="daterange" value-format="YYYY-MM-DD" range-separator="至" :clearable="false" style="width:248px"/>
     <div class="row"><small>工艺 / 品类</small><ElSelect :model-value="scope.types" multiple clearable collapse-tags collapse-tags-tooltip aria-label="工艺或品类" placeholder="全部类别" @change="byType" style="width:152px">
-      <template #header><ElButton link type="primary" @click="byType([])">全部类别</ElButton></template>
+      <template #header><ElButton size="small" @click="byType([])">全部类别</ElButton></template>
       <ElOption v-for="t in types" :key="t" :label="t" :value="t"/>
     </ElSelect></div>
     <div class="row"><small>供应商</small><ElSelect v-model="scope.ids" filterable multiple :reserve-keyword="false" collapse-tags collapse-tags-tooltip aria-label="供应商多选" placeholder="搜索供应商" style="width:177px">
@@ -189,16 +193,16 @@ function show(s,j){
       <div class="section"><div class="row"><h2>供应商绩效明细</h2><span class="chip soft">{{label}}</span>
         <small>已定案 {{primary.n}} 批　·　未定案 {{primary.pending}} 批</small></div>
         <div class="row"><small>点供应商选报告，点批数查明细</small>
-        <ElButton v-if="scope.item!==-1" link type="primary" @click="emit('compare')">查看同料号对比 →</ElButton></div>
+        <ElButton v-if="scope.item!==-1" size="small" @click="emit('compare')">查看同料号对比 →</ElButton></div>
       </div>
       <ElTable :data="groups" row-key="name" :row-class-name="({row})=>row.i===active.i?'focusrow':''" @row-click="row=>selected=row.i" max-height="280" scrollbar-always-on>
-        <ElTableColumn label="供应商" min-width="123"><template #default="{row}"><ElButton link @click="selected=row.i"><i class="dot" :style="{background:row.color}"/><b>{{row.name}}</b></ElButton></template></ElTableColumn>
+        <ElTableColumn label="供应商" min-width="123"><template #default="{row}"><ElButton link size="small" @click="selected=row.i"><i class="dot" :style="{background:row.color}"/><b>{{row.name}}</b></ElButton></template></ElTableColumn>
         <ElTableColumn label="工艺 / 品类" prop="type" width="104"/>
         <ElTableColumn v-for="k in ['n','pending']" :key="k" :label="k==='n'?'已定案':'未定案'" width="83" align="right">
-          <template #default="{row}"><ElButton link @click.stop="show(row,k)">{{row[k]}} 批</ElButton></template>
+          <template #default="{row}"><ElButton link size="small" @click.stop="show(row,k)">{{row[k]}} 批</ElButton></template>
         </ElTableColumn>
         <ElTableColumn v-for="(c,j) in categories" :key="j" :label="c+'率'" align="right" min-width="112">
-          <template #default="{row}"><ElButton link @click.stop="show(row,j)"><b :class="{b:!j,a:j===1}">{{row.rates[j]}}</b>　<small>{{row.counts[j]}} 批</small></ElButton></template>
+          <template #default="{row}"><ElButton link size="small" @click.stop="show(row,j)"><b :class="{b:!j,a:j===1}">{{row.rates[j]}}</b>　<small>{{row.counts[j]}} 批</small></ElButton></template>
         </ElTableColumn>
         <ElTableColumn v-if="compare" label="较上月" width="86" align="right">
           <template #default="{row}"><span :class="{b:+row.change>0,red:+row.change<0}">{{row.change}}</span></template>
@@ -210,14 +214,14 @@ function show(s,j){
     </div>
     <div class="between scope-note"><small>综合得分按已定案批数加权，同批只计最新结果。未定案单列。</small><small>模拟数据覆盖 {{coverageText(scope.dates)}}{{compare?'　·　上月 '+coverageText(previous):''}}</small></div>
   </div>
-  <ElDialog v-model="settings" title="评分设置" width="430px">
+  <ElDialog :before-close="closeSettings" v-model="settings" title="评分设置" width="430px">
     <p>每批按最终结果计分，满分 100 分。调整仅用于当前看板演示，两期使用相同分值。</p>
     <ElForm label-width="110px" style="margin-top:20px">
       <ElFormItem v-for="(c,i) in categories" :key="c" :label="c">
         <ElInputNumber v-model="draft[i]" :aria-label="c+'分值'" :min="0" :max="100" :precision="1"/>　分
       </ElFormItem>
     </ElForm>
-    <template #footer><ElButton @click="draft=[...defaults]">恢复示例值</ElButton><ElButton @click="settings=false">取消</ElButton><ElButton type="primary" @click="save">应用评分</ElButton></template>
+    <template #footer><ElButton @click="draft=[...defaults]">恢复示例值</ElButton><ElButton @click="closeSettings">取消</ElButton><ElButton type="primary" @click="save">应用评分</ElButton></template>
   </ElDialog>
   <Records v-if="request" :request="request" @close="request=null"/>
 </template>
@@ -249,4 +253,12 @@ function show(s,j){
 
 @media (max-height:840px){.kb .supplier-list :deep(.el-scrollbar__wrap){max-height:clamp(136px,calc(100vh - 630px),238px)!important}}
 @container iqc (max-width:1244px){.kb .a-head>div{padding-inline:10px}.kb .a-board {grid-template-rows:100px auto auto auto}.trend-panel{padding-bottom:8px}}
+@container iqc (max-width:1120px){
+ .kb .a-board{grid-template-rows:auto auto auto auto}
+ .kb .overview{grid-template-columns:minmax(0,1fr)}
+ .kb .a-head{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .kb .a-head>div,.kb .a-head .score-card{padding:10px 12px;height:auto;min-height:86px}
+ .kb .report-actions,.kb .section{flex-wrap:wrap;gap:8px}
+ .kb .report-actions{padding-bottom:12px}
+}
 </style>

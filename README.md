@@ -61,3 +61,7 @@ npm.cmd --prefix .\frontend run dev
 ```
 
 端口占用时先查服务来源，不切到 5174。依赖准备见[启动说明](docs/design/UI%20技术方案.md#2-本机启动与验证)。主工程自测用 `node --test frontend/tests/*.test.js`。
+
+## IQC 试改与集成
+
+验收使用 [5173 工作台](http://127.0.0.1:5173/#/iqc/workbench)、[未完成台账](http://127.0.0.1:5173/#/iqc) 和 [历史查询](http://127.0.0.1:5173/#/iqc/reports)。保留 [5175 试改工作台](http://127.0.0.1:5175/#/iqc/workbench) 及原分支。两个地址各自保留浏览器数据，不自动迁移。见[集成计划](docs/development/开发任务总计划.md#iqc-试改成果集成)。

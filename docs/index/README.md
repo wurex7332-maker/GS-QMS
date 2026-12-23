@@ -95,3 +95,5 @@
 </details>
 
 原始业务资料仅存本地 `docs/source/`，默认不纳入 Git。版本发布记录放在 `docs/release/`，当前暂无发布记录。
+
+[IQC 集成计划](../development/开发任务总计划.md#iqc-试改成果集成) · [IQC R10 验证](../testing/业务验收标准.md#iqc-r10-集成验证)

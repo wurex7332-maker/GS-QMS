@@ -66,7 +66,7 @@ test('月度、跨年上月、闰月和年度覆盖范围',()=>{
   assert.deepEqual(priorMonth('2026-01-01'),['2025-12-01','2025-12-31'])
   assert.deepEqual(monthRange('2024-02'),['2024-02-01','2024-02-29'])
   assert.deepEqual(monthRange('2026-10','2026-12'),['2026-10-01','2026-12-31'])
-  assert.equal(coverageText(['2026-01-01','2026-12-31']),'2026-10-05 至 2026-12-13')
+  assert.equal(coverageText(['2026-01-01','2026-12-31']),'2026-01-01 至 2026-12-31')
   assert.equal(coverageText(monthRange('2025-10')),'无模拟数据')
   assert.deepEqual(monthlyStats(lots).map(m=>m.date),['2026-10','2026-11','2026-12'])
 })

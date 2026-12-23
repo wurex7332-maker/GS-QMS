@@ -160,6 +160,32 @@ function buildLots(vendor,part){
 }
 export const lots=parts.flatMap((_,pi)=>vendorsFor(pi).flatMap(vi=>buildLots(vi,pi)))
 
+// 保留十周对照样本，按供应商和料号补齐年度演示。每批独立编号，不进入检验台账。
+export const annualPeriod=['2026-01-01','2026-12-31']
+function completeYear(rows){
+  const groups=new Map()
+  for(const row of rows){
+    if(row.category==null)continue
+    const key=row.vendor+'-'+row.part
+    if(!groups.has(key))groups.set(key,[])
+    groups.get(key).push(row)
+  }
+  const result=[...rows]
+  for(const [key,pool] of groups){
+    for(const month of [1,2,3,4,5,6,7,8,9,10,12]){
+      const days=month===10?[2]:month===12?[16,20,24,28,31]:[1,4,7,10,13,16,19,22,25,28]
+      days.forEach((day,j)=>{
+        const seed=pool[(month*13+j*7+pool[0].vendor)%pool.length]
+        const date='2026-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0')
+        const id=date.replaceAll('-','')+'-'+key
+        result.push({...seed,date,lot:'L-'+id,report:'IQC-'+id,points:seed.points.map(values=>[...values])})
+      })
+    }
+  }
+  return result
+}
+export const annualLots=completeYear(lots)
+
 // 合并时直接按所选批次重算，供应商样本量不同，不能平均各家的比率。
 export function batchSummary(rows){
     const done=rows.filter(r=>r.category!==null)

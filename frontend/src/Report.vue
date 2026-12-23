@@ -1,35 +1,85 @@
 <script setup>
-import { computed, ref, inject, onMounted, onUnmounted } from 'vue'
-import { ElButton, ElForm, ElFormItem, ElInput, ElMessageBox, ElRadioButton, ElRadioGroup, ElTag } from 'element-plus'
+import { computed, ref, inject, nextTick, onMounted, onUnmounted } from 'vue'
+import {ElButton,ElForm,ElFormItem,ElInput,ElRadioButton,ElRadioGroup,ElTag} from 'element-plus'
+import {ElMessageBox} from './iqcDialog'
 import { Printer, Plus, Document } from '@element-plus/icons-vue'
-import { resumeReport, stamp, summary, tone, pendingLabel } from './iqc'
+import { resumeReport, reportSummary, tone, pendingLabel, visualError, recheckCause, last, canWork, newVisual } from './iqc'
+import {batchConclusion,inspector} from './iqcRounds'
 import IqcPaper from './IqcPaper.vue'
+import TemplateLink from './TemplateLink.vue'
+import {leadKey} from './lead'
+import {versionText} from './iqcTemplate'
 import Measurements from './Measurements.vue'
 import DispositionPanel from './DispositionPanel.vue'
 import InspectionActor from './InspectionActor.vue'
-import {actorKey,isException,progress} from './disposition'
+import WorkLog from './WorkLog.vue'
+import VisualCheck from './VisualCheck.vue'
+import PartAlerts from './PartAlerts.vue'
+import {accounts,actorKey,isException,progress,selfResults,isIqc} from './disposition'
 const actor=inject(actorKey)
-const props=defineProps({ batch:Object,target:String })
+const {versions}=inject(leadKey)
+const props=defineProps({ batch:Object,batches:{type:Array,default:()=>[]},target:String,readOnly:Boolean,embedded:Boolean })
 const emit=defineEmits(['save','save-draft','act'])
-const index=ref(props.target ? props.batch.records.findIndex(r=>r.id===props.target) : props.batch.draft && actor.value==='iqc' ? -1 : props.batch.records.length-1)
+const mine=computed(()=>!props.readOnly&&canWork(props.batch,actor.value))
+const index=ref(props.readOnly?Math.max(0,props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.records.length-1):props.target==='@recheck'?-1:props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.draft&&mine.value?-1:props.batch.records.length-1)
 const editing=computed(()=>index.value===-1)
 const draft=ref(resumeReport(props.batch))
 const record=computed(()=>editing.value ? draft.value : props.batch.records[index.value])
 const attempted=ref(false)
+const measureBatch=computed(()=>{
+ const t=versions.value.find(v=>v.code===props.batch.code&&v.version===record.value.templateVersion)
+ return t?{...props.batch,standardPoints:t.standardPoints,drawing:t.drawing,isNew:false}:props.batch
+})
+const history=computed(()=>{
+  const end=editing.value?props.batch.records.length:index.value
+  return props.batch.records.slice(0,end)
+})
+const comparison=computed(()=>history.value.at(-1))
+const locked=computed(()=>props.readOnly||(isIqc(actor.value)&&!mine.value)||(!isLatest.value&&!state.value.application))
+
+const isLatest=computed(()=>record.value.id===last(props.batch)?.id)
+const plan=computed(()=>record.value.plan||{type:'later'})
+function choosePlan(type){
+  record.value.plan={type,result:'',note:''}
+}
+const submitTitle=computed(()=>{
+  if(record.value.decision==='不合格'){
+    if(plan.value.type==='self')return '提交检验及处置'
+    if(plan.value.type==='request')return '提交检验并送签'
+  }
+  return '正式提交'+inspectionType.value
+})
+const canRecheck=computed(()=>props.batch.draft||!isException(last(props.batch))||recheckCause(props.batch))
 const state=computed(()=>progress(record.value))
+const latest=computed(()=>last(props.batch))
+const whole=computed(()=>batchConclusion(props.batch))
+const stage=computed(()=>{
+ if(props.batch.draft)return '复检草稿'
+ if(recheckCause(props.batch))return '待复检 · 等待实物返回'
+ const s=progress(latest.value)
+ if(s.waiting.length)return '待'+s.waiting.map(id=>id==='qe'?'QE':'工程').join('、')+'签署'
+ if(!s.decision&&isException(latest.value))return '待 IQC 处置'
+ return ''
+})
 const canLabel=computed(()=>!editing.value&&pendingLabel(props.batch)?.reportId===record.value.id)
-const totals=computed(()=>summary(record.value.points))
+const totals=computed(()=>reportSummary(record.value))
 const needReason=computed(()=>record.value.decision==='合格' && totals.value.over>0)
 const reasonError=computed(()=>needReason.value && !record.value.note.trim() ? '尺寸超差判合格，必须填写原因' : '')
 const baseline=computed(()=>JSON.stringify(resumeReport(props.batch)))
-const dirty=computed(()=>editing.value && JSON.stringify(draft.value)!==baseline.value)
+const disposition=ref(null)
+const dirty=computed(()=>editing.value?JSON.stringify(draft.value)!==baseline.value:!!disposition.value?.hasInput)
 const inspectionType=computed(()=>props.batch.records.length?'复检':'初检')
 const incomplete=computed(()=>{
   if (!editing.value) return ''
-  if (!record.value.points.length) return '待添加检验点'
+  if (!record.value.points.length&&!(record.value.recheck&&record.value.visual)) return record.value.recheck?'请选择本轮复检项目或追加外观':'待添加检验点'
   if (totals.value.pendingStandards) return '还有 '+totals.value.pendingStandards+' 项标准待核对，请点击检验项目补充'
   if (totals.value.missing) return '还有 '+totals.value.missing+' 项读数待补全或核对'
   if (!record.value.basis.trim()) return '待填写检验依据'
+  const visual=record.value.recheck&&!record.value.visual?'':visualError(record.value.visual,props.batch.qty)
+  if(visual)return visual
+  if(record.value.decision==='不合格'&&plan.value.type==='self'){
+    if(!plan.value.result)return '请选择处置结果'
+  }
   if (!record.value.decision) return '待选择 IQC 人工判定结果'
   return reasonError.value
 })
@@ -47,6 +97,7 @@ async function canLeave(){
   } catch { return false }
 }
 async function change(i) {
+  if(i<0&&!mine.value)return
   if (i===index.value || !await canLeave()) return
   if (i===-1) draft.value=resumeReport(props.batch)
   view(i)
@@ -58,7 +109,7 @@ function saveDraft(){
 function save() {
   if (incomplete.value) return saveDraft()
   attempted.value=true
-  if (editing.value&&actor.value==='iqc') emit('save',{...record.value,time:stamp()})
+  if (editing.value&&mine.value) emit('save',record.value)
 }
 function beforeUnload(event) {
   if (dirty.value) { event.preventDefault(); event.returnValue=true }
@@ -66,10 +117,12 @@ function beforeUnload(event) {
 onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
 onUnmounted(()=>window.removeEventListener('beforeunload',beforeUnload))
 defineExpose({ view,canLeave })
+let reportY=0
 const preview=ref(false)
 function showPreview(open){
+  if(open)reportY=window.scrollY
   preview.value=open
-  window.scrollTo(0,0)
+  nextTick(()=>window.scrollTo(0,open?0:reportY))
 }
 const printReport=()=>window.print()
 </script>
@@ -77,28 +130,31 @@ const printReport=()=>window.print()
 <template>
   <div :class="{'print-preview':preview}">
   <div v-if="preview" class="preview-tools actions">
-    <b>A4 打印预览 · {{record.id}}</b>
+    <b>A4 整批报告 · {{batch.id}}</b>
     <ElButton @click="showPreview(false)">返回报告</ElButton>
     <ElButton type="primary" :icon="Printer" @click="printReport">打印 / 另存 PDF</ElButton>
   </div>
   <div class="screen">
     <div class="page-title report-title">
-      <h1>{{ batch.name }} · IQC 检验报告</h1>
+      <h1>{{batch.name}} · {{editing&&record.recheck?'追加复检记录':'IQC 检验报告'}}</h1>
+      <ElTag v-if="readOnly" type="info">只读报告</ElTag>
       <ElTag>{{ record.type }}{{editing ? (batch.draft?' · 草稿':' · 录入中') : ''}}</ElTag>
       <div v-if="editing" class="actions">
         <small v-if="batch.draft">{{dirty?'有未保存的修改 · ':''}}草稿保存于 {{batch.draft.savedAt}}</small>
         <ElButton :icon="Document" @click="saveDraft">保存草稿</ElButton>
       </div>
       <div v-else class="actions">
-        <InspectionActor/>
-        <ElButton :icon="Printer" @click="showPreview(true)">打印报告</ElButton>
-        <ElButton type="primary" v-if="actor==='iqc'" :icon="batch.draft?Document:Plus" @click="change(-1)">{{batch.draft?'继续复检草稿':'新增复检'}}</ElButton>
+        <InspectionActor v-if="!readOnly" in-report :before-change="canLeave"/>
+        <ElButton v-if="!embedded" :icon="Printer" @click="showPreview(true)">打印完整报告</ElButton>
+        <ElButton :type="batch.draft?'primary':'warning'" v-if="mine&&canRecheck" :icon="batch.draft?Document:Plus" @click="change(-1)">{{batch.draft?'继续复检草稿':recheckCause(batch)?'开始复检':'新增复检'}}</ElButton>
       </div>
     </div>
-    <div v-if="!editing" class="report-state">
-      <b>初检结论　{{batch.records[0].decision}}</b>
-      <span v-if="isException(record)">当前处置　{{state.status}}{{state.application?' · 采购复核中':''}}</span>
-      <span>未放行</span><span>检验员　{{record.inspector||'历史未记录'}}</span>
+    <div v-if="latest" class="report-state batch-summary">
+      <span>初检结论 <b :class="{danger:whole.first==='不合格'}">{{whole.first}}</b></span>
+      <span>最新结论 <b>{{latest.type}} · {{whole.latest}}</b></span>
+      <span>最近异常处置 <b>{{whole.result}}</b></span>
+      <b v-if="stage">{{stage}}</b><b v-if="whole.pending">采购复核中</b>
+      <b>{{whole.label}}</b><b>未放行</b>
     </div>
     <div class="history" v-if="batch.records.length">
       <span>检验记录</span>
@@ -106,61 +162,108 @@ const printReport=()=>window.print()
         {{ r.type }}　{{ r.decision }}
       </ElButton>
       <span v-if="editing">{{ record.type }} · {{batch.draft?'草稿':'新记录'}}</span>
-      <span v-else>{{ record.id }}　{{ record.time }}</span>
+      <span v-else>查看 {{record.type}} · {{record.id}}　检验员 {{inspector(record)}}　{{record.time}}</span>
     </div>
     <section class="meta">
       <div class="facts">
-        <span>来料批次 <b>{{ batch.id }}</b></span><span>料号 <b>{{ batch.code }}</b></span>
+        <span>主报告号 / 批次 <b>{{batch.id}}</b></span><span>料号 <b>{{ batch.code }}</b></span>
         <span>供应商 <b>{{ batch.supplier }}</b></span><span>数量 <b>{{ batch.qty }} 件</b></span>
         <span>来料日期 <b>{{ batch.date }}</b></span>
+        <span v-if="batch.createdAt">建立时间 <b>{{batch.createdAt}}</b></span>
+        <span v-if="batch.dueAt">初检截止 <b>{{batch.dueAt}}</b></span>
       </div>
       <ElForm v-if="editing" @submit.prevent>
         <ElFormItem label="检验依据" :error="attempted && !record.basis.trim()?'请填写检验依据':''">
           <ElInput v-model="record.basis" placeholder="图纸编号、版本或检验标准" clearable/>
-          <ElButton link type="primary" @click="record.basis=batch.drawing">填入演示图号</ElButton>
+          <ElButton size="small" @click="record.basis=measureBatch.drawing">填入演示图号</ElButton>
         </ElFormItem>
       </ElForm>
-      <div v-else>检验依据　<b>{{ record.basis }}</b></div>
+      <div v-else>检验依据　<b>{{ record.basis }}</b>　<ElTag v-if="record.templateVersion!=null" size="small" type="info">模板 {{versionText(record.templateVersion)}}</ElTag></div>
     </section>
-    <Measurements :key="record.id" :batch="batch" :report="record" :editing="editing" :attempted="attempted"/>
-    <section class="decision">
+    <PartAlerts v-if="!embedded" :batch="batch" :batches="batches"/>
+    <div v-if="editing&&comparison" class="report-state tools-recheck">
+      <b>{{record.recheck?.cause?record.recheck.cause+'后复检':'追加复检'}} · {{record.id}}</b>
+      <span>复检员　{{accounts[actor]}}　·　历次记录只读</span>
+    </div>
+    <Measurements :key="record.id" :batch="measureBatch" :report="record" :previous="comparison" :editing="editing" :attempted="attempted">
+      <template #sync><TemplateLink v-if="editing&&mine" :batch="batch" :record="record" @update="r=>draft=r"/></template>
+    </Measurements>
+    <VisualCheck :data="record.visual" :qty="batch.qty" :history="history" :round="record.type" :editing="editing" @append="record.visual=newVisual(batch.qty,!!comparison?.visual?.special)"/>
+    <section v-if="editing" class="decision">
       <div class="bar"><h2>系统判别</h2>
-        <strong :class="totals.over || totals.defects?'danger':totals.manualThread||totals.missing||!totals.count?'':'success'">{{ totals.text }}</strong>
-        <span>已录入 {{ totals.count-totals.missing }} / {{ totals.count }}</span>
+        <strong :class="totals.visualFailed||totals.over || totals.defects?'danger':totals.manualThread||totals.missing||!totals.count?'':'success'">{{totals.text}}</strong>
+        <span v-if="totals.count">已录入 {{ totals.count-totals.missing }} / {{ totals.count }}</span>
       </div>
-      <ElForm v-if="editing" label-width="108px" @submit.prevent="save">
+      <ElForm label-width="108px" @submit.prevent="save">
         <ElFormItem label="IQC 人工判定">
           <ElRadioGroup v-model="record.decision">
             <ElRadioButton v-for="v in ['合格','不合格']" :key="v" :value="v">{{ v }}</ElRadioButton>
           </ElRadioGroup>
-          <span v-if="record.decision==='不合格'" class="tip">提交后在本页自行处置，或提请工程和 QE 签核。</span>
+          <span v-if="record.decision==='不合格'" class="tip">可一并处置或送签，也可稍后处理。</span>
         </ElFormItem>
-        <ElFormItem :label="needReason?'合格原因':'判定说明'">
+        <ElFormItem v-if="record.decision==='不合格'" label="处置方式">
+          <ElRadioGroup :model-value="plan.type" @change="choosePlan">
+            <ElRadioButton value="later">稍后处置</ElRadioButton>
+            <ElRadioButton value="self">IQC 自主处置</ElRadioButton>
+            <ElRadioButton value="request">提交工程和 QE</ElRadioButton>
+          </ElRadioGroup>
+          <span v-if="plan.type==='request'" class="tip">工程、QE 分别签署，意见齐全后生效。</span>
+        </ElFormItem>
+        <template v-if="record.decision==='不合格'&&plan.type!=='later'">
+          <ElFormItem v-if="plan.type==='self'" label="本次处置">
+            <ElRadioGroup v-model="plan.result">
+              <ElRadioButton v-for="choice in selfResults" :key="choice" :value="choice">{{choice}}</ElRadioButton>
+            </ElRadioGroup>
+          </ElFormItem>
+          <ElFormItem v-if="plan.type==='request'" label="异常原因">
+            <ElInput v-model="plan.note" placeholder="选填，补充工程和 QE 需要关注的情况"/>
+          </ElFormItem>
+        </template>
+        <ElFormItem class="decision-note" :label="needReason?'合格原因':'判定说明'">
           <ElInput v-model="record.note" :placeholder="needReason?'必填，请说明超差仍判合格的原因':'选填，补充检验情况或复检原因'" type="textarea" :rows="2"/>
         </ElFormItem>
       </ElForm>
-      <template v-else>
-        <div class="verdict">IQC 人工判定　<ElTag :type="tone(record.decision)">{{ record.decision }}</ElTag>　{{ record.note }}</div>
-        <div class="verdict" v-if="record.engineering">历史工程补录　<ElTag :type="tone(record.engineering.result)">{{ record.engineering.result }}</ElTag>　{{ record.engineering.note }}　·　补录于 {{ record.engineering.time }}</div>
-
-      </template>
       <div class="save" v-if="editing">
         <small role="status" style="margin-right:auto">
           <b v-if="batch.draft&&!dirty" class="success">草稿已保存，可离开后继续检验。 </b>
+          <b v-if="record.visual?.decision==='不合格'&&record.decision==='合格'" class="danger">外观不合格，请复核本批结论。 </b>
           <template v-if="incomplete">{{incomplete}}，补齐后可正式提交。</template>
           <template v-else>已填写完整，请核对后正式提交。</template>
         </small>
         <ElButton :type="incomplete?'primary':'default'" @click="saveDraft">保存{{inspectionType}}草稿</ElButton>
-        <ElButton v-if="!incomplete" type="primary" @click="save">正式提交{{inspectionType}}</ElButton>
+        <ElButton v-if="!incomplete" type="primary" @click="save">{{submitTitle}}</ElButton>
       </div>
 
     </section>
-    <DispositionPanel v-if="!editing&&(isException(record)||canLabel||state.marked)" :key="record.id" :record="record" :can-label="canLabel" @act="input=>emit('act',record.id,input)"/>
+    <DispositionPanel ref="disposition" v-else :historical="!isLatest" :key="record.id" :record="record" :can-label="canLabel" :read-only="locked" @act="input=>emit('act',record.id,input)"/>
+    <WorkLog v-if="!editing" :batch="batch"/>
   </div>
-  <IqcPaper v-if="!editing" :batch="batch" :record="record"/>
+  <IqcPaper v-if="!editing&&!embedded" :batch="batch"/>
   </div>
 </template>
 
 <style scoped>
+.tools-recheck{justify-content:space-between}
+.screen .report-title{margin:5px 0 8px!important;gap:6px 12px}
+.screen .report-title .actions{flex-wrap:wrap}
+.screen .report-state{padding:8px 14px;margin:0 0 7px;gap:6px 22px;overflow-wrap:anywhere}
+.screen .history{margin-bottom:7px;gap:6px 10px}
+.screen section{margin-bottom:8px}
+.screen .meta{display:flex;align-items:center;gap:6px 22px;flex-wrap:wrap;padding:10px 14px;overflow-wrap:anywhere}
+.screen .facts{margin-bottom:0;gap:5px 20px;justify-content:flex-start}
+.screen .meta :deep(.el-form-item__content){flex-wrap:wrap;gap:5px}
+.screen .meta :deep(.el-input){width:min(330px,100%);margin:0}
+.screen .meta .el-form{flex:1 1 480px;min-width:0}
+.screen :deep(.measure .bar){padding:9px 14px}
+.screen .batch-summary{border-left:3px solid #377acf}
+.decision :deep(.el-form){display:flex;gap:0 8px;flex-wrap:wrap;padding:14px 18px}
+.decision :deep(.el-form-item){margin:4px 0;flex:1 1 450px}
+.decision :deep(.decision-note){flex-basis:100%}
+.decision :deep(.el-form-item__content){gap:6px;min-width:0}
+.decision :deep(.el-form-item__label){white-space:nowrap;min-width:124px!important;width:auto!important;flex-shrink:0;padding:0 16px 0 0;height:auto}
+.decision :deep(.el-form-item){min-width:0;align-items:flex-start}
+@media(max-width:1050px){.decision :deep(.el-form-item){display:block}.decision :deep(.el-form-item__label){justify-content:flex-start}}
+.report-title{row-gap:8px}
+.decision :deep(.el-form-item .tip){font-size:12px;margin:0}
 .report-state{display:flex;flex-wrap:wrap;gap:12px 30px;background:#eaf2fc;padding:12px 16px;margin-bottom:14px;color:#193d5c}
 </style>
