@@ -3,7 +3,7 @@ import { computed, ref, inject, nextTick, onMounted, onUnmounted } from 'vue'
 import {ElMessage,ElButton,ElForm,ElFormItem,ElInput,ElRadioButton,ElRadioGroup,ElTag} from 'element-plus'
 import {ElMessageBox} from './iqcDialog'
 import { Printer, Plus, Document } from '@element-plus/icons-vue'
-import { resumeReport, reportSummary, tone, pendingLabel, submissionIssue, recheckCause, last, canWork, newVisual } from './iqc'
+import { inspectionClosed, resumeReport, reportSummary, tone, pendingLabel, submissionIssue, recheckCause, last, canWork, newVisual } from './iqc'
 import {batchConclusion,inspector} from './iqcRounds'
 import IqcPaper from './IqcPaper.vue'
 import TemplateLink from './TemplateLink.vue'
@@ -21,8 +21,9 @@ const actor=inject(actorKey)
 const {versions}=inject(leadKey)
 const props=defineProps({ batch:Object,batches:{type:Array,default:()=>[]},target:String,readOnly:Boolean,embedded:Boolean })
 const emit=defineEmits(['save','save-draft','act'])
-const mine=computed(()=>!props.readOnly&&canWork(props.batch,actor.value))
-const index=ref(props.readOnly?Math.max(0,props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.records.length-1):props.target==='@recheck'?-1:props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.draft&&mine.value?-1:props.batch.records.length-1)
+const closed=computed(()=>inspectionClosed(props.batch))
+const mine=computed(()=>!props.readOnly&&!closed.value&&canWork(props.batch,actor.value))
+const index=ref((props.readOnly||closed.value)?Math.max(0,props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.records.length-1):props.target==='@recheck'?-1:props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.draft&&mine.value?-1:props.batch.records.length-1)
 const editing=computed(()=>index.value===-1)
 const draft=ref(resumeReport(props.batch))
 const record=computed(()=>editing.value ? draft.value : props.batch.records[index.value])
@@ -127,6 +128,7 @@ async function canLeave(){
 async function change(i) {
   if(i<0&&!mine.value)return
   if (i===index.value || !await canLeave()) return
+  if(i===-1&&!mine.value)return
   if (i===-1) draft.value=resumeReport(props.batch)
   view(i)
 }
@@ -204,7 +206,7 @@ const printReport=()=>window.print()
       <span>最新结论 <b>{{latest.type}} · {{whole.latest}}</b></span>
       <span>最近异常处置 <b>{{whole.result}}</b></span>
       <b v-if="stage">{{stage}}</b><b v-if="whole.pending">采购复核中</b>
-      <b>{{whole.label}}</b><b>未放行</b>
+      <b>{{whole.label}}</b><b v-if="closed" class="success">本批检验已完成</b><b>未放行</b>
     </div>
     <div v-if="quickLabel" ref="labelHost" class="label-priority"></div>
     <div class="history" v-if="batch.records.length">

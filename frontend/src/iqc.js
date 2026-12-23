@@ -30,6 +30,9 @@ export function recheckCause(batch){
   const state=progress(last(batch))
   return state.marked&&['加工','挑选'].includes(state.result)?state.result:''
 }
+export function inspectionClosed(batch){
+  return progress(last(batch)).marked&&!recheckCause(batch)
+}
 export function pendingLabel(batch){
   const record=last(batch)
   if(!record||batch.draft)return null
@@ -125,6 +128,7 @@ export function stageInspection(batches,active,record,asDraft,actor='iqc'){
     delete batch.seed
     next.unshift(batch)
   }
+  if(inspectionClosed(batch))throw Error('本批检验已完成，仅可查阅')
   if(!canWork(batch,actor))throw Error('请先接手该批次')
   if(!batch.records.length&&!batch.draft&&active.templateVersion!=null){
     batch.templateVersion=active.templateVersion
@@ -242,6 +246,7 @@ export function submissionIssue(batch,record){
   return null
 }
 export function prepareSubmission(batch,draft,time,actor){
+  if(inspectionClosed(batch))throw Error('本批检验已完成，仅可查阅')
   const record=clone(draft)
   if(record.id!==batch.id+'-'+(batch.records.length+1))throw Error('检验记录已更新，请核对当前批次')
   if(!canWork(batch,actor))throw Error('请使用本批经办人的 IQC 账号提交')
