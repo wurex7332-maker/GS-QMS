@@ -4,7 +4,7 @@ import {ElButton,ElMessage,ElTag} from 'element-plus'
 import {ElDialog} from './iqcDialog'
 import {leadKey} from './lead'
 import {actorKey} from './disposition'
-import {compareStandards,publish,syncForm,upgradedDraft,versionText} from './iqcTemplate'
+import {compareStandards,reviewProblem,publish,syncForm,upgradedDraft,versionText} from './iqcTemplate'
 import TemplateChanges from './TemplateChanges.vue'
 const props=defineProps({batch:Object,record:Object})
 const emit=defineEmits(['update'])
@@ -20,9 +20,17 @@ const diffs=computed(()=>{
  return compareStandards({name:props.batch.name,drawing:props.record.basis,standardPoints:props.record.points},
    {name:current.value.name,drawing:current.value.drawing,points:updated.value.points.filter(p=>!p.retained)})
 })
+const blocked=computed(()=>{
+  if(!pushing.value)return ''
+  const problem=reviewProblem(form.value,templates.value,diffs.value)
+  if(!problem)return ''
+  if(problem.target==='point')return problem.message.replace('请点击该行「编辑」','请返回报告点击对应检验项目')
+  return problem.message
+})
 watch(current,()=>{if(mode.value){mode.value='';ElMessage.warning('模板版本已变化，请重新核对')}})
 function confirm(){
  try{
+   if(blocked.value)return ElMessage.warning(blocked.value)
    if(pushing.value){
      if(newer.value)throw Error('请先核对最新版本')
      const next=publish(versions.value,form.value,actor.value)
@@ -53,10 +61,10 @@ function confirm(){
    <p v-if="updated.points.some(p=>p.retained)">已测且被移除、量纲或读数方式改变的项目会标为「本批保留」，不参与模板同步。</p>
   </template>
   <TemplateChanges :items="diffs"/>
-  <p v-if="pushing&&!diffs.length">当前检验标准与共用模板一致，请先修改检验点或检验依据。</p>
+  <p v-if="blocked" role="status" class="warning">{{blocked}}</p>
   <template #footer>
    <ElButton @click="mode=''">{{pushing?'取消':'继续沿用原版'}}</ElButton>
-   <ElButton type="primary" :disabled="pushing&&!diffs.length" @click="confirm">{{pushing?'确认同步并生效':'本批采用新版'}}</ElButton>
+   <ElButton type="primary" :disabled="!!blocked" @click="confirm">{{pushing?'确认同步并生效':'本批采用新版'}}</ElButton>
   </template>
  </ElDialog>
 </template>

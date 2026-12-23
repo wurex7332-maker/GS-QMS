@@ -23,12 +23,26 @@ const photos=computed(()=>records.value.flatMap(r=>{
  return Array.from({length:Math.ceil(list.length/2)},(_,i)=>({r,offset:i*2,images:list.slice(i*2,i*2+2)}))
 }))
 // 单行超长文字按同一组的续行排版，保留顺序与原样板列，避免整行超出 A4 可印范围。
+function textSegments(value,limit){
+ const result=[]
+ let part='',n=0,breaks=0
+ for(const c of value){
+   part+=c
+   n++
+   if(c==='\n'||c==='\r')breaks++
+   if(n>=limit||breaks>=12){
+     result.push(part)
+     part='';n=0;breaks=0
+   }
+ }
+ if(part||!result.length)result.push(part)
+ return result
+}
 function continuationRows(row){
  const parts=row.cells.map((v,i)=>{
    if(typeof v!=='string')return [v]
    const width=i<5?40:54
-   const chars=Array.from(v)
-   return Array.from({length:Math.max(1,Math.ceil(chars.length/width))},(_,n)=>chars.slice(n*width,(n+1)*width).join(''))
+   return textSegments(v,width)
  })
  return Array.from({length:Math.max(...parts.map(v=>v.length))},(_,i)=>{
    const cells=parts.map((v,k)=>v[i]??(k===0||k===4?v[0]:''))
@@ -62,7 +76,10 @@ const blocks=computed(()=>{
    const v=r.visual
    return {group:r.id,cells:[r.type,v.special?'特殊原料':v.recommended?'Ⅱ / 1.0 · '+v.code:'人工核对',v.recommended||'—',v.special?v.amount:v.actual,v.special?'—':v.defects,v.note||'—',by(r),v.decision]}
  })
- if(visual.length)parts.push({name:'外观检验记录',hint:'仅列实际检验轮次',headers:['轮次','抽样依据','推荐数','实检','不良数','外观记录','检验员','判定'],widths:[10,14,9,10,9,24,14,10],rows:visual})
+ if(visual.length)parts.push({name:'外观检验记录',hint:'仅列实际检验轮次',headers:['轮次','抽样依据','推荐数','实检','不良数','外观记录','检验员','判定'],widths:[10,14,9,10,9,24,14,10],rows:visual.flatMap(row=>
+   textSegments(row.cells[5],140).map((text,i)=>i===0?
+     {...row,cells:row.cells.map((v,k)=>k===5?text:v)}:
+     {group:row.group,continued:true,cells:[row.cells[0],'','','','',text,row.cells[6],row.cells[7]]}))})
  for(const r of records.value.filter(r=>r.sorting)){
    const s=r.sorting,m=sortingSummary(s,props.batch.qty)
    if(s.lines.length)parts.push({name:'挑选不良明细 · '+r.type,headers:['类别','关联检验点','描述','数量','备注'],widths:[15,21,28,10,26],
@@ -80,8 +97,7 @@ const blocks=computed(()=>{
  const lines=[]
  for(const r of records.value){
    for(const entry of roundNotes(r,first.value)){
-     const chunks=Array.from(entry)
-     for(let i=0;i<chunks.length;i+=160)lines.push({group:r.id,cells:[r.type,chunks.slice(i,i+160).join('')]})
+     for(const text of textSegments(entry,160))lines.push({group:r.id,cells:[r.type,text]})
    }
  }
  if(lines.length)parts.push({name:'判定说明与签署结果',note:true,headers:['轮次','说明、判定人及时间'],widths:[10,90],rows:lines})
