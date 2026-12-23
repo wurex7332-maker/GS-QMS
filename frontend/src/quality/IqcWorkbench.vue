@@ -39,6 +39,7 @@ watch(code,()=>{supplier.value=''})
 const duplicate=computed(()=>props.batches.find(b=>b.id.toLowerCase()===lot.value.trim().toLowerCase()))
 const validQty=computed(()=>/^\d+$/.test(qty.value.trim())&&Number.isSafeInteger(+qty.value)&&+qty.value>0)
 async function leaveReceipt(openDuplicate=false){
+  if(!dialog.value)return
   if(!await mayDiscard(code.value||lot.value||qty.value||supplier.value,'来料登记信息'))return
   if(openDuplicate&&duplicate.value)inspect(duplicate.value)
   else dialog.value=false

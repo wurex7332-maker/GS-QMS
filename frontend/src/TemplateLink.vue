@@ -50,7 +50,7 @@ function confirm(){
   <p v-if="pushing">保存后所有 IQC 新建检验立即使用新版。只同步检验标准，不带入实测数据、供应商或结论。{{batch.records.length?'复检未选项目保持原样。':''}}</p>
   <template v-else>
    <p>兼容项目保留原读数，新增项目留空。更新后重新核对判定，保存前原草稿不变。</p>
-   <p v-if="updated.points.some(p=>p.retained)">已测且被移除或量纲改变的项目会标为「本批保留」，不参与模板同步。</p>
+   <p v-if="updated.points.some(p=>p.retained)">已测且被移除、量纲或读数方式改变的项目会标为「本批保留」，不参与模板同步。</p>
   </template>
   <TemplateChanges :items="diffs"/>
   <p v-if="pushing&&!diffs.length">当前检验标准与共用模板一致。</p>
