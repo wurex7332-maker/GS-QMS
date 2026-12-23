@@ -65,3 +65,5 @@ npm.cmd --prefix .\frontend run dev
 ## IQC 试改与集成
 
 验收使用 [5173 工作台](http://127.0.0.1:5173/#/iqc/workbench)、[未完成台账](http://127.0.0.1:5173/#/iqc) 和 [历史查询](http://127.0.0.1:5173/#/iqc/reports)。保留 [5175 试改工作台](http://127.0.0.1:5175/#/iqc/workbench) 及原分支。两个地址各自保留浏览器数据，不自动迁移。见[集成计划](docs/development/开发任务总计划.md#iqc-试改成果集成)。
+
+本轮验收重点为已完成锁定、自选复检撤销及原报告回查。见[IQC R10 交付进度](docs/development/开发任务总计划.md#iqc-r10-交付进度)。取消录入保留上次草稿，撤销自选复检恢复待贴标。

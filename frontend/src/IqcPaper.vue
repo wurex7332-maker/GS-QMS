@@ -22,6 +22,33 @@ const photos=computed(()=>records.value.flatMap(r=>{
  const list=r.visual?.photos||[]
  return Array.from({length:Math.ceil(list.length/2)},(_,i)=>({r,offset:i*2,images:list.slice(i*2,i*2+2)}))
 }))
+// 单行超长文字按同一组的续行排版，保留顺序与原样板列，避免整行超出 A4 可印范围。
+function textSegments(value,limit){
+ const result=[]
+ let part='',n=0,breaks=0
+ for(const c of value){
+   part+=c
+   n++
+   if(c==='\n'||c==='\r')breaks++
+   if(n>=limit||breaks>=12){
+     result.push(part)
+     part='';n=0;breaks=0
+   }
+ }
+ if(part||!result.length)result.push(part)
+ return result
+}
+function continuationRows(row){
+ const parts=row.cells.map((v,i)=>{
+   if(typeof v!=='string')return [v]
+   const width=i<5?40:54
+   return textSegments(v,width)
+ })
+ return Array.from({length:Math.max(...parts.map(v=>v.length))},(_,i)=>{
+   const cells=parts.map((v,k)=>v[i]??(k===0||k===4?v[0]:''))
+   return {...row,cells,continued:i>0,thread:row.thread&&cells.slice(5,-2).map(threadPrintParts)}
+ })
+}
 const blocks=computed(()=>{
  const items=groupedPoints(records.value)
  const count=Math.max(5,...items.flatMap(g=>g.map(x=>x.point.values.length)))
@@ -43,13 +70,16 @@ const blocks=computed(()=>{
    }
    if(rows.length)parts.push({name:'原始检验与历次复检',hint:'* 超差或异常　— 未测　·　样板 '+(start+1)+' 至 '+(cols.at(-1)+1),
      headers:['点号','检验项目','检验要求','量具','轮次',...cols.map(i=>'样板 '+(i+1)),'判别','备注'],
-     widths:hasThread.value?[5,11,11,9,6,...cols.map(()=>42/cols.length),8,8]:hasGauge.value?[5,12,14,8,7,...cols.map(()=>38/cols.length),8,8]:[5,13,15,8,8,...cols.map(()=>33/cols.length),8,10],rows})
+     widths:hasThread.value?[5,11,11,9,6,...cols.map(()=>42/cols.length),8,8]:hasGauge.value?[5,12,14,8,7,...cols.map(()=>38/cols.length),8,8]:[5,13,15,8,8,...cols.map(()=>33/cols.length),8,10],rows:rows.flatMap(continuationRows)})
  }
  const visual=records.value.filter(r=>r.visual).map(r=>{
    const v=r.visual
    return {group:r.id,cells:[r.type,v.special?'特殊原料':v.recommended?'Ⅱ / 1.0 · '+v.code:'人工核对',v.recommended||'—',v.special?v.amount:v.actual,v.special?'—':v.defects,v.note||'—',by(r),v.decision]}
  })
- if(visual.length)parts.push({name:'外观检验记录',hint:'仅列实际检验轮次',headers:['轮次','抽样依据','推荐数','实检','不良数','外观记录','检验员','判定'],widths:[10,14,9,10,9,24,14,10],rows:visual})
+ if(visual.length)parts.push({name:'外观检验记录',hint:'仅列实际检验轮次',headers:['轮次','抽样依据','推荐数','实检','不良数','外观记录','检验员','判定'],widths:[10,14,9,10,9,24,14,10],rows:visual.flatMap(row=>
+   textSegments(row.cells[5],140).map((text,i)=>i===0?
+     {...row,cells:row.cells.map((v,k)=>k===5?text:v)}:
+     {group:row.group,continued:true,cells:[row.cells[0],'','','','',text,row.cells[6],row.cells[7]]}))})
  for(const r of records.value.filter(r=>r.sorting)){
    const s=r.sorting,m=sortingSummary(s,props.batch.qty)
    if(s.lines.length)parts.push({name:'挑选不良明细 · '+r.type,headers:['类别','关联检验点','描述','数量','备注'],widths:[15,21,28,10,26],
@@ -67,8 +97,7 @@ const blocks=computed(()=>{
  const lines=[]
  for(const r of records.value){
    for(const entry of roundNotes(r,first.value)){
-     const chunks=Array.from(entry)
-     for(let i=0;i<chunks.length;i+=160)lines.push({group:r.id,cells:[r.type,chunks.slice(i,i+160).join('')]})
+     for(const text of textSegments(entry,160))lines.push({group:r.id,cells:[r.type,text]})
    }
  }
  if(lines.length)parts.push({name:'判定说明与签署结果',note:true,headers:['轮次','说明、判定人及时间'],widths:[10,90],rows:lines})
@@ -147,8 +176,10 @@ onUnmounted(()=>window.removeEventListener('resize',paginate))
        <thead><tr><th v-for="s in part.headers" :key="s">{{s}}</th></tr></thead>
        <tbody><tr v-for="(row,n) in part.rows" :key="n">
         <td v-for="(v,k) in row.cells" :key="k" :class="{flag:!row.thread?.[k-5]&&(String(v).endsWith('*')||v==='不合格'||v==='未放行')}">
+          <span v-if="row.continued&&k===0">续 </span>
           <template v-if="row.thread?.[k-5]"><span v-for="(end,index) in row.thread[k-5]" :key="index" class="gauge-end">{{end}}</span></template>
           <template v-else-if="row.gauge&&k>=5&&k<row.cells.length-2"><span class="gauge-end" v-for="(part,index) in v.split(/(?<=[/／])/)" :key="index">{{part}}</span></template>
+          <template v-else-if="row.continued&&v===''"></template>
           <template v-else>{{v==null||v===''?'—':v}}</template>
         </td>
        </tr></tbody>

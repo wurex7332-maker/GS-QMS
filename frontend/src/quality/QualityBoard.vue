@@ -211,14 +211,14 @@ function pick(k){
             <ElButton size="small" @click="go('A',s.i)">查看单家<ElIcon><ArrowRight/></ElIcon></ElButton>
           </div>
           <div class="between">
-            <ElButton link @click="showLots(s,'n')">已定案　{{s.n}} 批</ElButton>
-            <ElButton link @click="showLots(s,'pending')">未定案　{{s.pending}} 批</ElButton>
+            <ElButton class="iqc-drill" size="small" @click="showLots(s,'n')">已定案　{{s.n}} 批</ElButton>
+            <ElButton class="iqc-drill" size="small" @click="showLots(s,'pending')">未定案　{{s.pending}} 批</ElButton>
           </div>
           <div class="rates">
-            <button v-for="(cat,j) in categories" :key="cat" class="rate-row" :class="{mainrate:!j}" @click="showLots(s,j)" :title="cat+'批次明细'">
+            <ElButton v-for="(cat,j) in categories" :key="cat" class="rate-row" :class="{mainrate:!j}" @click="showLots(s,j)" :title="cat+'批次明细'">
               <span>{{cat}}率</span><div class="rtrack"><div :style="{width:(s.n?s.counts[j]/s.n*(j?10000/barScale:100):0)+'%',background:j?colors[j]:s.color}"/></div>
               <small>{{s.counts[j]}} 批</small><span class="data">{{s.rates[j]}}</span>
-            </button>
+            </ElButton>
           </div>
           <div class="caption"><small>合格构成　正常 {{s.counts[0]-s.iqc}} 批 ＋ IQC 接受 {{s.iqc}} 批</small></div>
           <div class="between dimension-switch">
@@ -257,11 +257,11 @@ function pick(k){
             <b v-if="outside(selected)" class="red">{{selected>10?'+':'−'}}{{(Math.abs(selected-6)*point.step-4*point.step).toFixed(point.digits)}} mm</b>
           </div>
           <small>该读数件数 / 各家实测总数　·　占比</small>
-          <button v-for="g in groups" class="r" :class="{picked:g.i===focus}" :key="g.i" @click="focus=g.i">
+          <ElButton v-for="g in groups" class="r" :class="{picked:g.i===focus}" :key="g.i" @click="focus=g.i">
             <b><i class="dot" :style="{background:g.color}"/>{{g.name}}</b>
             <div class="track"><i :style="{background:g.color,width:(highShare?100*share(g)/highShare:0)+'%'}"/></div>
             <span v-if="!g.m">无数据</span><span v-else class="data">{{g.bins[selected]}} / {{format(g.m)}}　{{percent(g.bins[selected],g.m)}}</span>
-          </button>
+          </ElButton>
           <div class="x"><div class="between"><b>{{chosen.name}} · {{hits.length}} 件</b><ElButton v-if="hits.length" size="small" @click="showSamples()">查原始记录</ElButton><small v-else>该读数无样品</small></div>
             <small>点击折线选择读数，选择供应商查看对应样品。</small></div>
         </div>

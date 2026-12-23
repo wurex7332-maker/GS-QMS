@@ -10,18 +10,26 @@ const emit=defineEmits(['detail','desk'])
 const filters=()=>({text:'',supplier:'',dates:[],inspector:'',result:'',state:'全部报告'})
 const f=ref(filters()),selected=ref(null),page=ref(1)
 const lastRow=ref('')
-let y=0
+const listHost=ref(null)
+const tableScroll=()=>listHost.value?.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')
+const popup=()=>props.context&&listHost.value?.closest('.el-dialog__body')
+let y=0,x=0
 function view(batch){
-  y=window.scrollY
+  y=props.context?popup()?.scrollTop||0:window.scrollY
+  x=tableScroll()?.scrollLeft||0
   lastRow.value=batch.id
   selected.value=batch
   emit('detail',true)
-  if(!props.context)nextTick(()=>window.scrollTo(0,0))
+  nextTick(()=>props.context?popup()?.scrollTo(0,0):window.scrollTo(0,0))
 }
 function back(){
   selected.value=null
   emit('detail',false)
-  if(!props.context)nextTick(()=>window.scrollTo(0,y))
+  nextTick(()=>{
+    tableScroll()?.scrollTo(x,0)
+    if(props.context)popup()?.scrollTo(0,y)
+    else window.scrollTo(0,y)
+  })
 }
 const rows=computed(()=>props.batches.filter(b=>b.records.length&&(!props.context||b.code===props.context.code&&b.id!==props.context.id)).map(batch=>{
  const r=last(batch),first=batch.records[0]
@@ -49,7 +57,7 @@ watch(f,()=>page.value=1,{deep:true})
 </script>
 <template>
  <div class="history-reports">
-  <section v-show="!selected" class="ledger">
+  <section ref="listHost" v-show="!selected" class="ledger">
     <div class="filters">
       <ElDatePicker v-if="!context" type="daterange" v-model="f.dates" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="检验起日" end-placeholder="检验止日" style="max-width:260px"/>
       <ElInput v-model="f.text" :prefix-icon="Search" placeholder="批次、报告号、料号或品名" aria-label="搜索历史报告" clearable style="width:240px"/>

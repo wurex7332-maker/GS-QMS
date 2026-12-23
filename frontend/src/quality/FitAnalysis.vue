@@ -110,13 +110,13 @@ const differentNominal=computed(()=>{
             <div class="row"><span v-for="[id,name] in indicators" :key="id" :class="id">● {{name}}</span></div>
           </div>
           <div class="bars">
-            <button type="button" v-for="(bin,i) in stats.bins" :key="bin.delta" :aria-label="kindOf(bin.delta)+' '+inMM(bin.delta)+' mm，'+bin.n+' 组'"
+            <ElButton v-for="(bin,i) in stats.bins" :key="bin.delta" :aria-label="kindOf(bin.delta)+' '+inMM(bin.delta)+' mm，'+bin.n+' 组'"
               :title="inMM(bin.delta)+' mm · '+fmt(bin.n)+' 组 · '+percent(bin.n,stats.total,2)"
               :class="{selected:active===bin}" @click="selectDelta(bin.delta)">
               <small v-if="stats.bins.length<=10 || bin===active">{{fmt(bin.n)}}</small>
               <i :class="bin.delta===0?'zero':bin.delta>0?'gap':'interference'" :style="{height:Math.max(1,bin.n/max*74)+'%'}"></i>
               <span v-if="i%Math.ceil(stats.bins.length/11)===0">{{inMM(bin.delta)}}</span>
-            </button>
+            </ElButton>
           </div>
           <small class="note">每列为一个实际差值，高度按组合数比例绘制。选择柱形查看对应组合。</small>
         </div>
@@ -168,7 +168,9 @@ const differentNominal=computed(()=>{
 .bars button:hover,.bars button.selected{background:#e5effc}
 .bars button small{color:#17334b;font-weight:600;white-space:nowrap;margin-bottom:4px}
 .bars i{width:75%;max-width:60px;background:currentColor;border-radius:4px 4px 0 0}
-.bars span{position:absolute;top:calc(100% + 6px);font:13px Consolas;color:var(--dim)}
+.bars button.el-button{height:100%;margin:0;border-radius:0}
+.bars :deep(button.el-button>span){display:contents}
+.bars :deep(button.el-button>span>span){position:absolute;top:calc(100% + 6px);font:13px Consolas;color:var(--dim)}
 .note{margin:14px 20px}
 .chosen{display:grid;gap:8px;padding:17px}
 .chosen .sample-pair{text-align:left;background:#f2f7fc;cursor:pointer;border:none;padding:9px 14px;border-radius:6px;color:var(--text);font-size:14px}

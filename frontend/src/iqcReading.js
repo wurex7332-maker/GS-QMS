@@ -8,7 +8,7 @@ export const gaugeLegend='T 表示通，Z 表示止。通止组合读数按实�
 
 // 只规范识别副本，保留样板原文。通、止方向不由数值大小推断。
 export function gaugeReading(raw){
-  const text=String(raw??'').normalize('NFKC').trim().toUpperCase()
+  const text=String(raw??'').replace(/[０-９ＴＺｔｚ／．＋－]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xfee0)).trim().toUpperCase()
   if(!text)return {error:'请填写通端和止端'}
   const parts=text.split('/').map(s=>s.trim())
   const tips='请按 8.03Z/8.02T 填写'

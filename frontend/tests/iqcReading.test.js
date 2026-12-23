@@ -83,3 +83,8 @@ test('Excel 有尺寸限值的通止规仍是尺寸点，按量具推荐',()=>{
  assert.equal(recommendMode('千分尺'),'数值测量')
  assert.equal(p.values,undefined)
 })
+
+test('IQC-T37 组合输入不将上标误读为实际数值',()=>{
+ assert.ok(gaugeReading('8²T/9Z').error)
+ assert.equal(gaugeReading('８．０２Ｔ／８．０３Ｚ').go,'8.02')
+})
