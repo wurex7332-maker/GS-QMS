@@ -217,10 +217,12 @@ function cellState(p,v){
       <ElTableColumn label="量具" min-width="90" prop="tool"/>
       <ElTableColumn v-for="i in (templateOnly?0:sampleCount)" :key="i" :label="'样板 '+i" :min-width="wideSamples?155:102" align="center">
         <template #default="{row}">
-          <span v-if="row.prior" :class="{danger:abnormal(row,row.values[i-1])}">{{readingText(row,row.values[i-1])}}</span>
+          <ThreadReading v-if="row.kind==='螺纹'&&i<=row.values.length" :readonly="row.prior||!editing" :class="{missing:editing&&!row.prior&&attempted&&judge(row,row.values[i-1])==='空白'}"
+            :value="row.values[i-1]" @update:value="v=>{if(editing&&!row.prior)row.values[i-1]=v}"
+            :id="row.prior?'prior-'+row.sourceId+'-'+row.id+'-'+i:'sample-'+row.id+'-'+i"
+            :label="label(row,i)"/>
+          <span v-else-if="row.prior" :class="{danger:abnormal(row,row.values[i-1])}">{{readingText(row,row.values[i-1])}}</span>
           <span v-else-if="editing && validatePoint(row)" class="warning">—</span>
-          <ThreadReading v-else-if="editing&&row.kind==='螺纹'&&i<=row.values.length" v-model:value="row.values[i-1]"
-            :id="'sample-'+row.id+'-'+i" :label="label(row,i)"/>
           <ElAutocomplete v-else-if="editing && row.kind==='外观'&&i<=row.values.length" :id="'sample-'+row.id+'-'+i"
             :model-value="row.values[i-1]||''" @update:model-value="v=>row.values[i-1]=v"
             :class="cellState(row,row.values[i-1]??'')" :fetch-suggestions="appearanceOptions"
@@ -283,7 +285,7 @@ function cellState(p,v){
           <b>{{validatePoint(draft)||requirements(draft)}}</b>
         </ElFormItem>
       </template>
-      <ElFormItem v-else-if="draft.kind==='螺纹'" label="判定要求">逐件填写数字或文字，无需上下限，由 IQC 人工判定。</ElFormItem>
+      <ElFormItem v-else-if="draft.kind==='螺纹'" label="判定要求"><small>每个样板自由填写实际结果，无需上下限，由 IQC 人工判定。</small></ElFormItem>
       <ElFormItem v-else label="外观要求"><ElInput v-model="draft.spec" placeholder="选填"/></ElFormItem>
       <ElFormItem label="量具"><ToolPicker v-model="draft.tool" aria-label="检验点量具" placeholder="下拉选择或自定义输入（选填）"/></ElFormItem>
       <ElFormItem v-if="draft.kind==='尺寸'" label="读数方式">
