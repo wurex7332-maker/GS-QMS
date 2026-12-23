@@ -82,7 +82,7 @@ function locateBlocker(){
 onMounted(()=>{
   if(!authorization.value)return
   if(props.intent==='立即验证'&&!closed.value){
-    const row=outstanding.value.find(r=>isComplete(r.a)&&!r.a.result)||outstanding.value.find(r=>isComplete(r.a))
+    const row=outstanding.value.find(r=>isComplete(r.a)&&(!r.a.result||r.a.reviewMissing))||outstanding.value.find(r=>isComplete(r.a))
     if(row)openCheck(row)
   }
   if(props.intent==='执行复查'&&closed.value)begin('复查通过')

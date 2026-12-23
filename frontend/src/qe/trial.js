@@ -80,7 +80,7 @@ export function clearCause(actions){
   })
 }
 export function effective(a){
-  return isComplete(a)&&a.result==='有效控制'&&!!a.verifier&&!!a.evidence?.trim()
+  return !a.reviewMissing&&isComplete(a)&&a.result==='有效控制'&&!!a.verifier&&!!a.evidence?.trim()
 }
 export function actionResult(a){
   if(a.disposition)return a.disposition.type
@@ -96,7 +96,7 @@ export function actionResult(a){
 export function pendingState(i){
   const actions=activeActions(i)
   if(!actions.some(a=>a.plan?.trim()))return '待分析'
-  if(actions.some(a=>actionResult(a)==='待验证'))return '待验证'
+  if(actions.some(a=>actionResult(a)==='待验证'||(a.reviewMissing&&isComplete(a))))return '待验证'
   if(actions.some(a=>!isComplete(a)||a.result==='无效'))return '改善中'
   if(actions.some(a=>a.result==='暂时控制'))return '暂时控制'
   return clearCause(actions)?'待结案':'待分析'
@@ -116,21 +116,28 @@ export function restoreLegacy(p,i){
   const history=i.events.slice(Math.max(0,i.events.findLastIndex(e=>e.actionStart!=null||e.recurrence||e.occurrence)))
   for(const [n,a] of i.actions.entries()){
     a.actionId??=actionKey(i,n)
-    if(n<start||a.disposition||a.result!=='有效控制'||a.evidence?.trim()||i.events.at(-1).status==='已结案')continue
+    if(n<start||a.disposition||a.result!=='有效控制'||i.events.at(-1).status==='已结案')continue
     const matches=b=>b&&!needsReview(a,b)&&b.owner===a.owner
-    const unique=i.actions.slice(start).filter(matches).length===1
-    const e=history.findLast(e=>{
-      if(!['验证','措施'].includes(e.kind))return false
-      const key=e.actionId||e.action?.actionId
+    // 措施中即使已有依据，也必须有本次发生中同一措施的签核记录。
+    // 备注、补图和调期不会产生新签核。无稳定编号时只能采用唯一的原措施快照。
+    const e=history.findLast(event=>{
+      if(event.kind!=='验证')return false
+      const key=event.actionId||event.action?.actionId
       if(key)return key===a.actionId
-      if(Number.isInteger(e.actionIndex))return e.actionIndex===n
-      return matches(e.action)
+      if(Number.isInteger(event.actionIndex))return event.actionIndex===n
+      return matches(event.action)
     })
-    const known=e?.actionId||e?.action?.actionId||Number.isInteger(e?.actionIndex)
+    const key=e?.actionId||e?.action?.actionId
+    const indexed=Number.isInteger(e?.actionIndex)
+    const unique=key?i.actions.filter(x=>x.actionId===key).length===1:
+      indexed||i.actions.slice(start).filter(matches).length===1
     const prefix=a.plan+' · 有效控制 · '
     const proof=e?.action?.evidence?.trim()||(e?.detail?.startsWith(prefix)?e.detail.slice(prefix.length).trim():'')
-    if((known||unique)&&e?.kind==='验证'&&e.control==='有效控制'&&e.verified&&
-       [p.lead,...p.assist||[]].includes(e.verified)&&a.verifier===e.verified&&matches(e.action)&&proof){
+    if(unique&&e?.control==='有效控制'&&e.verified&&[p.lead,...p.assist||[]].includes(e.verified)&&
+       e.action&&!needsReview(a,e.action)&&(!indexed||e.actionIndex===n)&&
+       (!e.action.actionId||e.action.actionId===a.actionId)&&(!e.action.result||e.action.result===e.control)&&
+       [a.verifier,e.action.verifier||e.verified,e.author||e.verified].every(v=>v===e.verified)&&
+       proof&&(!a.evidence?.trim()||a.evidence.trim()===proof)){
       a.evidence=proof
       delete a.reviewMissing
     }else a.reviewMissing=true
