@@ -7,6 +7,7 @@ import 'element-plus/es/components/date-picker/style/css'
 import 'element-plus/es/components/pagination/style/css'
 import 'element-plus/es/components/empty/style/css'
 import {stages,dates,replay,atStage,tally,ratio} from './projects'
+import {ownerHistory} from '../qe/timeliness.js'
 import TimelinessBoard from '../qe/TimelinessBoard.vue'
 import {db,commit} from '../qe/store'
 import {lanes} from '../qe/trial.js'
@@ -59,6 +60,7 @@ function selectGroup(value){
   filters.value.group=name
 }
 function options(k){
+  if(k==='owner')return ownerHistory(projects.value.flatMap(p=>p.issues))
   if(k==='stage') return [...new Set(projects.value.flatMap(p=>phases(p).slice(0,p.stage+1)))]
   if(k==='model')return [...new Set(projects.value.flatMap(p=>p.models))]
   if(k==='status')return ['待分析','改善中','待验证','暂时控制','待结案','已结案']
@@ -141,7 +143,7 @@ watch(rows, list=>{
   <div class="qe" :class="{'timely-view':timely}">
     <div class="qe-head">
       <div class="inline"><ElButton size="small" @click="returnDesk">‹ 返回工作台</ElButton>
-      <h1>QE 项目问题看板</h1><ElTag v-if="trial" type="warning" effect="dark">QE 试改版 · S04-T13</ElTag></div>
+      <h1>QE 项目问题看板</h1><ElTag v-if="trial" type="warning" effect="dark">QE 试改版 · QE-R9</ElTag></div>
       <div class="view-tabs" aria-label="项目问题看板视图">
         <ElButton v-for="[v,label] in [['list','项目进度对比'],['phase','阶段分析'],['timeliness','结案及时率']]" :key="v"
           text :class="{current:timely?v==='timeliness':mode===v}" :aria-pressed="timely?v==='timeliness':mode===v" @click="tab(v)">{{label}}</ElButton>

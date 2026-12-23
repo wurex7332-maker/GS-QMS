@@ -4,7 +4,7 @@ import {ElButton,ElTable,ElTableColumn,ElSelect,ElOption,ElTag,ElIcon,ElDatePick
 import {DataAnalysis,RefreshRight,Tickets,Calendar,SetUp,EditPen,ArrowRight,Filter,Warning,InfoFilled,Search} from '@element-plus/icons-vue'
 import {projectLabel} from './model.js'
 import {localDay} from './trial.js'
-import {compareProjects,days,verdict} from './timeliness.js'
+import {compareProjects,days,verdict,ownerHistory} from './timeliness.js'
 import {exampleProjects} from './timeExample.js'
 const props=defineProps({projects:Array,visible:Boolean})
 const preview=ref(false),sample=exampleProjects()
@@ -40,10 +40,11 @@ const extraFields=[['engineer','项目工程师'],['stage','阶段'],['model','�
 const hasExtra=computed(()=>cutoff.value||extraFields.some(([k])=>filters.value[k]))
 const choices=computed(()=>{
   const list=projects.value,issues=list.flatMap(p=>p.issues)
+  const facts=issues.flatMap(i=>[i,...i.events.flatMap(e=>[e.before,e.snapshot].filter(Boolean))])
   const values={lead:list.flatMap(p=>[p.lead,...p.assist||[]]),stage:list.flatMap(p=>p.phases.slice(0,p.stage+1)),
-    model:issues.flatMap(i=>i.models),owner:issues.flatMap(i=>[i.owner,...i.actions.map(a=>a.owner)]),
-    status:issues.flatMap(i=>i.events.map(e=>e.status))}
-  return Object.fromEntries([...mainFields,...extraFields].map(([key])=>[key,[...new Set((values[key]||(['group','engineer'].includes(key)?list:issues).map(o=>o[key])).filter(Boolean))]]))
+    model:facts.flatMap(i=>i.models||[]),owner:ownerHistory(issues),
+    status:[...new Set(['待分析','改善中','待验证','暂时控制','待结案','已结案',...issues.flatMap(i=>i.events.map(e=>e.status))])]}
+  return Object.fromEntries([...mainFields,...extraFields].map(([key])=>[key,[...new Set((values[key]||(['group','engineer'].includes(key)?list:facts).map(o=>o[key])).filter(Boolean))]]))
 })
 function reset(){
   filters.value={};period.value='month';month.value=limit.value.slice(0,7);range.value=null;cutoff.value=''
@@ -75,8 +76,9 @@ const metric=computed(()=>{
   const value=group[key]
   return Array.isArray(value)?{rows:value}:value
 })
-const categories={first:'首次结案',repeat:'复发结案',overall:'综合结案',original:'原计划结案',adjusted:'调整后结案',improvement:'改善措施',coverage:'计划填写',overdue:'逾期未结',closedLate:'延期结案',today:'今日到期',unknown:'待核对',incomplete:'计划不完整'}
+const categories={first:'首次结案',repeat:'复发结案',overall:'综合结案',original:'原计划结案',adjusted:'调整后结案',improvement:'改善措施',coverage:'计划填写',overdue:'逾期未结',closedLate:'延期结案',today:'今日到期',reviewMeasures:'改善待核对',unknown:'结案待核对',incomplete:'计划不完整'}
 const title=computed(()=>categories[mode.value]||('逾期 '+selected.value.ages[Number(mode.value.slice(4))]?.name))
+const measureMode=computed(()=>mode.value==='improvement'||mode.value==='reviewMeasures')
 const coverage=computed(()=>mode.value==='coverage'||mode.value==='incomplete')
 function passes(r){
   if(coverage.value)return r.complete
@@ -92,6 +94,7 @@ const short=d=>d?(d.slice(0,4)===cut.value.slice(0,4)?d.slice(5):d):'—'
 function judgment(r,key){
   if(r.measure){
     const m=r.measure
+    if(m.warning)return '待核对'
     if(!m[key])return '计划不完整'
     if(!m.finished)return m[key]>cut.value?'未到期':m[key]===cut.value?'今日到期':'逾期 '+days(cut.value,m[key])+' 天'
     return m.finished<=m[key]?'按期改善':'延期 '+days(m.finished,m[key])+' 天'
@@ -202,7 +205,7 @@ defineExpose({showRules:()=>rules.value=true})
     <section class="time-panel detail-panel" aria-live="polite">
       <div class="line panel-title">
         <h2>{{selected.label||'全部项目'}} · {{title}}明细</h2>
-        <small>{{shown.length}} {{mode==='improvement'?'条措施':coverage?'个问题':'轮'}}</small>
+        <small>{{shown.length}} {{measureMode?'条措施':coverage?'个问题':'轮'}}</small>
         <small v-if="mode==='repeat'&&selected.repeat.total" class="recap">原计划 {{counts(selected.originalRepeat)}} · 调整后 {{counts(selected.adjustedRepeat)}}</small>
         <div class="line push">
           <ElInput v-model="search" clearable :prefix-icon="Search" size="small" style="width:155px" placeholder="编号、问题或人员"/>
@@ -215,13 +218,16 @@ defineExpose({showRules:()=>rules.value=true})
       </div>
       <ElTable ref="details" :data="shown" max-height="221" scrollbar-always-on empty-text="此范围没有匹配记录" class="detail-table">
         <ElTableColumn fixed label="编号" width="105"><template #default="{row}">{{row.project}} · {{row.serial}}</template></ElTableColumn>
-        <ElTableColumn :label="mode==='improvement'?'改善措施':'问题点说明'" min-width="135"><template #default="{row}">
+        <ElTableColumn :label="measureMode?'改善措施':'问题点说明'" min-width="135"><template #default="{row}">
           {{row.measure?row.measure.plan||'待补措施':row.title}}<small class="line2">{{row.measure?'措施 '+row.measure.n:row.repeat?'复发':'首次'}} · {{row.measure?.owner||row.owner||'待指定'}}</small>
         </template></ElTableColumn>
         <ElTableColumn label="原预计完成" width="97"><template #default="{row}">{{short((row.measure||row).original)}}</template></ElTableColumn>
         <ElTableColumn label="调整后预计" width="97"><template #default="{row}">{{short((row.measure||row).adjusted)}}</template></ElTableColumn>
-        <ElTableColumn :label="mode==='improvement'?'实际完成':'实际结案'" width="96"><template #default="{row}">{{short(row.measure?row.measure.finished:row.actual)}}</template></ElTableColumn>
+        <ElTableColumn :label="measureMode?'实际完成':'实际结案'" width="96"><template #default="{row}">{{short(row.measure?(row.measure.warning?row.measure.recordedFinish:row.measure.finished):row.actual)}}</template></ElTableColumn>
         <ElTableColumn v-if="coverage" label="计划填写" width="108"><template #default="{row}"><ElTag :type="row.complete?'success':'warning'" size="small">{{row.complete?'已完整':'待补日期'}}</ElTag></template></ElTableColumn>
+        <ElTableColumn v-else-if="mode==='reviewMeasures'" label="待核对原因" min-width="195">
+          <template #default="{row}">{{row.measure.warning}}</template>
+        </ElTableColumn>
         <template v-else>
           <ElTableColumn v-for="k in ['original','adjusted']" :key="k" :label="k==='original'?'原计划判定':'调整后判定'" width="107">
             <template #default="{row}"><ElTag size="small" :type="tone(judgment(row,k))">{{judgment(row,k)}}</ElTag></template>
@@ -241,7 +247,8 @@ defineExpose({showRules:()=>rules.value=true})
   <div class="line explanation"><ElIcon><InfoFilled/></ElIcon>
     <span>{{preview?'图稿示例 · 独立模拟数据':'本机台账'}}　截至 {{cut}}　按预计完成日期归期。改善按措施统计，填写率按有效问题统计。</span>
     <ElButton size="small" type="warning" plain @click="choose('incomplete')">计划不完整 {{summary.incomplete.length}}</ElButton>
-    <ElButton v-if="summary.unknown.length" size="small" @click="choose('unknown')">待核对 {{summary.unknown.length}}</ElButton>
+    <ElButton v-if="summary.unknown.length" size="small" @click="choose('unknown')">结案待核对 {{summary.unknown.length}} 轮</ElButton>
+    <ElButton v-if="summary.reviewMeasures.length" size="small" type="warning" @click="choose('reviewMeasures')">改善待核对 {{summary.reviewMeasures.length}} 条</ElButton>
   </div>
   <ElDialog :model-value="!!record" class="qe-movable time-history" width="min(925px,95vw)" top="6vh" destroy-on-close @close="record=null" :title="record?record.project+' · '+record.serial+'　'+record.title:'结案履历'">
     <template v-if="record">
@@ -252,16 +259,20 @@ defineExpose({showRules:()=>rules.value=true})
           <span v-if="['original','adjusted'].includes(key)">{{verdict(record,key,cut)}}</span>
         </div>
       </div>
+      <p v-if="record.warning" class="bad">待核对 · {{record.warning}}，本轮未计入结案及时率。</p>
       <h3>取期依据</h3>
+      <p v-if="record.active.some(m=>m.warning)">待核对措施暂不计入改善及时率的分子和分母，正常措施仍独立统计。</p>
       <p>在用措施取最晚日期。{{record.complete?'': '尚未填写完整，未纳入结案及时率。'}}{{record.wait!=null?'等待验证 '+record.wait+' 天。':''}}</p>
       <ElTable :data="record.all" border empty-text="未记录改善措施">
         <ElTableColumn prop="n" label="序号" width="60"/>
-        <ElTableColumn prop="plan" label="改善措施" min-width="158"/>
+        <ElTableColumn label="改善措施" min-width="158"><template #default="{row}">
+          {{row.plan||'—'}}<small v-if="row.cause" class="line2">原因 · {{row.cause}}</small>
+        </template></ElTableColumn>
         <ElTableColumn prop="owner" label="负责人" width="88"/>
         <ElTableColumn v-for="[k,label] in [['original','原预计完成'],['adjusted','调整后预计'],['finished','实际完成']]" :key="k" :label="label" width="115">
-          <template #default="{row}">{{row[k]||'—'}}</template>
+          <template #default="{row}">{{(k==='finished'&&row.warning?row.recordedFinish:row[k])||'—'}}</template>
         </ElTableColumn>
-        <ElTableColumn label="统计状态" width="130"><template #default="{row}">{{row.excluded?.type||(!row.adjusted?'缺日期':row.adjusted===record.adjusted?'在用 · 最晚':'在用')}}</template></ElTableColumn>
+        <ElTableColumn label="统计状态" width="130"><template #default="{row}">{{row.excluded?.type||row.warning||(!row.adjusted?'缺日期':row.adjusted===record.adjusted?'在用 · 最晚':'在用')}}</template></ElTableColumn>
       </ElTable>
       <h3>日期变更</h3>
       <p v-if="!notes(record).length">本轮无可追溯的日期变更。</p>

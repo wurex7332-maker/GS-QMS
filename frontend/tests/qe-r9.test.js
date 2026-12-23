@@ -4,6 +4,7 @@ import {seed,follow,register,saveVerification,closureBlock,today} from '../src/q
 import {issueState,activeActions} from '../src/qe/trial.js'
 import {ledgerRow,occurrenceRows,previewRows,insertRows,ledgerColumns,ledgerTable} from '../src/qe/ledger.js'
 import {startEdit,saveInline,filterRows} from '../src/qe/inline.js'
+import {issueRounds,compareProjects,verdict} from '../src/qe/timeliness.js'
 import {atStage} from '../src/quality/projects.js'
 import * as trial from '../src/qe/trial.js'
 import {makeBook} from '../src/qe/workbook.js'
@@ -27,6 +28,26 @@ test('CR01 实际完成不允许未来日期，存量也须拦截，预计可在
   i.actions[0].finished=future
   assert.throws(()=>verify(),/实际完成日期/)
   assert.match(closureBlock(i),/实际完成日期/)
+})
+test('CR02 同内容措施调期后取消另一条，关联仍唯一',()=>{
+  const {p,i,act,cancel}=setup()
+  act({due:'2026-12-10'});act({due:'2026-12-20'})
+  act({due:'2026-12-20'},0);cancel(1)
+  const r=issueRounds(p,i)[0]
+  assert.equal(r.original,'2026-12-10')
+  assert.equal(r.adjusted,'2026-12-20')
+  assert.ok(i.actions[0].actionId)
+  assert.notEqual(i.actions[0].actionId,i.actions[1].actionId)
+  assert.equal(i.events[1].actionId,i.events[3].actionId)
+  assert.equal(i.events.at(-1).actionId,i.actions[1].actionId)
+})
+test('CR03 复发后保留首次等级、标题和截止日归属',()=>{
+  const {p,i,act,verify,edit}=setup()
+  act({finished:'2026-01-01'});verify(0,true)
+  i.events.forEach(e=>e.date='2026-01-02')
+  edit({title:'复发',grade:'C',cause:'再发',plan:'再校正'},true)
+  assert.deepEqual(issueRounds(p,i).map(r=>[r.title,r.grade]),[['首轮','A'],['复发','C']])
+  assert.equal(issueRounds(p,i,'2026-01-03')[0].grade,'A')
 })
 test('CR05 取消后责任和工程新增权均回到在用措施',()=>{
   const {p,i,act,cancel}=setup()
@@ -55,6 +76,7 @@ test('CR07 导入状态、看板、旧阶段一致，未来完成日跳过',()=>
   assert.match(results[1].reason,/实际完成日期/)
   insertRows(p,results,u)
   const i=p.issues.at(-1)
+  assert.equal(issueRounds(p,i)[0].status,'待验证')
   assert.equal(atStage(p,1).list.at(-1).event.status,'待验证')
   assert.equal(i.actions[0].verifier,'')
 })
@@ -78,9 +100,44 @@ test('CR09 旧版只沿用可确定归属的同次有效验证',()=>{
   trial.restoreLegacy(p,i)
   assert.equal(closureBlock(i),'')
   assert.equal(a.evidence,'复测合格')
+  assert.equal(issueRounds(p,i)[0].status,'待结案')
   old.actions.push({...old.actions[0]})
   trial.restoreLegacy(p,old)
   assert.match(closureBlock(old),/核对/)
+})
+test('CR02 按历史截止日逆推多次行内调期，不混入后续验证',()=>{
+  const {p,i,act,edit,verify}=setup()
+  act({due:'2026-01-11',finished:'2026-01-01'})
+  edit({due:'2026-01-13'});edit({due:'2026-01-16'});verify()
+  i.events.forEach((e,n)=>e.date='2026-01-0'+(n+1))
+  const r=issueRounds(p,i,'2026-01-02')[0]
+  assert.equal(r.adjusted,'2026-01-11')
+  assert.equal(issueRounds(p,i,'2026-01-04')[0].active[0].evidence,'')
+})
+test('CR02 旧记录调期重名不能随意指定原措施',()=>{
+  const {p,i,act,cancel}=setup()
+  act({due:'2026-12-10'});act({due:'2026-12-20'})
+  act({due:'2026-12-20'},0);cancel(1)
+  for(const e of i.events){
+    delete e.actionIndex;delete e.actionId
+    if(e.action)delete e.action.actionId
+  }
+  assert.equal(issueRounds(p,i)[0].ambiguous,true)
+})
+test('CR01 旧结案实际完成晚于签核，保留结案但待核对',()=>{
+  const {p,i,act,verify}=setup()
+  act();verify(0,true)
+  i.actions[0].finished=future
+  assert.equal(issueRounds(p,i)[0].ambiguous,true)
+  assert.equal(issueState(i),'已结案')
+})
+test('CR03 跨阶段调整责任类别及等级保留原阶段',()=>{
+  const {p,i,act,edit}=setup()
+  p.stage=0;i.events[0].stage=0;i.resp='设计'
+  act();p.stage=1
+  edit({grade:'C',resp:'模具'})
+  assert.equal(atStage(p,0,{grade:'A'}).list.length,1)
+  assert.equal(atStage(p,1,{grade:'C'}).list.length,1)
 })
 test('CR09 无法确定签核人不可沿用旧验证，重复加载不恢复已失效的结论',()=>{
   const {i,p,act,verify,edit}=setup()
@@ -149,4 +206,56 @@ test('CR09 旧签核补证后保留备注与调期，已结案历史不撤销',(
   e.verified='旧人员'
   trial.restoreLegacy(p,i)
   assert.equal(issueState(i),'已结案')
+})
+
+test('S04-13 异常措施单列，正常同组措施保留，两种计划分母均剔除异常',()=>{
+  const {p,i,act,verify,u}=setup()
+  act({due:'2026-01-20',finished:'2026-01-14'})
+  act({due:'2026-01-20',finished:'2026-01-16',owner:'张帆'})
+  verify(0);verify(1)
+  follow(p,i,u,{kind:'结案',detail:'旧记录'})
+  i.events.forEach(e=>e.date='2026-01-15')
+  const options={start:'2026-01-01',end:'2026-01-31',cut:'2026-01-21'}
+  for(const basis of ['original','adjusted']){
+    const s=compareProjects([p],{...options,basis}).summary
+    assert.equal(s.overall.total,0)
+    assert.equal(s.improvement.count,1)
+    assert.equal(s.improvement.total,1)
+    assert.equal(s.reviewMeasures.length,1)
+    assert.equal(s.reviewMeasures[0].measure.n,2)
+    assert.match(s.reviewMeasures[0].measure.warning,/晚于结案/)
+    const only=compareProjects([p],{...options,basis,filters:{owner:'张帆'}}).summary
+    assert.equal(only.improvement.rate,'—')
+    assert.equal(only.reviewMeasures.length,1)
+  }
+})
+test('S04-13 存量未来实际日期与截止日后正常完成分开处理',()=>{
+  const {p,i,act}=setup()
+  act({due:'2026-01-10',finished:'2026-01-13'})
+  i.events.forEach(e=>e.date='2026-01-01')
+  const before={start:'2026-01-01',end:'2026-01-31',cut:'2026-01-12'}
+  const normal=compareProjects([p],before).summary
+  assert.equal(normal.improvement.total,1)
+  assert.equal(normal.improvement.count,0)
+  assert.equal(normal.unknown.length,0)
+  i.actions[0].finished=future
+  const s=compareProjects([p],{...before,cut:today()}).summary
+  assert.equal(s.unknown.length,1)
+  assert.equal(s.reviewMeasures.length,1)
+  assert.equal(s.improvement.total,0)
+  assert.match(s.reviewMeasures[0].measure.warning,/晚于今天/)
+})
+test('S04-13 原期延期 5 天、调期提前 5 天，复发后可按旧等级与原负责人回查',()=>{
+  const {p,i,act,verify,cancel,edit}=setup()
+  const due='2026-01-20',finished='2026-01-14',owner='原负责人'
+  act({owner,due:'2026-01-10',finished});act({owner,due,finished})
+  act({owner,due,finished},0);cancel(1);verify(0,true)
+  i.events.forEach((e,n)=>e.date='2026-01-'+['01','02','03','05','06','14','15'][n])
+  i.actions[1].disposition.date='2026-01-06'
+  edit({cause:'新原因',grade:'C',owner:'现负责人'},true)
+  const opts={start:'2026-01-01',end:'2026-01-31',cut:today(),filters:{owner,grade:'A'}}
+  const s=compareProjects([p],opts).summary
+  assert.equal(s.overall.total,1)
+  assert.equal(verdict(s.overall.rows[0],'original',opts.cut),'延期 5 天')
+  assert.equal(verdict(s.overall.rows[0],'adjusted',opts.cut),'提前 5 天')
 })

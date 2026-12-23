@@ -9,7 +9,7 @@ const titles=['摇臂松动','线轮干涉','手把转动异响','线壳定位�
 const dueDate=d=>'2026-12-'+String(d).padStart(2,'0')
 export function exampleProjects(){
   return profiles.map(([code,name,phase,owner,first,size,measureCount,repeat,open,shift,slow],index)=>{
-    const p={code,name,lead:'林悦',assist:[],models:[code+'-100'],group:'工程'+['一','二','三','一'][index]+'组',
+    const p={code,name,exampleDay:'2026-12-31',lead:'林悦',assist:[],models:[code+'-100'],group:'工程'+['一','二','三','一'][index]+'组',
       engineer:owner,phases:['FOT',phase],stage:1,issues:[]}
     let extra=measureCount-first-repeat.length
     for(let n=1;n<=size;n++){
@@ -33,11 +33,13 @@ export function exampleProjects(){
         i.events.push(record)
         const closed=!!(n<=first&&!open[id])
         const end=special?22:late?day+3:day
+        // RS-005 的延期发生在先到期的夹具措施，整项在 9 日结案前已完成。
+        const lateFixture=code==='RS'&&id==='5'
         const finished=n>first||code==='RX'&&n===3?'':special?dueDate(20):code==='P0001'&&n===4?dueDate(24):
-          !closed?dueDate(n===6?day:day-1):dueDate(slow.includes(id)?day+1:day-1)
+          !closed?dueDate(n===6?day:day-1):dueDate(slow.includes(id)&&!lateFixture?day+1:day-1)
         if(n<=first&&extra>0&&!reopened){
           const when=code==='P0001'&&n===4?16:day-2
-          const secondary={plan:'校正定位夹具',owner,due:dueDate(when),finished:dueDate(when-1)}
+          const secondary={plan:'校正定位夹具',owner,due:dueDate(when),finished:dueDate(lateFixture?when+1:when-1)}
           i.actions.push(secondary)
           i.events.push({...record,kind:'措施',detail:secondary.plan,action:secondary,actionIndex:i.actions.length-1})
           extra--
