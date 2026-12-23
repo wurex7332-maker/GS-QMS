@@ -1,15 +1,17 @@
 import {projectLabel,today} from './model.js'
 
 // 横向栏位过多时分组，每组都保留问题编号和描述。
-export function columnGroups(widths){
-  const groups=[[0,1]]
-  let used=widths[0]+widths[1]
-  widths.slice(2).forEach((w,n)=>{
+export function columnGroups(widths,fixed=2){
+  const head=Array.from({length:fixed},(_,n)=>n)
+  const groups=[[...head]]
+  const base=widths.slice(0,fixed).reduce((a,b)=>a+b,0)
+  let used=base
+  widths.slice(fixed).forEach((w,n)=>{
     if(used+w>190){
-      groups.push([0,1])
-      used=widths[0]+widths[1]
+      groups.push([...head])
+      used=base
     }
-    groups.at(-1).push(n+2)
+    groups.at(-1).push(n+fixed)
     used+=w
   })
   return groups
@@ -36,7 +38,7 @@ export function printLedger(p,table){
     td:first-child{text-align:center}
   `
   doc.head.append(css)
-  const groups=columnGroups(table.widths)
+  const groups=columnGroups(table.widths,table.titles[2]==='措施序号'?3:2)
   for(const [index,cols] of groups.entries()){
     const grid=doc.createElement('table')
     const widths=doc.createElement('colgroup')
@@ -66,7 +68,7 @@ export function printLedger(p,table){
       const count=Math.max(...parts.map(a=>a.length))
       for(let n=0;n<count;n++){
         const line=body.insertRow()
-        parts.forEach((v,j)=>{line.insertCell().textContent=j===0?v[0]+(n?' 续':''):v[n]||''})
+        parts.forEach((v,j)=>{line.insertCell().textContent=j===0?v[0]+(n?' 续':''):table.titles[cols[j]]==='措施序号'?v[0]:v[n]||''})
       }
     }
     doc.body.append(grid)

@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
-    "build": "vite build"
+    "build": "vite build",
+    "test:p0": "node --test tests/qe-r9.test.js tests/qe-r5.test.js tests/qe-timeliness.test.js",
+    "test:p1": "node --test --test-concurrency=1 integration/*.test.js"
   },
   "dependencies": {
     "@e965/xlsx": "0.20.3",
@@ -15,6 +17,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.1.2",
+    "playwright": "1.56.1",
     "vite": "8.4.4"
   }
 }

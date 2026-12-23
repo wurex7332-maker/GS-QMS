@@ -2,7 +2,7 @@
 import {computed,ref,nextTick,watch} from 'vue'
 import {ElTable,ElTableColumn,ElIcon,ElButton,ElImage,ElInput,ElSelect,ElOption,ElTag,ElAutocomplete,ElDatePicker,ElMessage} from 'element-plus'
 import {Plus,Check,Picture} from '@element-plus/icons-vue'
-import {allowed,actionStart,closureBlock,ownerOptions,responsibilities,testers} from './model.js'
+import {allowed,closureBlock,ownerOptions,responsibilities,testers} from './model.js'
 import {cellText,filterOptions,startEdit,saveInline} from './inline.js'
 import {ledgerColumns,measureFields} from './ledger.js'
 import {pendingImages} from './imageFile'
@@ -10,7 +10,7 @@ import PhotoEditor from './PhotoEditor.vue'
 import Pictures from './Pictures.vue'
 import VerificationPanel from './VerificationPanel.vue'
 import {discardChanges} from './discard'
-import {activeActions,isComplete} from './trial.js'
+import {disableFuture,needsReview,singleIndex,activeActions,isComplete} from './trial.js'
 import {commit} from './store'
 import {report} from './feedback'
 import LedgerFilter from './LedgerFilter.vue'
@@ -40,7 +40,7 @@ function verify(r){
   if(draft.value||!editable(r))return
   if(props.notes.has(r.id))return emit('inspect',r)
   emit('pick',r.serial)
-  if(r.actions.length-actionStart(r)!==1||!isComplete(activeActions(r)[0])){
+  if(singleIndex(r)<0||!isComplete(activeActions(r)[0])){
     emit('inspect',r)
     return
   }
@@ -96,7 +96,12 @@ const visible=computed(()=>mainRows.value.flatMap(r=>[r,...(r.otherMeasures||[])
   ...a,serial:r.serial,parent:r,historical:r.historical,voided:r.voided
 }))]))
 const source=computed(()=>props.rows.find(r=>!r.historical&&r.id===draft.value?.id))
-const actionCount=computed(()=>source.value?(source.value.actions.lastIndexOf(activeActions(source.value).at(-1))+1-actionStart(source.value)):0)
+const recheck=computed(()=>{
+  if(!source.value||draft.value?.repeat||checking.value)return false
+  const old=activeActions(source.value).at(-1)
+  return old?.result&&needsReview(old,{...draft.value,kind:old.kind,finished:draft.value.actual})
+})
+const actionCount=computed(()=>source.value?.measureNo||'')
 const editable=row=>access.value.qe&&!row.historical&&!row.voided&&row.state!=='已结案'
 const suggestions=key=>(text,done)=>{
   const names=key==='owner'?ownerOptions(props.project):testers
@@ -164,14 +169,15 @@ function save(){
     <ElTableColumn type="expand" width="1" class-name="hidden-toggle" label-class-name="hidden-toggle">
       <template #default="{row}">
         <div v-if="draft&&!draft.draftId" class="qe-expanded">
-          <VerificationPanel ref="review" v-if="checking&&row.id===draft.id" :key="row.id" :project="project" :issue="row" :user="user" :index="row.actions.length-1" @cancel="cancelInline" @done="saved"/>
+          <VerificationPanel ref="review" v-if="checking&&row.id===draft.id" :key="row.id" :project="project" :issue="row" :user="user" :index="singleIndex(row)" @cancel="cancelInline" @done="saved"/>
           <div v-else-if="row===draft" class="qe-save qflex">
             <b>{{draft.serial}} · {{draft.repeat?'再次发生':'编辑'}}</b>
             <small v-if="error" class="err" role="alert">{{error}}</small>
             <small v-else-if="pendingImages">正在处理图片，请稍候</small>
+            <small v-else-if="recheck" class="err">原因、措施或实际完成日期已变更，保存后须重新验证</small>
             <small v-else-if="draft.repeat">{{source.state==='已结案'?'保存后重开，原结案依据保留':'记录本次情况或原因，保留上次处理记录'}}</small>
             <template v-else>
-              <small>{{actionCount?'当前措施 '+String(actionCount).padStart(2,'0'):'当前问题'}}</small>
+              <small>{{actionCount?'当前措施 '+actionCount:'当前问题'}}</small>
               <small><ElIcon><Picture/></ElIcon> 点击框内 ＋ 上传图片，也可拖入或按 Ctrl + V 粘贴</small>
             </template>
             <ElButton class="qright" @click="cancelInline">取消</ElButton>
@@ -195,7 +201,7 @@ function save(){
           <Pictures readonly label="问题点说明" :model-value="row.pictures||[]"/>
           <button class="qtitle" :disabled="!!draft" :title="editable(row)?'点击编辑问题点说明':'查看操作履历'" @click="editable(row)?edit(row,'title'):emit('pick',row.serial)">{{row.title}}</button>
         </div>
-        <div v-if="row.parent||row.showMeasures" class="measure-caption">
+        <div v-if="row.parent||row.showMeasures||row.measureState?.includes('待核对')" class="measure-caption">
           <ElButton link type="primary" size="small" :disabled="!!draft" :aria-label="row.serial+' 查看措施 '+row.measureNo"
             @click="emit('pick',row.serial);emit('inspect',row.parent||row)">措施 {{row.measureNo}}</ElButton>
           <span>{{row.measureKind}} · {{row.measureState}}</span>
@@ -208,7 +214,7 @@ function save(){
       <template #default="{row}">
         <div v-if="row===draft" :class="'edit-'+k">
           <PhotoEditor v-if="imageFields[k]" :label="name" v-model="draft[k]" v-model:images="draft[imageFields[k]]"/>
-          <ElDatePicker v-else-if="['due','actual'].includes(k)" v-model="draft[k]" type="date" value-format="YYYY-MM-DD" size="small" :aria-label="name" placeholder="选择日期" style="width:100%"/>
+          <ElDatePicker :disabled-date="k==='actual'?disableFuture:undefined" v-else-if="['due','actual'].includes(k)" v-model="draft[k]" type="date" value-format="YYYY-MM-DD" size="small" :aria-label="name" placeholder="选择日期" style="width:100%"/>
           <ElAutocomplete v-else-if="['owner','verifier'].includes(k)" v-model="draft[k]" :aria-label="name" :fetch-suggestions="suggestions(k)" :debounce="0" size="small" :placeholder="name"/>
           <ElSelect v-else-if="choices[k]" v-model="draft[k]" :aria-label="name" size="small" :multiple="k==='models'">
             <ElOption v-for="(v,n) in choices[k]" :key="v" :value="v" :disabled="k==='phase'&&n<project.phases.indexOf(source?.phase??project.phases[project.stage])"/>

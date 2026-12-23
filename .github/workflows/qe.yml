@@ -1,0 +1,45 @@
+name: QE
+on:
+  pull_request:
+    branches: [main, codex/qe-r9-s03-t23]
+  push:
+    branches: [codex/qe-r9-s03-t23, codex/qe-r9-s04-t14]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: frontend
+
+jobs:
+  smoke:
+    name: P0
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+      - run: npm run test:p0
+      - run: node --test tests/*.test.js
+  integration:
+    name: P1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+      - run: npm run build
+      - run: npm run test:p1
+        env:
+          QE_BROWSER: chrome

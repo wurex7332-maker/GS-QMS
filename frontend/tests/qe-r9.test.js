@@ -1,0 +1,152 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {seed,follow,register,saveVerification,closureBlock,today} from '../src/qe/model.js'
+import {issueState,activeActions} from '../src/qe/trial.js'
+import {ledgerRow,occurrenceRows,previewRows,insertRows,ledgerColumns,ledgerTable} from '../src/qe/ledger.js'
+import {startEdit,saveInline,filterRows} from '../src/qe/inline.js'
+import {atStage} from '../src/quality/projects.js'
+import * as trial from '../src/qe/trial.js'
+import {makeBook} from '../src/qe/workbook.js'
+
+const future='2099-01-02'
+function setup(){
+  const p=seed().projects[1],u=p.lead
+  p.issues=[]
+  const i=register(p,{title:'首轮',models:p.models,grade:'A',type:'组装',extra:{},owner:'何川',pictures:[]},u)
+  const act=(opts={},index=-1,user=u)=>follow(p,i,user,{kind:'措施',index,action:{cause:'偏心',plan:'校正',owner:'何川',due:today(),finished:today(),...opts},detail:''})
+  const verify=(index=0,close=false)=>saveVerification(p,i,u,index,{verifier:u,result:'有效控制',detail:'复测合格',pictures:['图']},close)
+  const edit=(data,repeat=false)=>saveInline(p,i,u,{...startEdit(p,ledgerRow(i,p),repeat),...data})
+  const cancel=index=>follow(p,i,u,{kind:'取消措施',index,detail:'取消重复项'})
+  return {p,u,i,act,edit,verify,cancel}
+}
+test('CR01 实际完成不允许未来日期，存量也须拦截，预计可在未来',()=>{
+  const {i,act,verify,edit}=setup()
+  assert.throws(()=>act({finished:future}),/实际完成日期/)
+  act({due:future})
+  assert.throws(()=>edit({actual:future}),/实际完成日期/)
+  i.actions[0].finished=future
+  assert.throws(()=>verify(),/实际完成日期/)
+  assert.match(closureBlock(i),/实际完成日期/)
+})
+test('CR05 取消后责任和工程新增权均回到在用措施',()=>{
+  const {p,i,act,cancel}=setup()
+  act();act({owner:'张帆'});cancel(1)
+  assert.equal(atStage(p).list[0].owner,'何川')
+  assert.throws(()=>act({owner:'张帆'},-1,'张帆'),/权限/)
+  act({},-1,'何川')
+})
+test('CR06 下载打印按措施分行，筛选命中原序号',()=>{
+  const {p,i,act}=setup()
+  act();act({plan:'修模',owner:'张帆'})
+  const cols=ledgerColumns(),rows=occurrenceRows(i,p)
+  const table=ledgerTable(rows,cols)
+  assert.equal(table.values.length,2)
+  const picked=filterRows(rows,{owner:{values:['何川']}})
+  const ws=makeBook(p,picked,cols).worksheets[0]
+  assert.equal(ws.rowCount,3)
+  const get=name=>ws.getRow(3).getCell(ws.getRow(2).values.indexOf(name)).value
+  assert.equal(get('措施序号'),'01')
+  assert.equal(get('负责人'),'何川')
+})
+test('CR07 导入状态、看板、旧阶段一致，未来完成日跳过',()=>{
+  const {p,u}=setup(),cols=ledgerColumns()
+  const rows=[['问题点说明','阶段','原因分析','对策','负责人','实际完成日期','验证人'],['导入','TR','尺寸','修模','何川',today(),'历史人员'],['异常','TR','尺寸','复测','何川',future]]
+  const {results}=previewRows(rows.map((values,n)=>({values,line:n+1})),p,cols)
+  assert.match(results[1].reason,/实际完成日期/)
+  insertRows(p,results,u)
+  const i=p.issues.at(-1)
+  assert.equal(atStage(p,1).list.at(-1).event.status,'待验证')
+  assert.equal(i.actions[0].verifier,'')
+})
+test('CR08 备注、预计、补图不撤销验证，改原因重验',()=>{
+  const {i,act,verify,edit}=setup()
+  act();verify();edit({note:'记录',due:future,images:['补图']})
+  assert.equal(issueState(i),'待结案')
+  act({...i.actions[0],note:'第二次'},0)
+  assert.equal(i.actions[0].evidence,'复测合格')
+  assert.deepEqual(i.actions[0].proof,['图'])
+  edit({cause:'原因修正'})
+  assert.equal(issueState(i),'待验证')
+})
+test('CR09 旧版只沿用可确定归属的同次有效验证',()=>{
+  const {i,p,act,verify}=setup()
+  act();verify()
+  const e=i.events.at(-1),a=i.actions[0]
+  for(const v of [e,e.action,a]){delete v.actionIndex;delete v.actionId;delete v.evidence}
+  e.status='待验证'
+  const old=structuredClone(i)
+  trial.restoreLegacy(p,i)
+  assert.equal(closureBlock(i),'')
+  assert.equal(a.evidence,'复测合格')
+  old.actions.push({...old.actions[0]})
+  trial.restoreLegacy(p,old)
+  assert.match(closureBlock(old),/核对/)
+})
+test('CR09 无法确定签核人不可沿用旧验证，重复加载不恢复已失效的结论',()=>{
+  const {i,p,act,verify,edit}=setup()
+  act();verify()
+  delete i.actions[0].evidence
+  i.events.at(-1).verified='其他人'
+  trial.restoreLegacy(p,i)
+  assert.match(closureBlock(i),/核对/)
+  verify()
+  edit({actual:'2026-01-01'})
+  trial.restoreLegacy(p,i)
+  assert.equal(issueState(i),'待验证')
+})
+test('CR05 所有措施取消后不得沿用历史责任，明确重新指派可补录',()=>{
+  const {p,i,act,cancel,edit}=setup()
+  act();cancel(0)
+  assert.throws(()=>act({},-1,'何川'),/权限/)
+  edit({owner:'张帆'})
+  act({owner:'张帆'},-1,'张帆')
+  assert.equal(atStage(p).list[0].owner,'张帆')
+})
+test('CR10 停用后单条按在用索引验证',()=>{
+  const {i,act,cancel,verify}=setup()
+  act();act();cancel(0)
+  assert.equal(activeActions(i).length,1)
+  assert.equal(trial.singleIndex(i),1)
+  verify(1,true)
+  assert.equal(issueState(i),'已结案')
+})
+
+test('CR09 已有依据但旧签核冲突或无法唯一关联时，不得确认结案',()=>{
+  for(const reason of ['不同签核人','无事件','重名','快照冲突']){
+    const {i,p,act,verify,u}=setup()
+    act();verify()
+    const e=i.events.at(-1),a=i.actions[0]
+    for(const v of [e,e.action,a]){delete v.actionIndex;delete v.actionId}
+    if(reason==='不同签核人')e.verified=p.assist[0]
+    if(reason==='无事件')i.events.pop()
+    if(reason==='重名')i.actions.push({...a})
+    if(reason==='快照冲突')e.action.verifier=p.assist[0]
+    for(let pass=0;pass<2;pass++){
+      trial.restoreLegacy(p,i)
+      assert.equal(a.evidence,'复测合格')
+      assert.equal(trial.effective(a),false,reason)
+      assert.equal(issueState(i),'待验证')
+      assert.equal(trial.verificationGroup(i,p),'当前待验证')
+      assert.throws(()=>follow(p,i,u,{kind:'结案',detail:'确认'}),/核对/)
+    }
+    for(const n of i.actions.keys())verify(n)
+    trial.restoreLegacy(p,i)
+    assert.equal(trial.verificationGroup(i,p),'待确认结案')
+    assert.equal(closureBlock(i),'')
+  }
+})
+test('CR09 旧签核补证后保留备注与调期，已结案历史不撤销',()=>{
+  const {i,p,act,verify,edit,u}=setup()
+  act();verify()
+  const e=i.events.at(-1),a=i.actions[0]
+  for(const v of [e,e.action,a]){delete v.actionIndex;delete v.actionId}
+  delete a.evidence
+  trial.restoreLegacy(p,i)
+  edit({note:'补充记录',due:future})
+  trial.restoreLegacy(p,i)
+  assert.equal(closureBlock(i),'')
+  follow(p,i,u,{kind:'结案',detail:'完成'})
+  e.verified='旧人员'
+  trial.restoreLegacy(p,i)
+  assert.equal(issueState(i),'已结案')
+})
