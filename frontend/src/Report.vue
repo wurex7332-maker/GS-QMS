@@ -3,7 +3,7 @@ import { computed, ref, inject, nextTick, onMounted, onUnmounted } from 'vue'
 import {ElMessage,ElButton,ElForm,ElFormItem,ElInput,ElRadioButton,ElRadioGroup,ElTag} from 'element-plus'
 import {ElMessageBox} from './iqcDialog'
 import { Printer, Plus, Document } from '@element-plus/icons-vue'
-import { resumeReport, reportSummary, tone, pendingLabel, visualError, recheckCause, last, canWork, newVisual } from './iqc'
+import { resumeReport, reportSummary, tone, pendingLabel, submissionIssue, recheckCause, last, canWork, newVisual } from './iqc'
 import {batchConclusion,inspector} from './iqcRounds'
 import IqcPaper from './IqcPaper.vue'
 import TemplateLink from './TemplateLink.vue'
@@ -13,7 +13,6 @@ import Measurements from './Measurements.vue'
 import DispositionPanel from './DispositionPanel.vue'
 import InspectionActor from './InspectionActor.vue'
 import WorkLog from './WorkLog.vue'
-import {sortingSummary} from './iqcSorting'
 import SortingResults from './SortingResults.vue'
 import VisualCheck from './VisualCheck.vue'
 import PartAlerts from './PartAlerts.vue'
@@ -67,30 +66,50 @@ const stage=computed(()=>{
 const canLabel=computed(()=>!editing.value&&pendingLabel(props.batch)?.reportId===record.value.id)
 const totals=computed(()=>reportSummary(record.value))
 const needReason=computed(()=>record.value.decision==='合格' && totals.value.over>0)
-const reasonError=computed(()=>needReason.value && !record.value.note.trim() ? '尺寸超差判合格，必须填写原因' : '')
+const screen=ref(null),sorting=ref(null),labelHost=ref(null)
+const quickLabel=computed(()=>mine.value&&canLabel.value&&isLatest.value&&record.value.decision==='合格')
 const baseline=computed(()=>JSON.stringify(resumeReport(props.batch)))
 const disposition=ref(null)
 const dirty=computed(()=>editing.value?JSON.stringify(draft.value)!==baseline.value:!!disposition.value?.hasInput)
 const inspectionType=computed(()=>props.batch.records.length?'复检':'初检')
-const incomplete=computed(()=>{
-  if (!editing.value) return ''
-  if (!record.value.points.length&&!(record.value.recheck&&record.value.visual)) return record.value.recheck?'请选择本轮复检项目或追加外观':'待添加检验点'
-  if (totals.value.pendingStandards) return '还有 '+totals.value.pendingStandards+' 项标准待核对，请点击检验项目补充'
-  if (totals.value.invalidPairs) return '请核对通止读数'
-  if (totals.value.missing) return '还有 '+totals.value.missing+' 项读数待补全或核对'
-  if (!record.value.basis.trim()) return '待填写检验依据'
-  const visual=record.value.recheck&&!record.value.visual?'':visualError(record.value.visual,props.batch.qty)
-  if(visual)return visual
-  if(record.value.sorting){
-    const error=sortingSummary(record.value.sorting,props.batch.qty).error
-    if(error)return error
+const issue=computed(()=>editing.value?submissionIssue(props.batch,record.value):null)
+
+async function locateIssue(problem){
+  if(problem.field==='sorting')sorting.value?.expand()
+  await nextTick()
+  const root=screen.value
+  if(!root||!editing.value)return
+  const find=selector=>root.querySelector(selector)
+  let target
+  switch(problem.field){
+    case 'sample':
+      target=find('#sample-'+problem.id+'-'+problem.sample)
+      break
+    case 'standard':
+      target=find('[data-edit-point="'+problem.id+'"]')
+      break
+    case 'selection':
+      target=find('[data-task="selection"]')||find('[data-task="appendVisual"]')
+      break
+    case 'sorting':
+      target=find('.sort-result input[aria-label="'+problem.control+'"]')||find('.sort-result button')
+      break
+    default:
+      target=find('[data-task="'+problem.field+'"]')
   }
-  if(record.value.decision==='不合格'&&plan.value.type==='self'){
-    if(!plan.value.result)return '请选择处置结果'
-  }
-  if (!record.value.decision) return '待选择 IQC 人工判定结果'
-  return reasonError.value
-})
+  const control=target?.matches('input,textarea,button')?target:target?.querySelector('input,textarea,button')
+  const el=control||target
+  el?.scrollIntoView({block:'center',inline:'center'})
+  el?.focus({preventScroll:true})
+  if(el&&el.matches('input[type=radio]'))el.closest('.el-radio-group')?.scrollIntoView({block:'center',inline:'nearest'})
+}
+async function cancelRecheck(){
+  if(!editing.value||!latest.value||!mine.value)return
+  if(!await canLeave())return
+  draft.value=resumeReport(props.batch)
+  view(props.batch.records.length-1)
+  ElMessage.info(props.batch.draft?'已返回原报告，复检草稿仍可继续。':recheckCause(props.batch)?'已退出录入，待复检任务保留。':'已取消本次复检，原报告保持不变。')
+}
 function view(i){
   attempted.value=false
   index.value=i
@@ -119,7 +138,12 @@ function saveDraft(onSaved){
 function save() {
   if(photosBusy.value||downloading.value||!editing.value||!mine.value)return
   attempted.value=true
-  if (editing.value&&mine.value) emit('save',record.value)
+  const problem=issue.value
+  if(problem){
+    ElMessage.warning({message:problem.message,grouping:true})
+    return locateIssue(problem)
+  }
+  emit('save',record.value)
 }
 function beforeUnload(event) {
   if (dirty.value||photosBusy.value) { event.preventDefault(); event.returnValue=true }
@@ -157,7 +181,7 @@ const printReport=()=>window.print()
     <ElButton :loading="downloading" @click="download">下载 PDF</ElButton>
     <ElButton type="primary" :icon="Printer" @click="printReport">打印{{editing?'草稿':'完整报告'}}</ElButton>
   </div>
-  <div class="screen">
+  <div ref="screen" class="screen">
     <div class="page-title report-title">
       <h1>{{batch.name}} · {{editing&&record.recheck?'追加复检记录':'IQC 检验报告'}}</h1>
       <ElTag v-if="readOnly" type="info">只读报告</ElTag>
@@ -172,7 +196,7 @@ const printReport=()=>window.print()
       <div v-else class="actions">
         <InspectionActor v-if="!readOnly" in-report :before-change="canLeave"/>
         <ElButton v-if="!embedded" :icon="Printer" @click="showPreview(true)">打印完整报告</ElButton>
-        <ElButton :type="batch.draft?'primary':'warning'" v-if="mine&&canRecheck" :icon="batch.draft?Document:Plus" @click="change(-1)">{{batch.draft?'继续复检草稿':recheckCause(batch)?'开始复检':'新增复检'}}</ElButton>
+        <ElButton :type="batch.draft||recheckCause(batch)?'primary':'default'" v-if="mine&&canRecheck" :icon="batch.draft?Document:Plus" @click="change(-1)">{{batch.draft?'继续复检草稿':recheckCause(batch)?'开始复检':'新增复检'}}</ElButton>
       </div>
     </div>
     <div v-if="latest" class="report-state batch-summary">
@@ -182,6 +206,7 @@ const printReport=()=>window.print()
       <b v-if="stage">{{stage}}</b><b v-if="whole.pending">采购复核中</b>
       <b>{{whole.label}}</b><b>未放行</b>
     </div>
+    <div v-if="quickLabel" ref="labelHost" class="label-priority"></div>
     <div class="history" v-if="batch.records.length">
       <span>检验记录</span>
       <ElButton v-for="(r,i) in batch.records" :key="r.id" :type="index===i?'primary':'default'" plain @click="change(i)">
@@ -200,7 +225,7 @@ const printReport=()=>window.print()
       </div>
       <ElForm v-if="editing" @submit.prevent>
         <ElFormItem label="检验依据" :error="attempted && !record.basis.trim()?'请填写检验依据':''">
-          <ElInput v-model="record.basis" placeholder="图纸编号、版本或检验标准" clearable/>
+          <ElInput data-task="basis" v-model="record.basis" placeholder="图纸编号、版本或检验标准" clearable/>
           <ElButton size="small" @click="record.basis=measureBatch.drawing">填入演示图号</ElButton>
         </ElFormItem>
       </ElForm>
@@ -211,11 +236,11 @@ const printReport=()=>window.print()
       <b>{{record.recheck?.cause?record.recheck.cause+'后复检':'追加复检'}} · {{record.id}}</b>
       <span>复检员　{{accounts[actor]}}　·　历次记录只读</span>
     </div>
-    <Measurements :key="record.id" :batch="measureBatch" :report="record" :previous="comparison" :editing="editing" :attempted="attempted">
+    <Measurements :issue="issue" :key="record.id" :batch="measureBatch" :report="record" :previous="comparison" :editing="editing" :attempted="attempted">
       <template #sync><TemplateLink v-if="editing&&mine" :batch="batch" :record="record" @update="r=>draft=r"/></template>
     </Measurements>
     <VisualCheck :key="record.id" :data="record.visual" @busy="v=>photosBusy=v" @remove="record.visual=null" :qty="batch.qty" :history="history" :round="record.type" :editing="editing" @append="record.visual=newVisual(batch.qty,!!comparison?.visual?.special)"/>
-    <SortingResults v-if="record.sorting" :key="record.id" :record="record" :history="history" :qty="batch.qty" :editing="editing" :busy="photosBusy" @save="saveDraft"/>
+    <SortingResults ref="sorting" v-if="record.sorting" :key="record.id" :record="record" :history="history" :qty="batch.qty" :editing="editing" :busy="photosBusy" @save="saveDraft"/>
     <section v-if="editing" class="decision">
       <div class="bar"><h2>{{record.recheck?'本轮判定':'系统判别'}}</h2>
         <strong :class="totals.visualFailed||totals.over || totals.defects?'danger':totals.manualThread||totals.manualDimensions||totals.missing||!totals.count?'':'success'">{{totals.text}}</strong>
@@ -223,7 +248,7 @@ const printReport=()=>window.print()
       </div>
       <ElForm label-width="108px" @submit.prevent="save">
         <ElFormItem label="IQC 人工判定">
-          <ElRadioGroup v-model="record.decision">
+          <ElRadioGroup data-task="decision" v-model="record.decision">
             <ElRadioButton v-for="v in ['合格','不合格']" :key="v" :value="v">{{ v }}</ElRadioButton>
           </ElRadioGroup>
           <span v-if="record.decision==='不合格'" class="tip">可一并处置或送签，也可稍后处理。</span>
@@ -238,7 +263,7 @@ const printReport=()=>window.print()
         </ElFormItem>
         <template v-if="record.decision==='不合格'&&plan.type!=='later'">
           <ElFormItem v-if="plan.type==='self'" label="本次处置">
-            <ElRadioGroup v-model="plan.result">
+            <ElRadioGroup data-task="result" v-model="plan.result">
               <ElRadioButton v-for="choice in selfResults" :key="choice" :value="choice">{{choice}}</ElRadioButton>
             </ElRadioGroup>
           </ElFormItem>
@@ -247,22 +272,23 @@ const printReport=()=>window.print()
           </ElFormItem>
         </template>
         <ElFormItem class="decision-note" :label="needReason?'合格原因':'判定说明'">
-          <ElInput v-model="record.note" :placeholder="needReason?'必填，请说明超差仍判合格的原因':'选填，补充检验情况或复检原因'" type="textarea" :rows="2"/>
+          <ElInput data-task="note" v-model="record.note" :placeholder="needReason?'必填，请说明超差仍判合格的原因':'选填，补充检验情况或复检原因'" type="textarea" :rows="2"/>
         </ElFormItem>
       </ElForm>
       <div class="save" v-if="editing">
         <small role="status" style="margin-right:auto">
           <b v-if="batch.draft&&!dirty" class="success">草稿已保存，可离开后继续检验。 </b>
           <b v-if="record.visual?.decision==='不合格'&&record.decision==='合格'" class="danger">外观不合格，请复核本批结论。 </b>
-          <template v-if="incomplete">{{incomplete}}，补齐后可正式提交。</template>
+          <span v-if="issue" :class="{danger:attempted}">{{issue.message}}</span>
           <template v-else>已填写完整，请核对后正式提交。</template>
         </small>
-        <ElButton :disabled="photosBusy" :type="incomplete?'primary':'default'" @click="saveDraft">保存{{inspectionType}}草稿</ElButton>
-        <ElButton v-if="!incomplete" :disabled="photosBusy" type="primary" @click="save">{{submitTitle}}</ElButton>
+        <ElButton v-if="latest" :disabled="photosBusy||downloading" @click="cancelRecheck">取消本次复检</ElButton>
+        <ElButton :disabled="photosBusy||downloading" @click="saveDraft">保存{{inspectionType}}草稿</ElButton>
+        <ElButton :disabled="photosBusy||downloading" type="primary" @click="save">{{submitTitle}}</ElButton>
       </div>
 
     </section>
-    <DispositionPanel ref="disposition" v-else :historical="!isLatest" :key="record.id" :record="record" :can-label="canLabel" :read-only="locked" @act="input=>emit('act',record.id,input)"/>
+    <DispositionPanel ref="disposition" v-else :label-host="quickLabel?labelHost:null" :historical="!isLatest" :key="record.id" :record="record" :can-label="canLabel" :read-only="locked" @act="input=>emit('act',record.id,input)"/>
     <WorkLog v-if="!editing" :batch="batch"/>
   </div>
   <IqcPaper v-if="!embedded&&(!editing||preview||downloading)" ref="paper" :batch="batch" :draft="editing?record:null" :dirty="dirty"/>
@@ -271,6 +297,11 @@ const printReport=()=>window.print()
 
 <style scoped>
 .tools-recheck{justify-content:space-between}
+.label-priority{background:#f1faf5;border:1px solid #bbdfcb;border-radius:7px;margin-bottom:8px}
+.screen .save{gap:8px;align-items:center}
+.screen .save small{flex:1 1 240px;line-height:1.6}
+.screen .save .el-button{margin:0}
+.screen :deep([data-task]),.screen :deep(.measure input){scroll-margin-block:16px}
 .screen .report-title{margin:5px 0 8px!important;gap:6px 12px}
 .screen .report-title .actions{flex-wrap:wrap}
 .screen .report-state{padding:8px 14px;margin:0 0 7px;gap:6px 22px;overflow-wrap:anywhere}

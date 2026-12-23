@@ -4,7 +4,7 @@ import {ElButton,ElInput,ElTag,ElRadioGroup,ElRadioButton,ElMessage} from 'eleme
 import {mayDiscard} from './iqcDialog'
 import {reportSummary} from './iqc'
 import {accounts,actorKey,signers,advice,selfResults,progress,allowed} from './disposition'
-const props=defineProps({record:Object,historical:Boolean,canLabel:Boolean,readOnly:Boolean})
+const props=defineProps({record:Object,historical:Boolean,canLabel:Boolean,readOnly:Boolean,labelHost:Object})
 const normal=computed(()=>props.record.decision==='合格')
 const emit=defineEmits(['act'])
 const actor=inject(actorKey)
@@ -82,14 +82,16 @@ function submit(){
  <div v-if="options.length>1||options.includes('early')" class="choice-buttons">
   <ElButton v-for="id in options" :key="id" :type="mode===id?'primary':'default'" plain @click="select(id)">{{names[id]}}</ElButton>
  </div>
+ <Teleport :to="labelHost||'body'" :disabled="!labelHost||mode!=='label'">
  <form v-if="mode&&options.includes(mode)" class="case-form" @submit.prevent="submit">
-   <b>{{mode==='sign'?'我的建议':names[mode]}}</b>
+   <b>{{labelHost&&mode==='label'?'检验合格 · 请贴合格标':mode==='sign'?'我的建议':names[mode]}}</b>
    <ElRadioGroup v-if="choices.length" v-model="result" :aria-label="mode==='sign'?'本人建议':'处置结果'">
      <ElRadioButton v-for="c in choices" :key="c" :value="c">{{c}}</ElRadioButton>
    </ElRadioGroup>
    <ElInput v-model="note" :placeholder="reasonLabel" :aria-label="reasonLabel"/>
    <ElButton :type="mode==='label'?'success':'primary'" native-type="submit">{{mode==='self'?'确认处置':mode==='early'?'确认提前结案':mode==='request'?'提交异常':mode==='apply'?'提交特别申请':mode==='approve'?'确认批准':mode==='reject'?'确认不批准':names[mode]}}</ElButton>
  </form>
+ </Teleport>
  <div class="case-foot">
   <small v-if="mode==='early'" class="warning">提前结案须填写原因并指定结果。未签人保留未签，不再挂待办。</small>
   <small v-else-if="mode==='sign'||mode==='request'">{{accounts[actor]}}　双方签齐后生效，分歧按 QE 建议处理。</small>
