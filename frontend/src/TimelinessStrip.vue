@@ -2,17 +2,17 @@
 import {ElButton,ElIcon,ElTag} from 'element-plus'
 import {Calendar,CircleCheck,Clock,Warning,ArrowRight} from '@element-plus/icons-vue'
 
-defineProps({stats:{type:Object,required:true},categories:{type:Array,required:true}})
+defineProps({team:Boolean,stats:{type:Object,required:true},categories:{type:Array,required:true}})
 defineEmits(['inspect'])
 const icons={due:Calendar,onTime:CircleCheck,lateDone:Clock,lateOpen:Warning}
 </script>
 <template>
  <section class="time-panel" aria-label="检验及时率与批次明细">
   <div class="time-title">
-   <h2>检验及时率</h2>
+   <h2>{{team?'班组':''}}检验及时率</h2>
    <ElTag size="small" disable-transitions>按应完成日期统计</ElTag>
    <span>初检时限 2 个工作日</span>
-   <span class="hint-text">点击批数查看明细</span>
+   <span class="hint-text">{{team?'全班组 · ':''}}点击批数查看明细</span>
   </div>
   <div class="time-line">
    <ElButton class="time-rate" :aria-label="'检验及时率 '+stats.timelyRate" @click="$emit('inspect','due')">

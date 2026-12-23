@@ -21,13 +21,13 @@ watch(()=>props.batches,()=>clock.value=Date.now())
 const today=computed(()=>dayText(new Date(clock.value)))
 const dates=computed(()=>dateRange(filters.range,today.value,filters.dates))
 const period=computed(()=>filters.range==='全部'?'全部期间':dates.value[0]===dates.value[1]?dates.value[0]:dates.value.join(' 至 '))
-const person=computed(()=>leader.value?filters.person:actor.value)
+const person=computed(()=>leader.value?'all':actor.value)
 const title=id=>id==='all'?'班组合计':personName(id)
 const stats=id=>statistics(props.batches,complaints.value,dates.value,id,clock.value)
 const summary=computed(()=>stats(person.value))
 const people=computed(()=>{
  if(!leader.value)return []
- const ids=person.value==='all'?[...operators,'unknown','all']:[person.value]
+ const ids=filters.person==='all'?[...operators,'unknown','all']:[filters.person]
  return ids.map(id=>({id,m:stats(id)})).filter(({id,m})=>id!=='unknown'||m.total.length||m.closed.length)
 })
 const metrics={
@@ -85,23 +85,24 @@ watch(actor,()=>{rules.value=false;detail.value=report.value=null})
   </ElRadioGroup>
   <ElDatePicker v-if="filters.range==='自定义'" v-model="filters.dates" type="daterange" value-format="YYYY-MM-DD" range-separator="至" :clearable="false" start-placeholder="统计起日" end-placeholder="统计止日" style="max-width:265px"/>
   <small v-else>{{period}}</small>
-  <ElSelect v-if="leader" v-model="filters.person" aria-label="筛选经办人" style="width:134px" placeholder="共同待检">
-    <ElOption label="全部经办人" value="all"/><ElOption v-for="id in [...operators,'']" :key="id" :value="id" :label="personName(id)"/>
-  </ElSelect>
   <ElButton size="small" :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
   <div class="grow"/><slot/>
  </div>
- <TimelinessStrip :stats="summary" :categories="categories" @inspect="inspect"/>
+ <TimelinessStrip :team="leader" :stats="summary" :categories="categories" @inspect="inspect"/>
  <div class="stats-cards">
   <ElButton v-for="k in cards" :key="k" class="stats-card" :class="k" :aria-label="metrics[k][0]+' '+val(summary,k)+metrics[k][1]" @click="inspect(k)">
-   <span class="tile"><b>{{metrics[k][0]}}</b><strong>{{val(summary,k)}} <small>{{metrics[k][1]}}</small></strong>
+   <span class="tile"><b>{{leader&&k==='accuracy'?'班组':''}}{{metrics[k][0]}}</b><strong>{{val(summary,k)}} <small>{{metrics[k][1]}}</small></strong>
     <small v-if="k==='accuracy'">{{summary.total.length?ratio(summary,k)+' 份':'暂无报告'}}</small>
    </span>
   </ElButton>
  </div>
  <div :class="{staff:leader}">
  <div class="mini-line">
-  <template v-if="leader"><h2>工作量与检验质量</h2><small>工作量按提交日期，及时率按应完成日期</small><div class="grow"/></template>
+  <template v-if="leader"><h2>工作量与检验质量</h2><small>工作量按提交日期，及时率按应完成日期</small><div class="grow"/>
+    <small>仅筛选明细</small>
+    <ElSelect v-model="filters.person" aria-label="筛选检验员" style="width:136px">
+     <ElOption label="全部检验员" value="all"/><ElOption v-for="id in operators" :key="id" :value="id" :label="personName(id)"/>
+    </ElSelect></template>
   <template v-else>
    <ElButton v-for="k in ['total','pending','soon','overdue']" :key="k" size="small" :class="k" @click="inspect(k)">{{metrics[k][0]}} {{val(summary,k)}} {{metrics[k][1]}}</ElButton>
    <small>待办不限日期</small>
@@ -110,8 +111,8 @@ watch(actor,()=>{rules.value=false;detail.value=report.value=null})
   <ElButton size="small" text @click="inspect('affected')">有效投诉涉及 {{summary.affected.length}} 份</ElButton>
   <ElButton size="small" v-if="summary.review.length" text @click="inspect('review')">待确认 {{summary.review.length}} 份</ElButton>
  </div>
-  <ElTable v-if="leader" :data="people" size="small" :row-class-name="({row})=>row.id==='all'?'sum':''">
-   <ElTableColumn label="检验员" fixed width="126"><template #default="{row}"><ElButton v-if="row.id!=='unknown'" class="count-btn" size="small" text @click="filters.person=row.id">{{title(row.id)}}</ElButton><b v-else>{{title(row.id)}}</b></template></ElTableColumn>
+  <ElTable v-if="leader" :data="people" size="small" :row-class-name="({row})=>row.id==='all'?'sum':row.id===actor?'mine':''">
+   <ElTableColumn label="检验员" fixed width="126"><template #default="{row}"><ElButton v-if="row.id!=='unknown'" class="count-btn" size="small" text @click="filters.person=row.id">{{title(row.id)}}</ElButton><b v-else>{{title(row.id)}}</b><ElTag v-if="row.id===actor" size="small">本人</ElTag></template></ElTableColumn>
    <ElTableColumn v-for="k in columns" :key="k" :label="metrics[k][0]" :min-width="k==='affected'?132:['due','accuracy'].includes(k)?157:96" align="center">
     <template #default="{row}"><ElButton text size="small" class="count-btn" :aria-label="title(row.id)+metrics[k][0]" @click="inspect(k,row.id)">{{val(row.m,k)}}<span v-if="ratio(row.m,k)">（{{ratio(row.m,k)}}）</span></ElButton></template>
    </ElTableColumn>
@@ -205,4 +206,5 @@ watch(actor,()=>{rules.value=false;detail.value=report.value=null})
  .tile{gap:2px 6px}
  .stats-head{gap:7px}
 }
+.staff :deep(.mine td.el-table__cell){background:var(--el-color-primary-light-9)}
 </style>

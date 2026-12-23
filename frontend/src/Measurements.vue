@@ -1,10 +1,11 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
-import {ElButton,ElForm,ElFormItem,ElInput,ElOption,ElSelect,ElTable,ElTableColumn} from 'element-plus'
+import { computed, nextTick, ref, onMounted, onUnmounted } from 'vue'
+import {ElAlert,ElButton,ElForm,ElFormItem,ElInput,ElOption,ElSelect,ElTable,ElTableColumn} from 'element-plus'
+import 'element-plus/es/components/alert/style/css'
 import {ElDialog,ElMessageBox,mayDiscard} from './iqcDialog'
 import { ElAutocomplete } from 'element-plus'
 import 'element-plus/es/components/autocomplete/style/css'
-import {fullRows,addRetest,restoreAbnormal} from './iqcRounds'
+import {fullRows,addRetest} from './iqcRounds'
 import {limits} from './matchPoints.mjs'
 import PointImport from './PointImport.vue'
 import UnitPicker from './UnitPicker.vue'
@@ -23,7 +24,14 @@ const displayRows=computed(()=>fullRows(history.value,props.report))
 const rowKey=row=>(row.prior?row.sourceId:'new')+'-'+row.id
 function append(row){
   const p=history.value.flatMap(r=>r.points).findLast(v=>v.id===row.id)
-  if(p)addRetest(props.report,p,props.batch.qty)
+  if(p)addRetest(props.report,p)
+}
+async function removeRetest(row){
+  try{
+    await ElMessageBox.confirm('仅移除本轮「'+pointTitle(row)+'」、对应读数和备注，历史记录保持不变。','移除本轮项目',{confirmButtonText:'移除本轮项目',cancelButtonText:'取消'})
+    const i=points.value.findIndex(p=>p.id===row.id)
+    if(i>=0)points.value.splice(i,1)
+  }catch{}
 }
 const maxPointId=()=>Math.max(0,...props.batch.records.flatMap(r=>r.points.map(p=>p.id)),...points.value.map(p=>p.id))
 const label=(p,i)=>pointTitle(p)+' 样板'+i
@@ -36,6 +44,17 @@ const editor = ref(false)
 const draft = ref(point(1))
 const error = ref('')
 const table = ref()
+const surface=ref()
+const pinColumns=ref(true)
+let sizeObserver
+onMounted(()=>{
+  sizeObserver=new ResizeObserver(([entry])=>{
+    // 固定列之间至少留出两个组合读数格，避免窄窗口误触加测。
+    pinColumns.value=entry.contentRect.width>=(props.previous?850:690)
+  })
+  sizeObserver.observe(surface.value)
+})
+onUnmounted(()=>sizeObserver?.disconnect())
 const addButton=ref()
 function locatePoint(id){
   const target=id==null?addButton.value?.$el:table.value?.$el.querySelector('[data-edit-point="'+id+'"]')
@@ -104,8 +123,9 @@ function revealSample(event){
   const row=cell.parentElement
   const start=row.querySelector('.el-table-fixed-column--left.is-last-column')||[...row.querySelectorAll('.el-table-fixed-column--left')].at(-1)
   const end=row.querySelector('.el-table-fixed-column--right')
-  const left=start?.getBoundingClientRect().right??wrap.getBoundingClientRect().left
-  const right=end?.getBoundingClientRect().left??wrap.getBoundingClientRect().right
+  const bounds=wrap.getBoundingClientRect()
+  const left=start&&getComputedStyle(start).position==='sticky'?start.getBoundingClientRect().right:bounds.left
+  const right=end&&getComputedStyle(end).position==='sticky'?end.getBoundingClientRect().left:bounds.right
   const rect=cell.getBoundingClientRect()
   if(rect.left<left)wrap.scrollLeft+=rect.left-left-2
   else if(rect.right>right)wrap.scrollLeft+=rect.right-right+2
@@ -125,7 +145,7 @@ function cellState(p,v){
 </script>
 
 <template>
-  <section class="measure">
+  <section ref="surface" class="measure">
     <div class="bar">
       <h2>{{templateOnly?'模板检验点':previous?'原始检验与复检记录':'检验点与实测数据'}}</h2>
       <span v-if="previous">初检 {{batch.records[0].points.length}} 项　{{report.type}} 选中 {{points.length}} 项</span>
@@ -133,13 +153,15 @@ function cellState(p,v){
       <span v-if="editing&&!templateOnly" class="scope-tip">默认仅调整本批</span>
       <div class="actions" v-if="editing">
         <slot name="sync"/>
-        <ElButton v-if="previous" size="small" type="primary" plain @click="restoreAbnormal(report,previous,batch.qty)">补齐异常项</ElButton>
         <ElButton v-if="!templateOnly && points.length && empty" @click="fillExample(points,!batch.records.length)">填入演示读数</ElButton>
         <ElButton :type="points.length?'default':'primary'" :icon="Upload" @click="importing=true">导入检验点</ElButton>
         <ElButton ref="addButton" :icon="Plus" :type="!points.length && batch.isNew?'primary':'default'" @click="open()">新增检验点</ElButton>
       </div>
     </div>
-    <small v-if="previous&&editing" class="hint">已自动追加上轮异常项。其他项目点行内「＋复检」，仅本轮输入参与判定。</small>
+    <ElAlert v-if="previous&&editing&&!points.length&&!report.visual" class="empty-recheck" :closable="false"
+      :type="attempted?'warning':'info'" show-icon title="尚未选择复检项目"
+      description="请在需要的项目右侧点「＋复检」，或在下方追加外观复检。只有本轮记录参与判定。"/>
+    <small v-else-if="previous&&editing" class="hint">仅本轮所选项目参与判定，历次记录只读。</small>
     <div v-if="!displayRows.length&&!previous&&!templateOnly" class="drawing">
       <svg viewBox="0 0 245 106" role="img" aria-label="演示图纸示意">
         <g stroke="currentColor" fill="none">
@@ -157,11 +179,11 @@ function cellState(p,v){
     </div>
     <div v-else-if="templateOnly&&!displayRows.length" class="hint">按图纸逐项新增，或导入检验点后核对限值和单位。</div>
     <ElTable v-else-if="displayRows.length" ref="table" :max-height="templateOnly?'48vh':'clamp(288px,55vh,640px)'" @focusin="revealSample" class="readings"  :data="displayRows" :row-key="rowKey" :row-class-name="({row})=>previous&&!row.prior?'current-cycle':''">
-      <ElTableColumn v-if="previous" label="检验轮次" width="108" fixed>
+      <ElTableColumn v-if="previous" label="检验轮次" width="108" :fixed="pinColumns">
         <template #default="{row}"><span v-if="row.prior">{{row.round}} · 只读</span><b v-else>{{report.type}} · 本次</b></template>
       </ElTableColumn>
-      <ElTableColumn label="点号" width="66" fixed><template #default="{row}">{{row.no||'—'}}</template></ElTableColumn>
-      <ElTableColumn label="项目 / 标准与限值" min-width="194" fixed>
+      <ElTableColumn label="点号" width="66" :fixed="pinColumns"><template #default="{row}">{{row.no||'—'}}</template></ElTableColumn>
+      <ElTableColumn label="项目 / 标准与限值" min-width="194" :fixed="pinColumns">
         <template #default="{row}">
           <ElButton v-if="editing&&!row.prior" link size="small" type="primary" :icon="EditPen" @click="open(row)">{{ pointTitle(row) }}</ElButton>
           <b v-else>{{ pointTitle(row) }}</b>
@@ -169,7 +191,7 @@ function cellState(p,v){
           <small v-if="!templateOnly">{{ requirements(row) }}</small>
           <small v-else-if="row.kind!=='尺寸'||validatePoint(row)">{{requirements(row)}}</small>
           <small v-if="row.retained" class="warning">本批保留 · 不同步</small>
-          <small v-if="row.recommended&&!row.prior" class="warning">上轮超差 · 推荐复检</small>
+
         </template>
       </ElTableColumn>
       <template v-if="templateOnly">
@@ -195,12 +217,18 @@ function cellState(p,v){
             class="measure-value" :class="cellState(row,row.values[i-1])" inputmode="decimal" placeholder="—" @keydown.enter="nextInput"/>
         </template>
       </ElTableColumn>
+      <ElTableColumn v-if="!templateOnly" label="备注" min-width="132">
+        <template #default="{row}">
+          <ElInput v-if="editing&&!row.prior" v-model="row.remark" :aria-label="pointTitle(row)+'备注'" maxlength="100" placeholder="如试装 OK"/>
+          <span v-else>{{row.remark||'—'}}</span>
+        </template>
+      </ElTableColumn>
       <ElTableColumn v-if="!templateOnly" label="判别" align="center" min-width="94">
         <template #default="{row}">
           <b :class="{danger:issues(row),success:rowResult(row)==='正常',warning:rowResult(row)==='人工判读'||validatePoint(row)}">{{rowResult(row)}}</b>
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="editing" width="103" align="center" fixed="right" label="操作">
+      <ElTableColumn v-if="editing" :width="previous?150:103" align="center" :fixed="pinColumns?'right':false" label="操作">
         <template #default="{row}">
           <ElButton v-if="templateOnly" :data-edit-point="row.id" size="small" @click="open(row)">编辑</ElButton>
           <template v-else-if="row.prior">
@@ -210,6 +238,7 @@ function cellState(p,v){
           </template>
           <ElButton v-else-if="validatePoint(row)" type="primary" plain size="small" @click="open(row)">核对标准</ElButton>
           <ElButton v-else type="primary" size="small" plain :icon="Plus" @click="addSample(row)">加测</ElButton>
+          <ElButton v-if="previous&&!row.prior" size="small" type="danger" plain @click="removeRetest(row)">移除</ElButton>
         </template>
       </ElTableColumn>
     </ElTable>
@@ -250,6 +279,7 @@ function cellState(p,v){
 </template>
 
 <style scoped>
+.empty-recheck{border-radius:0;padding:9px var(--pad)}
 .readings :deep(.current-cycle td.el-table__cell){background:#eef6ff}
 .readings :deep(.current-cycle td:first-child){box-shadow:inset 3px 0 #409eff}
 .readings :deep(td.el-table__cell){height:49px}

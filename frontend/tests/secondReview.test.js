@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {demoBatches,stageInspection,createReport,ownerOf,takeOver,point,clone} from '../src/iqc.js'
-import {groupedPoints,addRetest,restoreAbnormal,fullRows,batchConclusion,roundNotes,inspector} from '../src/iqcRounds.js'
+import {groupedPoints,addRetest,fullRows,batchConclusion,roundNotes,inspector} from '../src/iqcRounds.js'
 import {assign,bucket,buckets,withinPeriod,statusText} from '../src/lead.js'
 import {saveVersion,catalog,templatePoints} from '../src/iqcTemplate.js'
 import {departments,examples,saveComplaint} from '../src/complaints.js'
@@ -14,16 +14,16 @@ function previous(){
  x.no=y.no='02'
  return {type:'初检',id:'A-1',points:[x,y],visual:{decision:'不合格'},decision:'不合格'}
 }
-test('1A 同点号不同项目分组，补齐不重复，保留原值，第三轮可追加首轮未复检项目',()=>{
+test('1A 同点号不同项目分组，手选不重复，保留原值，第三轮可追加首轮未复检项目',()=>{
  const a=previous(),before=clone(a),b={type:'复检 1',id:'A-2',points:[]}
- restoreAbnormal(b,a,500)
+ assert.ok(addRetest(b,a.points[0]))
  assert.equal(b.points.length,1)
- assert.equal(b.visual.decision,'')
+ assert.equal(b.visual,undefined)
  b.points[0].values[0]='10.026'
- restoreAbnormal(b,a,500)
+ assert.equal(addRetest(b,a.points[0]),false)
  assert.equal(b.points[0].values[0],'10.026')
  const c={points:[]}
- restoreAbnormal(c,b,500)
+ addRetest(c,b.points[0])
  assert.equal(c.visual,undefined)
  assert.equal(addRetest(c,a.points[1],500),true)
  assert.equal(addRetest(c,a.points[1],500),false)

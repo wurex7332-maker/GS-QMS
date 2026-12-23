@@ -1,3 +1,4 @@
+import {addRetest} from '../src/iqcRounds.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {limits,extract} from '../src/matchPoints.mjs'
@@ -17,6 +18,7 @@ test('按表头定位项目和量具，跳过读数及签核',()=>{
 test('外观描述完整保留，复检清空，旧记录不改',()=>{
  const b=demoBatches()[2],prior=JSON.stringify(b)
  const r=createReport(b)
+ addRetest(r,b.records[0].points.at(-1))
  fillExample(r.points,false)
  const p=r.points.at(-1)
  p.values[2]='边缘轻微划痕'
@@ -26,7 +28,9 @@ test('外观描述完整保留，复检清空，旧记录不改',()=>{
  assert.equal(summary(r.points).defects,1)
  b.records.push(JSON.parse(JSON.stringify(r)))
  assert.equal(b.records.at(-1).points.at(-1).values[2],'边缘轻微划痕')
- assert.deepEqual(createReport(b).points.at(-1).values,Array(5).fill(''))
+ const next=createReport(b)
+ addRetest(next,p)
+ assert.deepEqual(next.points.at(-1).values,Array(5).fill(''))
  b.records.pop();assert.equal(JSON.stringify(b),prior)
 })
 test('三类各 20 家，跨类去重，样本与料号匹配',()=>{

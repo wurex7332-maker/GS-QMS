@@ -131,6 +131,7 @@ export function upgradedDraft(record,current,history=[]){
    if(!prior&&record.type!=='初检')continue
    if(prior&&prior.kind===p.kind&&pointUnit(prior)===pointUnit(p)){
      p.values=prior.values
+     if(prior.remark)p.remark=prior.remark
      p.id=prior.id
      old.delete(key)
    }else{
@@ -140,7 +141,7 @@ export function upgradedDraft(record,current,history=[]){
    rows.push(p)
  }
  for(const p of [...old.values(),...next.points.filter(p=>p.retained)]){
-   if(!p.values.some(v=>v!=null&&String(v).trim()!==''))continue
+   if(!p.remark&&!p.values.some(v=>v!=null&&String(v).trim()!==''))continue
    p.retained=true
    if(rows.some(row=>row.id===p.id))p.id=++max
    p.standardKey='retained-'+p.id

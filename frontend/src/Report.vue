@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, inject, nextTick, onMounted, onUnmounted } from 'vue'
-import {ElButton,ElForm,ElFormItem,ElInput,ElRadioButton,ElRadioGroup,ElTag} from 'element-plus'
+import {ElMessage,ElButton,ElForm,ElFormItem,ElInput,ElRadioButton,ElRadioGroup,ElTag} from 'element-plus'
 import {ElMessageBox} from './iqcDialog'
 import { Printer, Plus, Document } from '@element-plus/icons-vue'
 import { resumeReport, reportSummary, tone, pendingLabel, visualError, recheckCause, last, canWork, newVisual } from './iqc'
@@ -13,6 +13,8 @@ import Measurements from './Measurements.vue'
 import DispositionPanel from './DispositionPanel.vue'
 import InspectionActor from './InspectionActor.vue'
 import WorkLog from './WorkLog.vue'
+import {sortingSummary} from './iqcSorting'
+import SortingResults from './SortingResults.vue'
 import VisualCheck from './VisualCheck.vue'
 import PartAlerts from './PartAlerts.vue'
 import {accounts,actorKey,isException,progress,selfResults,isIqc} from './disposition'
@@ -25,6 +27,7 @@ const index=ref(props.readOnly?Math.max(0,props.target?props.batch.records.findI
 const editing=computed(()=>index.value===-1)
 const draft=ref(resumeReport(props.batch))
 const record=computed(()=>editing.value ? draft.value : props.batch.records[index.value])
+const photosBusy=ref(false)
 const attempted=ref(false)
 const measureBatch=computed(()=>{
  const t=versions.value.find(v=>v.code===props.batch.code&&v.version===record.value.templateVersion)
@@ -77,6 +80,10 @@ const incomplete=computed(()=>{
   if (!record.value.basis.trim()) return '待填写检验依据'
   const visual=record.value.recheck&&!record.value.visual?'':visualError(record.value.visual,props.batch.qty)
   if(visual)return visual
+  if(record.value.sorting){
+    const error=sortingSummary(record.value.sorting,props.batch.qty).error
+    if(error)return error
+  }
   if(record.value.decision==='不合格'&&plan.value.type==='self'){
     if(!plan.value.result)return '请选择处置结果'
   }
@@ -89,6 +96,7 @@ function view(i){
   window.scrollTo(0,0)
 }
 async function canLeave(){
+  if(photosBusy.value||downloading.value){ElMessage.warning('正在处理图片或下载报告，请稍后再离开');return false}
   if (!dirty.value) return true
   try {
     const message=editing.value && props.batch.draft ? '上次保存的草稿会保留，本次未保存的修改将丢失。' : '当前填写的内容还未保存。'
@@ -102,17 +110,18 @@ async function change(i) {
   if (i===-1) draft.value=resumeReport(props.batch)
   view(i)
 }
-function saveDraft(){
+function saveDraft(onSaved){
+  if(photosBusy.value)return
   attempted.value=false
-  emit('save-draft',draft.value)
+  emit('save-draft',draft.value,onSaved)
 }
 function save() {
-  if (incomplete.value) return saveDraft()
+  if(photosBusy.value||downloading.value||!editing.value||!mine.value)return
   attempted.value=true
   if (editing.value&&mine.value) emit('save',record.value)
 }
 function beforeUnload(event) {
-  if (dirty.value) { event.preventDefault(); event.returnValue=true }
+  if (dirty.value||photosBusy.value) { event.preventDefault(); event.returnValue=true }
 }
 onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
 onUnmounted(()=>window.removeEventListener('beforeunload',beforeUnload))
@@ -124,15 +133,28 @@ function showPreview(open){
   preview.value=open
   nextTick(()=>window.scrollTo(0,open?0:reportY))
 }
+const paper=ref(),downloading=ref(false)
+async function download(){
+ if(downloading.value||photosBusy.value)return
+ downloading.value=true
+ try{
+   await nextTick()
+   await paper.value.download()
+ }catch(error){
+   console.error(error)
+   ElMessage.error('PDF 生成失败，内容已保留，请重试或通过打印另存 PDF')
+ }finally{downloading.value=false}
+}
 const printReport=()=>window.print()
 </script>
 
 <template>
   <div :class="{'print-preview':preview}">
   <div v-if="preview" class="preview-tools actions">
-    <b>A4 整批报告 · {{batch.id}}</b>
-    <ElButton @click="showPreview(false)">返回报告</ElButton>
-    <ElButton type="primary" :icon="Printer" @click="printReport">打印 / 另存 PDF</ElButton>
+    <b>A4 {{editing?'草稿 · 未正式提交':'整批报告'}} · {{batch.id}}</b>
+    <ElButton :disabled="downloading" @click="showPreview(false)">返回报告</ElButton>
+    <ElButton :loading="downloading" @click="download">下载 PDF</ElButton>
+    <ElButton type="primary" :icon="Printer" @click="printReport">打印{{editing?'草稿':'完整报告'}}</ElButton>
   </div>
   <div class="screen">
     <div class="page-title report-title">
@@ -140,8 +162,11 @@ const printReport=()=>window.print()
       <ElTag v-if="readOnly" type="info">只读报告</ElTag>
       <ElTag>{{ record.type }}{{editing ? (batch.draft?' · 草稿':' · 录入中') : ''}}</ElTag>
       <div v-if="editing" class="actions">
+        <small v-if="photosBusy">正在处理图片，请稍候</small>
         <small v-if="batch.draft">{{dirty?'有未保存的修改 · ':''}}草稿保存于 {{batch.draft.savedAt}}</small>
-        <ElButton :icon="Document" @click="saveDraft">保存草稿</ElButton>
+        <ElButton :icon="Printer" :disabled="photosBusy" @click="showPreview(true)">打印草稿</ElButton>
+        <ElButton :disabled="photosBusy" :loading="downloading" @click="download">下载草稿 PDF</ElButton>
+        <ElButton :icon="Document" :disabled="photosBusy" @click="saveDraft">保存草稿</ElButton>
       </div>
       <div v-else class="actions">
         <InspectionActor v-if="!readOnly" in-report :before-change="canLeave"/>
@@ -188,10 +213,11 @@ const printReport=()=>window.print()
     <Measurements :key="record.id" :batch="measureBatch" :report="record" :previous="comparison" :editing="editing" :attempted="attempted">
       <template #sync><TemplateLink v-if="editing&&mine" :batch="batch" :record="record" @update="r=>draft=r"/></template>
     </Measurements>
-    <VisualCheck :data="record.visual" :qty="batch.qty" :history="history" :round="record.type" :editing="editing" @append="record.visual=newVisual(batch.qty,!!comparison?.visual?.special)"/>
+    <VisualCheck :key="record.id" :data="record.visual" @busy="v=>photosBusy=v" @remove="record.visual=null" :qty="batch.qty" :history="history" :round="record.type" :editing="editing" @append="record.visual=newVisual(batch.qty,!!comparison?.visual?.special)"/>
+    <SortingResults v-if="record.sorting" :key="record.id" :record="record" :history="history" :qty="batch.qty" :editing="editing" :busy="photosBusy" @save="saveDraft"/>
     <section v-if="editing" class="decision">
-      <div class="bar"><h2>系统判别</h2>
-        <strong :class="totals.visualFailed||totals.over || totals.defects?'danger':totals.manualThread||totals.missing||!totals.count?'':'success'">{{totals.text}}</strong>
+      <div class="bar"><h2>{{record.recheck?'本轮判定':'系统判别'}}</h2>
+        <strong :class="totals.visualFailed||totals.over || totals.defects?'danger':totals.manualThread||totals.manualDimensions||totals.missing||!totals.count?'':'success'">{{totals.text}}</strong>
         <span v-if="totals.count">已录入 {{ totals.count-totals.missing }} / {{ totals.count }}</span>
       </div>
       <ElForm label-width="108px" @submit.prevent="save">
@@ -230,15 +256,15 @@ const printReport=()=>window.print()
           <template v-if="incomplete">{{incomplete}}，补齐后可正式提交。</template>
           <template v-else>已填写完整，请核对后正式提交。</template>
         </small>
-        <ElButton :type="incomplete?'primary':'default'" @click="saveDraft">保存{{inspectionType}}草稿</ElButton>
-        <ElButton v-if="!incomplete" type="primary" @click="save">{{submitTitle}}</ElButton>
+        <ElButton :disabled="photosBusy" :type="incomplete?'primary':'default'" @click="saveDraft">保存{{inspectionType}}草稿</ElButton>
+        <ElButton v-if="!incomplete" :disabled="photosBusy" type="primary" @click="save">{{submitTitle}}</ElButton>
       </div>
 
     </section>
     <DispositionPanel ref="disposition" v-else :historical="!isLatest" :key="record.id" :record="record" :can-label="canLabel" :read-only="locked" @act="input=>emit('act',record.id,input)"/>
     <WorkLog v-if="!editing" :batch="batch"/>
   </div>
-  <IqcPaper v-if="!editing&&!embedded" :batch="batch"/>
+  <IqcPaper v-if="!embedded&&(!editing||preview||downloading)" ref="paper" :batch="batch" :draft="editing?record:null" :dirty="dirty"/>
   </div>
 </template>
 

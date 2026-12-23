@@ -1,12 +1,12 @@
 <script setup>
-import {computed,inject,ref,defineAsyncComponent} from 'vue'
+import {computed,inject,ref} from 'vue'
 import {ElButton,ElTag} from 'element-plus'
 import {ElDialog} from './iqcDialog'
 import {Clock,ChatLineSquare} from '@element-plus/icons-vue'
 import {actorKey,isIqc} from './disposition'
 import {complaintKey} from './complaints'
 import ComplaintRecords from './ComplaintRecords.vue'
-const HistoryReports=defineAsyncComponent(()=>import('./HistoryReports.vue'))
+import HistoryReports from './HistoryPanel.vue'
 const props=defineProps({batch:Object,batches:Array})
 const actor=inject(actorKey),{complaints}=inject(complaintKey)
 const open=ref('')

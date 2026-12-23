@@ -63,7 +63,7 @@ function addExamples(rows){
  return persist([...rows,...batches.value])
 }
 provide(teamKey,{handoff,markLabels})
-const HistoryReports=defineAsyncComponent(()=>import('./HistoryReports.vue'))
+import HistoryReports from './HistoryPanel.vue'
 const QualityBoard = defineAsyncComponent(()=>import('./quality/QualityBoard.vue'))
 const QeShell = defineAsyncComponent(()=>import('./qe/QeShell.vue'))
 function boardRoute() {
@@ -130,17 +130,26 @@ async function syncRoute(){
 window.addEventListener('hashchange',syncRoute)
 onUnmounted(()=>window.removeEventListener('hashchange',syncRoute))
 
+const readFailed=ref(false)
 let snapshot
 function read() {
   try {
     snapshot = localStorage.getItem(key)
-    return snapshot ? JSON.parse(snapshot) : demoBatches()
+    const saved=snapshot===null?demoBatches():JSON.parse(snapshot)
+    if(!Array.isArray(saved)||saved.some(b=>!Array.isArray(b?.records)))throw Error('记录格式异常')
+    readFailed.value=false
+    return saved
   } catch {
     ElMessage.error('无法读取演示记录，请检查浏览器存储设置')
-    return demoBatches()
+    readFailed.value=true
+    return []
   }
 }
 const batches = ref(read())
+function retryLocal(){
+ reloadTemplates()
+ if(!active.value&&!templateFailure.value)batches.value=read()
+}
 // 空闲标签页接收其他演示账号保存的版本。正在录入时保留输入并由 persist 校验，禁止覆盖。
 function onStorage(event){
   if(event.key===templateStore&&!templateMode.value)reloadTemplates()
@@ -223,6 +232,7 @@ function clearSelection(){
 }
 const report = ref()
 function persist(data) {
+  if(readFailed.value)return false
   if(templateFailure.value){ElMessage.error('本机 IQC 配置读取失败，请先恢复后再保存');return false}
   try {
     if (snapshot !== localStorage.getItem(key)) {
@@ -239,11 +249,12 @@ function persist(data) {
     return false
   }
 }
-function saveDraft(record){
+function saveDraft(record,onSaved){
   try{
     const next=stageInspection(batches.value,active.value,record,true,actor.value)
     if(!persist(next))return
     incoming.value=null
+    if(typeof onSaved==='function')onSaved()
     ElMessage.success('草稿已保存，可从工作台或台账继续检验')
   }catch(error){ElMessage.warning(error.message)}
 }
@@ -307,7 +318,7 @@ async function reset() {
     <AppFrame :view="navView" @select="navigate">
       <div v-if="templateFailure&&!isQeView(board)" role="alert">
         IQC 模板或日历读取失败，已暂停写入。请检查本机存储，原有记录已保留。
-        <ElButton @click="reloadTemplates">重新读取</ElButton>
+        <ElButton @click="retryLocal">重新读取</ElButton>
       </div>
       <KeepAlive>
         <QeShell ref="qeShell" v-if="isQeView(board)" :path="board"/>
@@ -328,7 +339,8 @@ async function reset() {
             </div>
           </div>
           <div v-if="archive&&!historyOpen" class="back-line">组长工作台筛选 · 已完成 {{archive.length}} 批 <ElButton size="small" @click="archive=null">查看全部报告</ElButton></div>
-          <HistoryReports v-if="board==='reports'" :batches="archive?batches.filter(b=>archive.includes(b.id)):batches" @detail="v=>historyOpen=v" @desk="go('workbench')"/>
+          <div v-if="readFailed" role="alert">本机检验记录读取失败，已暂停写入。<ElButton @click="batches=read()">重新读取</ElButton></div>
+          <HistoryReports v-else-if="board==='reports'" :batches="archive?batches.filter(b=>archive.includes(b.id)):batches" @detail="v=>historyOpen=v" @desk="go('workbench')"/>
           <PendingTable v-show="!board&&!active" class="ledger" :batches="batches" @go="go" @inspect="openFromLedger"/>
           <template v-if="!board&&active">
             <div class="back-line">

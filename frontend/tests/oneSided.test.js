@@ -1,3 +1,4 @@
+import {addRetest} from '../src/iqcRounds.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {utils,write} from '@e965/xlsx'
@@ -79,7 +80,9 @@ test('单边演示读数和复检不使用虚构的另一侧限值',()=>{
     assert.equal(summary([p]).over,0)
     fillExample([p],true)
     assert.equal(summary([p]).over,1)
-    const copy=createReport({id:'demo',records:[{points:[p]}]}).points[0]
+    const r=createReport({id:'demo',records:[{points:[p]}]})
+    addRetest(r,p)
+    const copy=r.points[0]
     assert.equal(requirements(copy),requirements(p))
     assert.deepEqual(copy.values,Array(5).fill(''))
   }
