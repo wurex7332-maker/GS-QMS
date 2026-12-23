@@ -7,6 +7,7 @@ import 'element-plus/es/components/date-picker/style/css'
 import 'element-plus/es/components/pagination/style/css'
 import 'element-plus/es/components/empty/style/css'
 import {stages,dates,replay,atStage,tally,ratio} from './projects'
+import {ownerHistory} from '../qe/timeliness.js'
 import TimelinessBoard from '../qe/TimelinessBoard.vue'
 import {db,commit} from '../qe/store'
 import {lanes} from '../qe/trial.js'
@@ -59,6 +60,7 @@ function selectGroup(value){
   filters.value.group=name
 }
 function options(k){
+  if(k==='owner')return ownerHistory(projects.value.flatMap(p=>p.issues))
   if(k==='stage') return [...new Set(projects.value.flatMap(p=>phases(p).slice(0,p.stage+1)))]
   if(k==='model')return [...new Set(projects.value.flatMap(p=>p.models))]
   if(k==='status')return ['待分析','改善中','待验证','暂时控制','待结案','已结案']

@@ -4,7 +4,7 @@ import {seed,follow,register,saveVerification,closureBlock,today} from '../src/q
 import {issueState,activeActions} from '../src/qe/trial.js'
 import {ledgerRow,occurrenceRows,previewRows,insertRows,ledgerColumns,ledgerTable} from '../src/qe/ledger.js'
 import {startEdit,saveInline,filterRows} from '../src/qe/inline.js'
-import {issueRounds} from '../src/qe/timeliness.js'
+import {issueRounds,compareProjects,verdict} from '../src/qe/timeliness.js'
 import {atStage} from '../src/quality/projects.js'
 import * as trial from '../src/qe/trial.js'
 import {makeBook} from '../src/qe/workbook.js'
@@ -206,4 +206,56 @@ test('CR09 旧签核补证后保留备注与调期，已结案历史不撤销',(
   e.verified='旧人员'
   trial.restoreLegacy(p,i)
   assert.equal(issueState(i),'已结案')
+})
+
+test('S04-13 异常措施单列，正常同组措施保留，两种计划分母均剔除异常',()=>{
+  const {p,i,act,verify,u}=setup()
+  act({due:'2026-01-20',finished:'2026-01-14'})
+  act({due:'2026-01-20',finished:'2026-01-16',owner:'张帆'})
+  verify(0);verify(1)
+  follow(p,i,u,{kind:'结案',detail:'旧记录'})
+  i.events.forEach(e=>e.date='2026-01-15')
+  const options={start:'2026-01-01',end:'2026-01-31',cut:'2026-01-21'}
+  for(const basis of ['original','adjusted']){
+    const s=compareProjects([p],{...options,basis}).summary
+    assert.equal(s.overall.total,0)
+    assert.equal(s.improvement.count,1)
+    assert.equal(s.improvement.total,1)
+    assert.equal(s.reviewMeasures.length,1)
+    assert.equal(s.reviewMeasures[0].measure.n,2)
+    assert.match(s.reviewMeasures[0].measure.warning,/晚于结案/)
+    const only=compareProjects([p],{...options,basis,filters:{owner:'张帆'}}).summary
+    assert.equal(only.improvement.rate,'—')
+    assert.equal(only.reviewMeasures.length,1)
+  }
+})
+test('S04-13 存量未来实际日期与截止日后正常完成分开处理',()=>{
+  const {p,i,act}=setup()
+  act({due:'2026-01-10',finished:'2026-01-13'})
+  i.events.forEach(e=>e.date='2026-01-01')
+  const before={start:'2026-01-01',end:'2026-01-31',cut:'2026-01-12'}
+  const normal=compareProjects([p],before).summary
+  assert.equal(normal.improvement.total,1)
+  assert.equal(normal.improvement.count,0)
+  assert.equal(normal.unknown.length,0)
+  i.actions[0].finished=future
+  const s=compareProjects([p],{...before,cut:today()}).summary
+  assert.equal(s.unknown.length,1)
+  assert.equal(s.reviewMeasures.length,1)
+  assert.equal(s.improvement.total,0)
+  assert.match(s.reviewMeasures[0].measure.warning,/晚于今天/)
+})
+test('S04-13 原期延期 5 天、调期提前 5 天，复发后可按旧等级与原负责人回查',()=>{
+  const {p,i,act,verify,cancel,edit}=setup()
+  const due='2026-01-20',finished='2026-01-14',owner='原负责人'
+  act({owner,due:'2026-01-10',finished});act({owner,due,finished})
+  act({owner,due,finished},0);cancel(1);verify(0,true)
+  i.events.forEach((e,n)=>e.date='2026-01-'+['01','02','03','05','06','14','15'][n])
+  i.actions[1].disposition.date='2026-01-06'
+  edit({cause:'新原因',grade:'C',owner:'现负责人'},true)
+  const opts={start:'2026-01-01',end:'2026-01-31',cut:today(),filters:{owner,grade:'A'}}
+  const s=compareProjects([p],opts).summary
+  assert.equal(s.overall.total,1)
+  assert.equal(verdict(s.overall.rows[0],'original',opts.cut),'延期 5 天')
+  assert.equal(verdict(s.overall.rows[0],'adjusted',opts.cut),'提前 5 天')
 })

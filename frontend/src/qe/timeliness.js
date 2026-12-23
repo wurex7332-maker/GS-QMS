@@ -55,7 +55,14 @@ function measures(issue,start,end,events,cut){
   })
 }
 
+// 历史选项与投影读取同一批责任事实，包含行内编辑和详情改派前的负责人。
+export function ownerHistory(issues){
+  return [...new Set(issues.flatMap(i=>[i.owner,...(i.actions||[]).map(a=>a.owner),
+    ...i.events.flatMap(e=>[e.owner,e.before?.owner,e.snapshot?.owner,e.priorAction?.owner,e.action?.owner])]).filter(Boolean))]
+}
+
 export function issueRounds(p,i,cut=localDay()){
+  const businessDay=p.exampleDay||localDay()
   const voidDate=asDate(i.voided?.at?.split(' ')[0])
   if(i.voided&&(!voidDate||voidDate<=cut))return []
   const events=i.events||[]
@@ -74,9 +81,14 @@ export function issueRounds(p,i,cut=localDay()){
     // 截止日之后第一次修改前的快照，或本轮结案时的冻结值。
     const next=events.slice(events.indexOf(last)+1).find(e=>e.before)
     const fact=closed?.snapshot||next?.before||i
-    const warning=active.some(m=>m.uncertain)?'旧日期变更无法唯一关联措施':
-      actual&&active.some(m=>m.recordedFinish>actual)?'实际完成日期晚于结案日':
-      (closed&&!actual||!closed&&last.status==='已结案')?'缺少可靠结案日期':''
+    // 截止日后的正常完工只影响历史进度，未来错误按业务当天识别。
+    for(const m of active){
+      m.warning=m.uncertain?'旧日期变更无法唯一关联措施':
+        actual&&m.recordedFinish>actual?'实际完成日期晚于结案日':
+        m.recordedFinish>businessDay?'实际完成日期晚于今天':''
+    }
+    const warning=active.find(m=>m.warning)?.warning||
+      ((closed&&!actual||!closed&&last.status==='已结案')?'缺少可靠结案日期':'')
     const ambiguous=!!warning
     const current=last===events.at(-1)&&i.createdBy&&!i.voided
     results.push({id:i.id,serial:String(issueNumber(i,seq)),title:fact.title,project:p.code,label:projectLabel(p),grade:fact.grade,
@@ -134,7 +146,14 @@ export function summarize(rounds,{basis='original',start,end,cut,owner}){
   const closedLate=eligible.filter(r=>r.actual&&r.actual>r[basis])
   const overdue=eligible.filter(r=>!r.actual&&r[basis]<cut).sort((a,b)=>a[basis].localeCompare(b[basis]))
   const today=eligible.filter(r=>!r.actual&&r[basis]===cut)
-  const actions=rounds.flatMap(r=>r.active.filter(m=>!m.uncertain&&m.adjusted&&due(m[basis])&&(!owner||m.owner===owner)).map(m=>({...r,measure:m})))
+  const actions=[],reviewMeasures=[]
+  for(const r of rounds){
+    for(const measure of r.active){
+      if(owner&&measure.owner!==owner)continue
+      if(measure.warning)reviewMeasures.push({...r,measure})
+      else if(measure.adjusted&&due(measure[basis]))actions.push({...r,measure})
+    }
+  }
   const latest=rounds.filter(r=>r.latest)
   return {original,adjusted,overall,
     originalRepeat:metric(original.rows.filter(r=>r.repeat),closedOnTime('original')),
@@ -143,7 +162,7 @@ export function summarize(rounds,{basis='original',start,end,cut,owner}){
     repeat:metric(eligible.filter(r=>r.repeat),closedOnTime(basis)),
     improvement:metric(actions,r=>!!r.measure.finished&&r.measure.finished<=r.measure[basis]),
     coverage:metric(latest,r=>r.complete),closedLate,overdue,today,
-    incomplete:latest.filter(r=>!r.complete),unknown:rounds.filter(r=>r.ambiguous),
+    incomplete:latest.filter(r=>!r.complete),reviewMeasures,unknown:rounds.filter(r=>r.ambiguous),
     ages:bands.map(([name,min,max])=>({name,rows:overdue.filter(r=>{
       const n=days(cut,r[basis])
       return n>=min&&n<=max

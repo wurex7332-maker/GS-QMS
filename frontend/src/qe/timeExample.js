@@ -9,7 +9,7 @@ const titles=['摇臂松动','线轮干涉','手把转动异响','线壳定位�
 const dueDate=d=>'2026-12-'+String(d).padStart(2,'0')
 export function exampleProjects(){
   return profiles.map(([code,name,phase,owner,first,size,measureCount,repeat,open,shift,slow],index)=>{
-    const p={code,name,lead:'林悦',assist:[],models:[code+'-100'],group:'工程'+['一','二','三','一'][index]+'组',
+    const p={code,name,exampleDay:'2026-12-31',lead:'林悦',assist:[],models:[code+'-100'],group:'工程'+['一','二','三','一'][index]+'组',
       engineer:owner,phases:['FOT',phase],stage:1,issues:[]}
     let extra=measureCount-first-repeat.length
     for(let n=1;n<=size;n++){
