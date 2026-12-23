@@ -69,3 +69,34 @@ test('S03-T23 停用后仅在用措施可验证，历史责任人不可新增',a
     await expect(button('确认结案')).toHaveCount(0)
   })
 })
+
+test('S03-10 旧签核冲突进入待验证，重新验证后回到待确认结案',async()=>{
+  await withApp(async({q,page,click,menu,rows,data})=>{
+    await q('.qcards section').filter({hasText:'NX ·'}).getByRole('button',{name:/进入台账/}).click()
+    await click('1 验证')
+    const sign=async()=>{
+      await q('.verify-box .el-radio-button').filter({hasText:'有效控制'}).click()
+      await q('.verify-box textarea').fill('复测通过')
+      await click('仅保存验证')
+      await expect(rows.first()).toContainText('待结案')
+    }
+    await sign()
+    const db=await data(),i=db.projects.find(p=>p.code==='NX').issues[0]
+    const e=i.events.at(-1)
+    for(const a of [i.actions[0],e,e.action]){delete a.actionId;delete a.actionIndex}
+    e.verified='不匹配人员'
+    await page.evaluate(db=>localStorage.setItem('gs-qms:qe-demo:v1',JSON.stringify(db)),db)
+    await page.reload()
+    await expect(rows.first()).toContainText('旧验证待核对')
+    await menu('QE','验证清单')
+    await expect(q('.verify-queue .el-table')).toContainText('NX-001')
+    await menu('QE','问题台账')
+    await click('1 验证')
+    await sign()
+    await page.reload()
+    await expect(rows.first()).toContainText('待结案')
+    await menu('QE','验证清单')
+    await q('.queue-tabs button').filter({hasText:'待确认结案'}).click()
+    await expect(q('.verify-queue .el-table')).toContainText('NX-001')
+  })
+})

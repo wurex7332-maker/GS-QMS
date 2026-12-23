@@ -110,3 +110,43 @@ test('CR10 停用后单条按在用索引验证',()=>{
   verify(1,true)
   assert.equal(issueState(i),'已结案')
 })
+
+test('CR09 已有依据但旧签核冲突或无法唯一关联时，不得确认结案',()=>{
+  for(const reason of ['不同签核人','无事件','重名','快照冲突']){
+    const {i,p,act,verify,u}=setup()
+    act();verify()
+    const e=i.events.at(-1),a=i.actions[0]
+    for(const v of [e,e.action,a]){delete v.actionIndex;delete v.actionId}
+    if(reason==='不同签核人')e.verified=p.assist[0]
+    if(reason==='无事件')i.events.pop()
+    if(reason==='重名')i.actions.push({...a})
+    if(reason==='快照冲突')e.action.verifier=p.assist[0]
+    for(let pass=0;pass<2;pass++){
+      trial.restoreLegacy(p,i)
+      assert.equal(a.evidence,'复测合格')
+      assert.equal(trial.effective(a),false,reason)
+      assert.equal(issueState(i),'待验证')
+      assert.equal(trial.verificationGroup(i,p),'当前待验证')
+      assert.throws(()=>follow(p,i,u,{kind:'结案',detail:'确认'}),/核对/)
+    }
+    for(const n of i.actions.keys())verify(n)
+    trial.restoreLegacy(p,i)
+    assert.equal(trial.verificationGroup(i,p),'待确认结案')
+    assert.equal(closureBlock(i),'')
+  }
+})
+test('CR09 旧签核补证后保留备注与调期，已结案历史不撤销',()=>{
+  const {i,p,act,verify,edit,u}=setup()
+  act();verify()
+  const e=i.events.at(-1),a=i.actions[0]
+  for(const v of [e,e.action,a]){delete v.actionIndex;delete v.actionId}
+  delete a.evidence
+  trial.restoreLegacy(p,i)
+  edit({note:'补充记录',due:future})
+  trial.restoreLegacy(p,i)
+  assert.equal(closureBlock(i),'')
+  follow(p,i,u,{kind:'结案',detail:'完成'})
+  e.verified='旧人员'
+  trial.restoreLegacy(p,i)
+  assert.equal(issueState(i),'已结案')
+})
