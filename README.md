@@ -7,7 +7,7 @@
 **首轮原型迭代，正式业务验收待完成。** 首轮为 IQC、S03 QE 和 S04 两类看板。[二期](docs/PRD/GS%20QMS%20第一版产品需求.md#5-二期开发)包括 ERP、标签打印与追溯、外观 AQL。
 
 - **负责人**　看[里程碑跟进表](docs/development/开发任务总计划.md#里程碑跟进表)。IQC 同料号不同供应商、草稿隔离和批量贴标[已验收通过](docs/testing/业务验收标准.md#iqc-供应商草稿隔离与批量贴标验收)，其余范围按记录分别确认。
-- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。[IQC-T38](docs/testing/业务验收标准.md#iqc-t38-合并后主工程回归) 批次存储保护和 [IQC-T39](docs/testing/业务验收标准.md#iqc-t39-合并后主工程回归) 模板与工作日历校验均已合入，开发回归通过，业务待验收。[IQC-T40 缺项定位](docs/testing/业务验收标准.md#iqc-t40-旧挑选草稿恢复与补录关联点)已在 `codex/iqc-t40` 修复并复测，未合入。
+- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。[IQC-T38](docs/testing/业务验收标准.md#iqc-t38-合并后主工程回归) 批次存储保护、[IQC-T39](docs/testing/业务验收标准.md#iqc-t39-合并后主工程回归) 模板与工作日历校验和 [IQC-T40](docs/testing/业务验收标准.md#iqc-t40-合并后主工程回归) 旧挑选草稿缺项定位均已合入，主工程开发回归通过，业务待验收。
 - **判断依据**　[PRD](docs/PRD/GS%20QMS%20第一版产品需求.md)查规则，[总方案](docs/design/产品设计总方案.md)查业务关系，[验收记录](docs/testing/业务验收标准.md)查实测与签认。
 
 ## QE-R9 试改入口
@@ -18,7 +18,7 @@
 
 ## 有效版本
 
-**IQC 后续以开工时核对的最新 `main` 为基线。** 2026-12-24 核对本地与 GitHub `main` 均为 `245bce3`，已包含 IQC R10 的 [PR #10](https://github.com/wurex7332-maker/GS-QMS/pull/10)、IQC-T38 的 [PR #11](https://github.com/wurex7332-maker/GS-QMS/pull/11) 和 IQC-T39 的 [PR #12](https://github.com/wurex7332-maker/GS-QMS/pull/12)。接手时核对实际提交与工作区差异，开发任务获准后再从最新 `main` 建立独立分支。
+**IQC 后续以开工时核对的最新 `main` 为基线。** 2026-12-24 核对本地与 GitHub `main` 均为 `11f7fca`，已包含 IQC R10 的 [PR #10](https://github.com/wurex7332-maker/GS-QMS/pull/10)、IQC-T38 的 [PR #11](https://github.com/wurex7332-maker/GS-QMS/pull/11)、IQC-T39 的 [PR #12](https://github.com/wurex7332-maker/GS-QMS/pull/12) 和 IQC-T40 的 [PR #13](https://github.com/wurex7332-maker/GS-QMS/pull/13)。接手时核对实际提交与工作区差异，开发任务获准后再从最新 `main` 建立独立分支。
 
 ```powershell
 git rev-parse --show-toplevel --path-format=absolute --git-common-dir
