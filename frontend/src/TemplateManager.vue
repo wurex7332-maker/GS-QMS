@@ -9,7 +9,7 @@ import {actorKey,accounts} from './disposition'
 import {standards,compareStandards,reviewProblem,versionText,publish} from './iqcTemplate'
 import Measurements from './Measurements.vue'
 import TemplateChanges from './TemplateChanges.vue'
-const {templates,versions,templateMode,filters,reloadTemplates}=inject(leadKey)
+const {templates,versions,templateMode,filters,reloadTemplates,templateFailure}=inject(leadKey)
 const actor=inject(actorKey)
 const selected=ref(''),form=ref(null),mode=ref('edit'),history=ref(templateMode.value==='history'),review=ref(false)
 const current=computed(()=>templates.value.find(t=>t.code===selected.value))
@@ -71,6 +71,7 @@ function returnToEditor(){
 }
 function save(){
  try{
+  if(!reloadTemplates())return
   const next=publish(versions.value,form.value,actor.value)
   versions.value=next
   begin('edit',next.at(-1).code)
@@ -82,6 +83,7 @@ onUnmounted(reloadTemplates)
 <template>
  <ElDialog :model-value="true" :title="history?'模板变更履历':review?'核对共用模板变更':'检验模板管理'" width="min(1120px,95vw)" top="4vh" append-to-body class="iqc-lookup template-editor" :close-on-click-modal="false" :before-close="close">
   <div class="manager" ref="manager">
+   <div v-if="templateFailure" role="alert">{{templateFailure}}<ElButton size="small" @click="reloadTemplates">重新读取</ElButton></div>
    <div class="tools" v-if="!review">
     <template v-if="mode==='edit'||history">
      <ElSelect :model-value="selected" filterable aria-label="选择模板" style="width:275px" placeholder="输入料号或品名" @change="code=>change('edit',code)">

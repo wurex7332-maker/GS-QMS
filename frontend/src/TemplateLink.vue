@@ -8,7 +8,7 @@ import {compareStandards,reviewProblem,publish,syncForm,upgradedDraft,versionTex
 import TemplateChanges from './TemplateChanges.vue'
 const props=defineProps({batch:Object,record:Object})
 const emit=defineEmits(['update'])
-const {templates,versions}=inject(leadKey),actor=inject(actorKey)
+const {templates,versions,reloadTemplates,templateFailure}=inject(leadKey),actor=inject(actorKey)
 const current=computed(()=>templates.value.find(t=>t.code===props.batch.code))
 const newer=computed(()=>(current.value?.version||0)>(props.record.templateVersion||0))
 const mode=ref('')
@@ -30,6 +30,9 @@ const blocked=computed(()=>{
 watch(current,()=>{if(mode.value){mode.value='';ElMessage.warning('模板版本已变化，请重新核对')}})
 function confirm(){
  try{
+   const before=current.value
+   if(!reloadTemplates())return
+   if(before!==current.value)return ElMessage.warning('模板版本已变化，请重新核对')
    if(blocked.value)return ElMessage.warning(blocked.value)
    if(pushing.value){
      if(newer.value)throw Error('请先核对最新版本')
@@ -54,6 +57,7 @@ function confirm(){
  <small v-else-if="!record.points.length" class="hint-inline">添加检验点后可同步模板</small>
  <ElButton v-else size="small" @click="mode='push'">同步更新共用模板</ElButton>
  <ElDialog v-if="mode" :model-value="true" :title="pushing?'同步更新共用模板':'核对模板更新'" append-to-body class="iqc-lookup" width="min(920px,94vw)" @close="mode=''">
+  <div v-if="templateFailure" role="alert">{{templateFailure}}<ElButton size="small" @click="reloadTemplates">重新读取</ElButton></div>
   <b>{{batch.code}} · {{batch.name}}　{{pushing?record.basis:current.drawing}}</b>
   <p v-if="pushing">保存后所有 IQC 新建检验立即使用新版。只同步检验标准，不带入实测数据、供应商或结论。{{batch.records.length?'复检未选项目保持原样。':''}}</p>
   <template v-else>

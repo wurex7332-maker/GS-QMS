@@ -13,7 +13,7 @@ import {BatchStorageError,readBatchSnapshot,writeBatchSnapshot} from './iqcStora
 import InspectionActor from './InspectionActor.vue'
 import {templateStore,readVersions,catalog,startBatch} from './iqcTemplate'
 const TemplateManager=defineAsyncComponent(()=>import('./TemplateManager.vue'))
-import {readCalendar,startClock,clockText} from './iqcMetrics'
+import {calendarKey,readCalendar,startClock,clockText} from './iqcMetrics'
 import {leadKey,assign} from './lead'
 import {actorKey,applyAction,tasksFor,accounts,progress,isIqc,isException} from './disposition'
 import AppFrame from './AppFrame.vue'
@@ -45,20 +45,27 @@ watch(actor,()=>{
   if(!active.value&&!isQeView(board.value)&&board.value!=='workbench')go('workbench')
 })
 const archive=ref(null)
-const versions=ref([]),templateFailure=ref(false)
+const versions=ref([]),calendar=ref(null),templateFailure=ref('')
+// 两项都通过才切换配置。读取失败保留上次有效值，不卸载仍在编辑的表单。
 function reloadTemplates(){
+ let source='检验模板'
  try{
    const next=readVersions()
-   readCalendar()
-   versions.value=next
-   templateFailure.value=false
+   source='工作日历'
+   const days=readCalendar()
+   // 打开的模板编辑器保留原核对基线，由 publish 在保存时判断版本冲突。
+   if(!templateMode.value&&JSON.stringify(next)!==JSON.stringify(versions.value))versions.value=next
+   calendar.value=days
+   templateFailure.value=''
+   return true
  }catch{
-   templateFailure.value=true
+   templateFailure.value=source+'格式异常或不可读取，请恢复有效配置后重新读取。'
+   return false
  }
 }
 reloadTemplates()
 const templates=computed(()=>catalog(versions.value))
-provide(leadKey,{reloadTemplates,templateMode,transfer,versions,templates,filters,archive,addExamples})
+provide(leadKey,{reloadTemplates,templateMode,transfer,versions,templates,calendar,templateFailure,filters,archive,addExamples})
 function addExamples(rows){
  if(actor.value!=='leader'||!rows.length||rows.some(row=>batches.value.some(b=>b.id.toLowerCase()===row.id.toLowerCase())))return false
  return persist([...rows,...batches.value])
@@ -155,7 +162,7 @@ function retryLocal(){
 }
 function onStorage(event){
   if(event.key===key||event.key===null)reloadBatches()
-  if(event.key===templateStore&&!templateMode.value)reloadTemplates()
+  if(event.key===templateStore||event.key===calendarKey||event.key===null)reloadTemplates()
   if(event.key===storeKey&&!complaintOpen.value)complaints.value=readComplaints()
 }
 window.addEventListener('storage',onStorage)
@@ -163,25 +170,27 @@ onUnmounted(()=>window.removeEventListener('storage',onStorage))
 const targetReport=ref('')
 const readCompleted=ref(false)
 function beginInspection(batch){
-  const opened=startClock(startBatch(batch,templates.value.find(t=>t.code===batch.code)),actor.value,clockText(),readCalendar())
+  if(!reloadTemplates())return false
+  const opened=startClock(startBatch(batch,templates.value.find(t=>t.code===batch.code)),actor.value,clockText(),calendar.value)
   selected.value=batch.id
   incoming.value=opened===batch&&batches.value.some(b=>b.id===batch.id)?null:opened
+  return true
 }
 function inspect(batch,reportId=''){
   if(isIqc(actor.value)&&!canWork(batch,actor.value)&&!last(batch)){
     ElMessage.warning('该草稿由其他经办人处理，请在团队工作中接手')
     return
   }
+  if(!beginInspection(batch))return
   targetReport.value=reportId
   readCompleted.value=actor.value==='leader'&&!!last(batch)&&!workMatches(batch,'全部')
   fromDesk.value=true
-  beginInspection(batch)
   go('ledger')
 }
 function openFromLedger(batch,id=''){
+  if(!beginInspection(batch))return
   readCompleted.value=false
   fromDesk.value=false
-  beginInspection(batch)
   targetReport.value=id
 }
 async function transfer(batch,to,reason){
@@ -225,7 +234,7 @@ async function persist(data,editingId){
   try {
     // 在获得锁后重新核对快照，避免两页同时通过检查后相互覆盖。
     return await navigator.locks.request(key,()=>{
-      if(actor.value!==operator||templateFailure.value||batchProblem.value||
+      if(actor.value!==operator||batchProblem.value||!reloadTemplates()||
         (editingId&&active.value?.id!==editingId))return false
       snapshot.value=writeBatchSnapshot(localStorage,base,data,editingId)
       return true
@@ -319,13 +328,13 @@ async function reset() {
         <span>{{batchProblem}} 已暂停批次写入。</span>
         <ElButton size="small" @click="reloadBatches">重新读取批次</ElButton>
       </div>
-      <div v-if="templateFailure&&!isQeView(board)" role="alert">
-        IQC 模板或日历读取失败，已暂停写入。请检查本机存储，原有记录已保留。
-        <ElButton @click="retryLocal">重新读取</ElButton>
+      <div v-if="templateFailure&&!isQeView(board)" class="batch-alert" role="alert">
+        <span>IQC 已暂停写入。{{templateFailure}}原有记录已保留。</span>
+        <ElButton size="small" @click="retryLocal">重新读取</ElButton>
       </div>
       <KeepAlive>
         <QeShell ref="qeShell" v-if="isQeView(board)" :path="board"/>
-        <QualityBoard ref="quality" v-else-if="snapshot&&!templateFailure&&board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
+        <QualityBoard ref="quality" v-else-if="snapshot&&calendar&&board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
       </KeepAlive>
       <div v-if="snapshot&&(!templateFailure||active)&&(!board||board==='reports')" class="iqc-surface">
         <main class="container">

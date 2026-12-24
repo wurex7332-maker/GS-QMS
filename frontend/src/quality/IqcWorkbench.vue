@@ -27,7 +27,7 @@ const links=[
   ['C','尺寸分析','查看分布、超差读数与样品',Histogram],
   ['D','配合分析','查看两件配合的间隙与过盈',Operation]
 ]
-const {templates,templateMode}=inject(leadKey)
+const {templates,templateMode,reloadTemplates,templateFailure}=inject(leadKey)
 const dialog=ref(false),code=ref(''),lot=ref(''),qty=ref(''),attempted=ref(false)
 const template=computed(()=>templates.value.find(b=>b.code===code.value))
 const supplier=ref('')
@@ -45,6 +45,7 @@ async function leaveReceipt(openDuplicate=false){
   else dialog.value=false
 }
 function start(){
+  if(!reloadTemplates())return
   code.value=supplier.value=lot.value=qty.value=''
   attempted.value=false
   dialog.value=true
@@ -54,6 +55,7 @@ function inspect(batch){
   emit('inspect',batch)
 }
 function enter(){
+  if(!reloadTemplates())return
   attempted.value=true
   if(!template.value||!supplier.value.trim()||duplicate.value||!lot.value.trim()||!validQty.value)return
   const batch=receiptBatch(template.value,{lot:lot.value,qty:qty.value,supplier:supplier.value})
@@ -125,6 +127,7 @@ watch(actor,()=>dialog.value=false)
     </div>
   </div>
     <ElDialog v-model="dialog" :close-on-click-modal="true" :before-close="()=>leaveReceipt()" title="开始来料检验" width="540px" destroy-on-close>
+      <div v-if="templateFailure" role="alert">{{templateFailure}}<ElButton size="small" @click="reloadTemplates">重新读取</ElButton></div>
       <ElForm label-width="108px" @submit.prevent="enter">
         <ElFormItem label="料号" :error="attempted&&!template?'请选择演示料号':''">
           <ElSelect v-model="code" filterable aria-label="纸单料号" placeholder="输入或选择料号，如 GS-1001" no-match-text="没有匹配的模拟料号">

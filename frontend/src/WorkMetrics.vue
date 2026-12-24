@@ -13,7 +13,7 @@ import WorkLog from './WorkLog.vue'
 import {statusOf} from './iqc'
 const DetailReport=defineAsyncComponent(()=>import('./Report.vue'))
 const props=defineProps({batches:Array})
-const {filters}=inject(leadKey),actor=inject(actorKey),{complaints,show}=inject(complaintKey)
+const {filters,reloadTemplates}=inject(leadKey),actor=inject(actorKey),{complaints,show}=inject(complaintKey)
 const leader=computed(()=>actor.value==='leader')
 const clock=ref(Date.now()),timer=setInterval(()=>clock.value=Date.now(),60000)
 onUnmounted(()=>clearInterval(timer))
@@ -85,7 +85,7 @@ watch(actor,()=>{rules.value=false;detail.value=report.value=null})
   </ElRadioGroup>
   <ElDatePicker v-if="filters.range==='自定义'" v-model="filters.dates" type="daterange" value-format="YYYY-MM-DD" range-separator="至" :clearable="false" start-placeholder="统计起日" end-placeholder="统计止日" style="max-width:265px"/>
   <small v-else>{{period}}</small>
-  <ElButton size="small" :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
+  <ElButton size="small" :icon="InfoFilled" @click="reloadTemplates() && (rules=true)">统计口径</ElButton>
   <div class="grow"/><slot/>
  </div>
  <TimelinessStrip :team="leader" :stats="summary" :categories="categories" @inspect="inspect"/>

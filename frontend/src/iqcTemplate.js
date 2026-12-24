@@ -84,17 +84,49 @@ export function saveVersion(versions,form,actor,time){
    sourceVersion:source?.version||0,source:form.source||'模板管理'}
  return [...versions,entry]
 }
-export function readVersions(){
- const raw=localStorage.getItem(templateStore)
- const list=raw===null?[]:JSON.parse(raw)
- if(!Array.isArray(list)||list.some(v=>!v?.code||!Array.isArray(v.standardPoints)||v.standardPoints.some(p=>!p||!p.kind)))
-   throw Error('检验模板格式无效')
+const text=value=>typeof value==='string'&&value.trim().length>0
+const optionalText=(item,keys)=>keys.every(k=>item[k]==null||typeof item[k]==='string')
+const scalar=value=>typeof value==='string'||Number.isFinite(value)
+
+function validPoints(points){
+ if(!Array.isArray(points)||!points.length)return false
+ const ids=new Set(),keys=new Set()
+ for(const p of points){
+   if(!Number.isSafeInteger(p?.id)||p.id<1||ids.has(p.id)||keys.has(stableId(p))||
+      !['尺寸','螺纹','外观'].includes(p.kind)||typeof p.name!=='string'||
+      !optionalText(p,['unit','original','standardKey','spec','tool','readingMode'])||
+      ![p.low,p.high,p.no].every(v=>v==null||scalar(v))||validatePoint(p))return false
+   ids.add(p.id)
+   keys.add(stableId(p))
+ }
+ return true
+}
+
+// 履历按追加顺序读取。只有整组版本均可用时才能替换当前配置。
+function validateVersions(list){
+ if(!Array.isArray(list))throw Error('检验模板列表格式无效')
+ const latest=new Map()
+ for(const v of list){
+   if(!text(v?.code)||!text(v.name)||!text(v.drawing)||!text(v.time)||
+      !Number.isSafeInteger(v.version)||v.version<=(latest.get(v.code)??0)||
+      !validPoints(v.standardPoints)||
+      (v.changes!=null&&(!Array.isArray(v.changes)||v.changes.some(c=>!text(c?.type)))))
+     throw Error('检验模板版本或检验点格式无效')
+   latest.set(v.code,v.version)
+ }
  return list
+}
+export function readVersions(storage=localStorage){
+ const raw=storage.getItem(templateStore)
+ if(raw===null)return []
+ let list
+ try{list=JSON.parse(raw)}catch{throw Error('本机检验模板无法解析')}
+ return validateVersions(list)
 }
 export function publish(versions,form,actor){
  const saved=readVersions()
  if(JSON.stringify(saved)!==JSON.stringify(versions))throw Error('其他页面已更新模板，请重新打开核对')
- const next=saveVersion(versions,form,actor,new Date().toLocaleString('sv-SE'))
+ const next=validateVersions(saveVersion(versions,form,actor,new Date().toLocaleString('sv-SE')))
  localStorage.setItem(templateStore,JSON.stringify(next))
  return next
 }

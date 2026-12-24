@@ -4,7 +4,7 @@
 
 [项目身份与有效版本](../../README.md#有效版本) · [执行边界](../../AGENTS.md#新对话接手) · [里程碑跟进表](../development/开发任务总计划.md#里程碑跟进表)
 
-**IQC 接手**　2026-12-24 核对主工程 `main` 为 `0fca738`。IQC-T38 已通过 [PR #11](https://github.com/wurex7332-maker/GS-QMS/pull/11) 合入，[T38 主工程回归](../testing/业务验收标准.md#iqc-t38-合并后主工程回归)通过，业务待验收。[下一项 IQC-T39 · 模板与工作日历结构校验](../development/开发任务总计划.md#下一项优先任务) 未启动，待授权。查阅 [T38 至 T42 的顺序与完成条件](../development/开发任务总计划.md#iqc-后续开发与验证)及[五项验收记录](../testing/业务验收标准.md#iqc-后续五项验收记录)。
+**IQC 接手**　2026-12-24 核对主工程 `main` 为 `caa4e37`。IQC-T38 已通过 [PR #11](https://github.com/wurex7332-maker/GS-QMS/pull/11) 合入，[T38 主工程回归](../testing/业务验收标准.md#iqc-t38-合并后主工程回归)通过，业务待验收。[IQC-T39 · 模板与工作日历结构校验](../development/开发任务总计划.md#下一项优先任务) [分支本地验证通过](../testing/业务验收标准.md#iqc-t39-修复验证)，待提交及 PR，未合并。查阅 [T38 至 T42 的顺序与完成条件](../development/开发任务总计划.md#iqc-后续开发与验证)及[五项验收记录](../testing/业务验收标准.md#iqc-后续五项验收记录)。
 
 从 [README 验收入口](../../README.md#验收入口)选版本。进入业务页面前先核对 PRD 和下表的验收依据。原型与要求不一致时记录差异，不能据演示改写需求。
 

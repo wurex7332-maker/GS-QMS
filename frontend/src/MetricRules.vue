@@ -1,16 +1,23 @@
 <script setup>
-import {ref,computed,inject} from 'vue'
+import {ref,computed,inject,watch} from 'vue'
 import {ElButton,ElDatePicker,ElMessage,ElTag} from 'element-plus'
 import {ElDialog,mayDiscard} from './iqcDialog'
-import {readCalendar,calendarKey} from './iqcMetrics'
+import {readCalendar,calendarKey,validateCalendar} from './iqcMetrics'
 import {metricExamples} from './iqcMetricExamples'
 import {leadKey} from './lead'
 import {actorKey} from './disposition'
 const props=defineProps({day:String,batches:Array})
 const emit=defineEmits(['close'])
-const {addExamples}=inject(leadKey),actor=inject(actorKey)
-const calendar=ref(readCalendar()),saved=ref(JSON.stringify(calendar.value))
+const {addExamples,calendar:currentCalendar,reloadTemplates,templateFailure}=inject(leadKey),actor=inject(actorKey)
+const saved=ref(JSON.stringify(currentCalendar.value))
+const calendar=ref(JSON.parse(saved.value))
 const dirty=computed(()=>JSON.stringify(calendar.value)!==saved.value)
+// 未编辑时跟随有效配置更新；有输入时保留原核对基线，保存仍需校验版本。
+watch(currentCalendar,days=>{
+ if(dirty.value)return
+ saved.value=JSON.stringify(days)
+ calendar.value=JSON.parse(saved.value)
+})
 const loaded=computed(()=>props.batches.some(b=>b.id.startsWith('DEMO-KPI-')))
 const normalize=(key,days)=>calendar.value[key]=days||[]
 async function close(){
@@ -18,24 +25,27 @@ async function close(){
 }
 function save(){
  if(actor.value!=='leader')return
- const {off,on}=calendar.value
- if(off.some(day=>on.includes(day)))return ElMessage.warning('同一天不能既休息又补班，请检查重叠日期')
+ if(!reloadTemplates())return
  try{
+   validateCalendar(calendar.value)
    if(saved.value!==JSON.stringify(readCalendar()))return ElMessage.warning('日历已被其他窗口修改，请重新打开核对')
    localStorage.setItem(calendarKey,JSON.stringify(calendar.value))
    saved.value=JSON.stringify(calendar.value)
+   reloadTemplates()
    ElMessage.success('演示日历已保存，仅影响此后建立的初检')
- }catch{ElMessage.error('日历未能保存，请检查本机存储空间')}
+ }catch(e){ElMessage.error(e?.message?.includes('日历')?e.message:'日历未能保存，请检查本机存储空间')}
 }
 async function load(){
  if(dirty.value)return ElMessage.info('请先保存日历或取消更改')
- if(await addExamples(metricExamples(props.day,readCalendar())))ElMessage.success('已新增五笔演示来料，可按 DEMO-KPI 查询')
+ if(!reloadTemplates())return
+ if(await addExamples(metricExamples(props.day,currentCalendar.value)))ElMessage.success('已新增五笔演示来料，可按 DEMO-KPI 查询')
  else ElMessage.warning('样例未载入，请核对是否存在同名批次')
 }
 </script>
 <template>
 <ElDialog :model-value="true" width="min(760px,94vw)" title="统计口径与工作日历" :before-close="close" class="iqc-lookup">
  <div class="rules">
+  <div v-if="templateFailure" role="alert">{{templateFailure}}<ElButton size="small" @click="reloadTemplates">重新读取</ElButton></div>
   <b>检验工作量</b>
   <p>新增按建立人，初检和复检分别按正式提交人、提交日期计次。最终贴标按实际执行人计批，挑选或加工待复检仍未完成。当前待办跨期保留。</p>
   <b>检验及时率 · 仅初检</b>
