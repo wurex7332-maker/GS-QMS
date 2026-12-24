@@ -75,6 +75,17 @@ const disposition=ref(null)
 const dirty=computed(()=>editing.value?JSON.stringify(draft.value)!==baseline.value:!!disposition.value?.hasInput)
 const inspectionType=computed(()=>props.batch.records.length?'复检':'初检')
 const issue=computed(()=>editing.value?submissionIssue(props.batch,record.value):null)
+const submitStrip=ref(null)
+
+async function revealReading({target}){
+  if(!target.matches('.measure input'))return
+  await nextTick()
+  const bar=submitStrip.value
+  if(!bar||document.activeElement!==target||getComputedStyle(bar).position!=='sticky')return
+  // 浏览器可能认为底栏后面的输入框已在视口内。只补足纵向距离，保留表内横向定位。
+  const overlap=target.getBoundingClientRect().bottom-bar.getBoundingClientRect().top
+  if(overlap>0)window.scrollBy(0,Math.ceil(overlap)+8)
+}
 
 async function locateIssue(problem){
   if(problem.field==='sorting')sorting.value?.expand()
@@ -201,7 +212,7 @@ const printReport=()=>window.print()
     <ElButton :loading="downloading" @click="download">下载 PDF</ElButton>
     <ElButton type="primary" :icon="Printer" @click="printReport">打印{{editing?'草稿':'完整报告'}}</ElButton>
   </div>
-  <div ref="screen" class="screen">
+  <div ref="screen" class="screen" @focus.capture="revealReading">
     <div class="page-title report-title">
       <h1>{{batch.name}} · {{editing&&record.recheck?'追加复检记录':'IQC 检验报告'}}</h1>
       <ElTag v-if="readOnly" type="info">只读报告</ElTag>
@@ -299,7 +310,7 @@ const printReport=()=>window.print()
         </ElFormItem>
       </ElForm>
     </section>
-    <div class="save submit-strip" v-if="editing">
+    <div ref="submitStrip" class="save submit-strip" v-if="editing">
         <small role="status" style="margin-right:auto">
           <b v-if="batch.draft&&!dirty" class="success">草稿已保存，可离开后继续检验。 </b>
           <b v-if="record.visual?.decision==='不合格'&&record.decision==='合格'" class="danger">外观不合格，请复核本批结论。 </b>
@@ -322,13 +333,17 @@ const printReport=()=>window.print()
 .tools-recheck{justify-content:space-between}
 .label-priority{background:#f1faf5;border:1px solid #bbdfcb;border-radius:7px;margin-bottom:8px}
 .screen .save{gap:8px;align-items:center;background:white;border:1px solid var(--line);border-radius:8px;padding:12px 16px}
-@media screen and (min-height:600px) and (min-width:900px){
+.screen :deep([data-task]),.screen :deep(.measure input){scroll-margin-block:16px}
+/* 1280 × 720 内容区在 125% 缩放时可用高度为 576 CSS px。 */
+@media screen and (min-height:576px) and (min-width:900px){
  .screen .submit-strip{position:sticky;bottom:5px;z-index:8;box-shadow:0 -3px 12px #193d5c10}
- .screen :deep(input),.screen :deep(textarea){scroll-margin-bottom:96px}
+ .iqc-nav.expanded:not(.is-pinned) + .app-content .submit-strip small{
+   padding-inline-start:calc(var(--iqc-menu-width) - var(--iqc-rail-width))
+ }
+ .screen :deep(input),.screen :deep(textarea),.screen :deep(.measure input){scroll-margin-bottom:96px}
 }
 .screen .save small{flex:1 1 240px;line-height:1.6}
 .screen .save .el-button{margin:0}
-.screen :deep([data-task]),.screen :deep(.measure input){scroll-margin-block:16px}
 .screen .report-title{margin:5px 0 8px!important;gap:6px 12px}
 .screen .report-title .actions{flex-wrap:wrap}
 .screen .report-state{padding:8px 14px;margin:0 0 7px;gap:6px 22px;overflow-wrap:anywhere}

@@ -4,6 +4,118 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {expect} from 'playwright/test'
 import {withApp} from './app.js'
+import {createReport,demoBatches,key,point} from '../src/iqc.js'
+
+test('IQC-T41 · 低窗口下定位缺项和滚动时仍可保存、提交且不遮挡焦点',()=>withApp(async({page,url,button})=>{
+ // 1280 × 720 在浏览器缩放 125% 时的 CSS 视口。
+ await page.setViewportSize({width:1024,height:576})
+ const batch={...demoBatches()[0],id:'P1-T41',owner:'iqc',records:[]}
+ const record={...createReport(batch),basis:'T41-A',points:[
+   {...point(1,'外径','9','11','千分尺'),values:['10','','','','']}
+ ]}
+ batch.draft={record,savedAt:'2026-12-23 10:30'}
+ const raw=JSON.stringify([batch])
+ await page.evaluate(([k,v])=>localStorage.setItem(k,v),[key,raw])
+ const work=url+'#/iqc/workbench'
+ const resume=page.getByRole('row').filter({hasText:batch.id}).getByRole('button',{name:'继续检验'})
+ await page.goto(work)
+ await page.reload()
+ await resume.click()
+ const save=button('保存初检草稿'),submit=button('正式提交初检')
+ const missing=page.getByLabel('外径 样板2',{exact:true})
+ async function checkActions(){
+   // 在 click 自动滚动前检查，防止按钮实际位于屏幕外。
+   for(const action of [save,submit]){
+     await expect(action).toBeInViewport({ratio:1})
+     await expect(action).toBeEnabled()
+   }
+ }
+ await checkActions()
+ await page.getByLabel('外径 样板1',{exact:true}).fill('10.1')
+ await submit.click()
+ await expect(missing).toBeFocused()
+ await expect(missing).toBeInViewport({ratio:1})
+ const strip=page.locator('.submit-strip')
+ await expect(strip).toContainText('样板 2')
+ await checkActions()
+ assert.ok(await missing.evaluate(el=>el.getBoundingClientRect().bottom<document.querySelector('.submit-strip').getBoundingClientRect().top))
+ await page.locator('nav .rail').hover()
+ await expect(button('固定导航')).toBeVisible()
+ const drawer=await page.locator('nav .drawer').boundingBox()
+ const message=await strip.locator('.danger').boundingBox()
+ assert.ok(message.x>=drawer.x+drawer.width,'校验提示应避开临时导航')
+ await checkActions()
+ await button('固定导航').click()
+ await expect(button('收起导航')).toBeVisible()
+ await checkActions()
+ assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),raw)
+ await missing.fill('10.25')
+ await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight))
+ await checkActions()
+ await save.click()
+ await expect.poll(()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k))[0].draft.record.points[0].values[1],key)).toBe('10.25')
+ await page.reload()
+ await page.goto(work)
+ await resume.click()
+ await expect(missing).toHaveValue('10.25')
+ await checkActions()
+}))
+
+test('IQC-T41 · Enter 从样板 5 跨行后，下一格避开底栏和固定列，保留两行读数',()=>withApp(async({page,url,button})=>{
+ await page.setViewportSize({width:1024,height:576})
+ const batch={...demoBatches()[0],id:'P1-T41-ENTER',owner:'iqc',records:[]}
+ const points=[
+   {...point(1,'外径','9','11','千分尺'),values:Array(5).fill('10')},
+   {...point(2,'槽宽','8','11','槽宽量规'),readingMode:'通止组合',values:Array(5).fill('8.02T/8.03Z')},
+   {...point(3,'M3.5x6','','','螺纹通止规'),kind:'螺纹',values:Array(5).fill('')}
+ ]
+ // 使用带历史行的复检表，避免初检表过短时页面已到顶，无法把目标格移到底栏后。
+ const first=createReport(batch)
+ batch.records=[{...first,basis:'T41-B',decision:'合格',time:'2026-12-23 10:00',
+   visual:{...first.visual,actual:'50',defects:'0',decision:'合格'},
+   points:points.map((p,i)=>({...p,values:Array(5).fill(['9.8','8.02T/8.03Z','试装通过'][i])}))
+ }]
+ batch.draft={record:{...createReport(batch),points},savedAt:'2026-12-23 10:30'}
+ await page.evaluate(([k,b])=>localStorage.setItem(k,JSON.stringify([b])),[key,batch])
+ await page.goto(url+'#/iqc/workbench')
+ await page.reload()
+ await page.getByRole('row').filter({hasText:batch.id}).getByRole('button',{name:'继续检验'}).click()
+ const from=page.getByLabel('槽宽 样板5',{exact:true})
+ const to=page.getByLabel('M3.5x6 样板1',{exact:true})
+ const inspect=el=>el.evaluate(n=>{
+   const r=n.getBoundingClientRect()
+   const bar=document.querySelector('.submit-strip').getBoundingClientRect()
+   const hit=(x,y)=>document.elementFromPoint(x,y)===n
+   return {
+     clear:r.top>=0&&r.bottom<=bar.top,
+     covered:r.top>=bar.top&&r.bottom<=bar.bottom,
+     exposed:[r.left+2,r.right-2].every(x=>hit(x,r.top+2)&&hit(x,r.bottom-2))
+   }
+ })
+ for(const offset of [24,0,-40]){
+   await from.focus()
+   // 先让表内末行可达，再移动页面。保持样板 5 的横向位置，不点击目标格。
+   await to.evaluate((n,offset)=>{
+     const wrap=n.closest('.el-scrollbar__wrap')
+     wrap.scrollTop=wrap.scrollHeight
+     const bar=document.querySelector('.submit-strip').getBoundingClientRect()
+     const r=n.getBoundingClientRect()
+     window.scrollBy(0,Math.round(r.top+r.height/2-bar.top-offset))
+   },offset)
+   await expect(from).toBeFocused()
+   await expect.poll(async()=>(await inspect(from)).exposed).toBe(true)
+   const before=await inspect(to)
+   assert.equal(before.clear,offset<0)
+   if(offset>0)assert.ok(before.covered)
+   await page.keyboard.press('Enter')
+   await expect(to).toBeFocused()
+   await expect.poll(()=>inspect(to)).toEqual({clear:true,covered:false,exposed:true})
+   await expect(button('正式提交复检')).toBeInViewport({ratio:1})
+   await page.keyboard.insertText('通')
+   await expect(from).toHaveValue('8.02T/8.03Z')
+ }
+ await expect(to).toHaveValue('通通通')
+}))
 
 test('IQC-T30 · 检验点方式、草稿恢复、原文回查、模板复用和权限', {timeout:90000}, ()=>withApp(async({page,url:root})=>{
  const url=root+'#/iqc'
