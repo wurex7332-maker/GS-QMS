@@ -5,8 +5,25 @@ import {operators} from './lead.js'
 export const calendarKey='gs-qms.iqc.demo.workdays.v1'
 export const clockText=(d=new Date())=>d.toLocaleString('sv-SE')
 export const dayText=d=>clockText(d).slice(0,10)
-export function readCalendar(){
- return JSON.parse(localStorage.getItem(calendarKey)||'{"off":[],"on":[]}')
+function validDay(day){
+ if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return false
+ const date=new Date(day+'T00:00:00Z')
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===day
+}
+export function validateCalendar(calendar){
+ const {off,on}=calendar??{}
+ if(!Array.isArray(off)||!Array.isArray(on)||!off.every(validDay)||!on.every(validDay))
+   throw Error('工作日历格式无效，请核对休息日和补班日')
+ const holidays=new Set(off)
+ if(on.some(day=>holidays.has(day)))throw Error('工作日历中同一天不能既休息又补班，请检查重叠日期')
+ return calendar
+}
+export function readCalendar(storage=localStorage){
+ const raw=storage.getItem(calendarKey)
+ if(raw===null)return {off:[],on:[]}
+ let calendar
+ try{calendar=JSON.parse(raw)}catch{throw Error('本机工作日历无法解析')}
+ return validateCalendar(calendar)
 }
 export function shiftDay(date,n){
  const d=new Date(date+'T12:00:00')
