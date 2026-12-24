@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {sortingSummary,newSorting} from '../src/iqcSorting.js'
 import {addRetest,roundNotes} from '../src/iqcRounds.js'
-import {clone,createReport,point,prepareSubmission,resumeReport,stageInspection,summary} from '../src/iqc.js'
+import {clone,createReport,point,prepareSubmission,resumeReport,stageInspection,submissionIssue,summary} from '../src/iqc.js'
 const batch={id:'SORT',qty:500,records:[{id:'SORT-1',type:'初检',basis:'A',decision:'不合格',
   points:[{...point(1,'外径','9','11'),values:['12'],remark:'试装失败'}],
   visual:{decision:'不合格',photos:[{src:'模拟图片',caption:'初检图'}]},
@@ -43,6 +43,24 @@ test('仅外观复检、挑选校验、图文草稿与提交独立，历史正�
  assert.deepEqual(done.sorting,r.sorting)
  assert.deepEqual(draft.records,batch.records)
  assert.equal(draft.records[0].visual.photos[0].caption,'初检图')
+})
+
+test('IQC-T40 恢复旧稿后顺序定位缺失、空白和异批关联点，补录不改原稿',()=>{
+ const record={...createReport(batch),visual:{actual:'50',defects:'0',decision:'合格'},decision:'合格',sorting:sample()}
+ const lines=record.sorting.lines
+ delete lines[0].pointId
+ lines[1].pointId=''
+ lines[2].pointId=404
+ const old={...batch,draft:{record}},before=clone(old)
+ const draft=resumeReport(old)
+ for(const [i,id] of [1,'visual',1].entries()){
+  const issue=submissionIssue(old,draft)
+  assert.equal(issue.field,'sorting')
+  assert.equal(issue.control,'关联检验点 '+(i+1))
+  draft.sorting.lines[i].pointId=id
+ }
+ assert.equal(submissionIssue(old,draft),null)
+ assert.deepEqual(old,before)
 })
 
 test('挑选关联点必须属于本批，草稿允许待补，签署状态按实际记录',()=>{

@@ -79,6 +79,11 @@ const issue=computed(()=>editing.value?submissionIssue(props.batch,record.value)
 async function locateIssue(problem){
   if(problem.field==='sorting')sorting.value?.expand()
   await nextTick()
+  if(problem.field==='sorting'){
+    // ElTable 在挂载后的首帧计算表头高度，下一帧再按实际滚动区域定位。
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+    if(issue.value?.control!==problem.control)return
+  }
   const root=screen.value
   if(!root||!editing.value)return
   const find=selector=>root.querySelector(selector)
@@ -94,7 +99,7 @@ async function locateIssue(problem){
       target=find('[data-task="selection"]')||find('[data-task="appendVisual"]')
       break
     case 'sorting':
-      target=find('.sort-result input[aria-label="'+problem.control+'"]')||find('.sort-result button')
+      target=find('.sort-result input[aria-label="'+problem.control+'"]')
       break
     default:
       target=find('[data-task="'+problem.field+'"]')
