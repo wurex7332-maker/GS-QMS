@@ -64,12 +64,18 @@ test('IQC-T41 · 低窗口下定位缺项和滚动时仍可保存、提交且不
 test('IQC-T41 · Enter 从样板 5 跨行后，下一格避开底栏和固定列，保留两行读数',()=>withApp(async({page,url,button})=>{
  await page.setViewportSize({width:1024,height:576})
  const batch={...demoBatches()[0],id:'P1-T41-ENTER',owner:'iqc',records:[]}
- const record={...createReport(batch),basis:'T41-B',points:[
+ const points=[
    {...point(1,'外径','9','11','千分尺'),values:Array(5).fill('10')},
    {...point(2,'槽宽','8','11','槽宽量规'),readingMode:'通止组合',values:Array(5).fill('8.02T/8.03Z')},
    {...point(3,'M3.5x6','','','螺纹通止规'),kind:'螺纹',values:Array(5).fill('')}
- ]}
- batch.draft={record,savedAt:'2026-12-23 10:30'}
+ ]
+ // 使用带历史行的复检表，避免初检表过短时页面已到顶，无法把目标格移到底栏后。
+ const first=createReport(batch)
+ batch.records=[{...first,basis:'T41-B',decision:'合格',time:'2026-12-23 10:00',
+   visual:{...first.visual,actual:'50',defects:'0',decision:'合格'},
+   points:points.map((p,i)=>({...p,values:Array(5).fill(['9.8','8.02T/8.03Z','试装通过'][i])}))
+ }]
+ batch.draft={record:{...createReport(batch),points},savedAt:'2026-12-23 10:30'}
  await page.evaluate(([k,b])=>localStorage.setItem(k,JSON.stringify([b])),[key,batch])
  await page.goto(url+'#/iqc/workbench')
  await page.reload()
@@ -88,21 +94,23 @@ test('IQC-T41 · Enter 从样板 5 跨行后，下一格避开底栏和固定列
  })
  for(const offset of [24,0,-40]){
    await from.focus()
-   // 只移动页面，保持样板 5 的横向位置；不让 Playwright 自动滚动下一格。
+   // 先让表内末行可达，再移动页面。保持样板 5 的横向位置，不点击目标格。
    await to.evaluate((n,offset)=>{
+     const wrap=n.closest('.el-scrollbar__wrap')
+     wrap.scrollTop=wrap.scrollHeight
      const bar=document.querySelector('.submit-strip').getBoundingClientRect()
      const r=n.getBoundingClientRect()
      window.scrollBy(0,Math.round(r.top+r.height/2-bar.top-offset))
    },offset)
    await expect(from).toBeFocused()
-   assert.ok((await inspect(from)).exposed)
+   await expect.poll(async()=>(await inspect(from)).exposed).toBe(true)
    const before=await inspect(to)
    assert.equal(before.clear,offset<0)
    if(offset>0)assert.ok(before.covered)
    await page.keyboard.press('Enter')
    await expect(to).toBeFocused()
    await expect.poll(()=>inspect(to)).toEqual({clear:true,covered:false,exposed:true})
-   await expect(button('正式提交初检')).toBeInViewport({ratio:1})
+   await expect(button('正式提交复检')).toBeInViewport({ratio:1})
    await page.keyboard.insertText('通')
    await expect(from).toHaveValue('8.02T/8.03Z')
  }
