@@ -6,6 +6,7 @@ import {ChatLineSquare,Tickets,Histogram,ArrowRight,Plus} from '@element-plus/ic
 import {leadKey,operators,buckets,bucket,taskMatches,shortName,statusText,waitText} from './lead'
 import {accounts} from './disposition'
 import {ownerOf,last,canWork,teamKey,pendingLabel,statusOf} from './iqc'
+import {sameBatch} from './iqcStorage'
 import {complaintKey} from './complaints'
 import WorkMetrics from './WorkMetrics.vue'
 import {dateRange,inRange,suggestFrom,transferOptions,byDeadline,timing} from './iqcMetrics'
@@ -39,8 +40,13 @@ const tasks=computed(()=>(allLots.value?period.value:pending.value).filter(b=>
   [b.id,b.code,b.name,b.supplier].join(' ').toLowerCase().includes(filters.text.trim().toLowerCase()))
   .sort((a,b)=>byDeadline(a,b,now.value)))
 const awaiting=computed(()=>complaints.value.filter(c=>!c.assessment||c.assessment==='待确认').map(c=>c.id))
-const focus=ref(null),to=ref(''),reason=ref(''),logs=ref(false)
-const selected=computed(()=>tasks.value.find(b=>b===focus.value))
+const selected=ref(null),to=ref(''),reason=ref(''),logs=ref(false)
+// 弹窗保持打开时的原单。异批刷新后使用最新对象提交，本批变动或移除时须重新核对。
+const transferTarget=computed(()=>{
+ if(!selected.value)return null
+ const current=props.batches.find(b=>b.id===selected.value.id)
+ return current&&sameBatch(current,selected.value)?current:null
+})
 const changes=computed(()=>props.batches.flatMap(b=>(b.activity||[]).filter(a=>['组长转交','接手工作'].includes(a.type)&&matchDate(a.time.slice(0,10))).map(a=>({...a,lot:b.id}))).sort((a,b)=>b.time.localeCompare(a.time)))
 const follow=computed(()=>complaints.value.filter(c=>c.state==='跟进中'))
 const revisions=computed(()=>versions.value.filter(v=>matchDate(v.time.slice(0,10))).reverse())
@@ -49,8 +55,8 @@ const load=id=>props.batches.filter(b=>ownerOf(b)===id&&bucket(b)!=='已完成')
 async function cancelTransfer(){
  if(await mayDiscard(to.value||reason.value,'转交信息'))choose(null)
 }
-const transferTip=computed(()=>!to.value?'请选择接手人':!reason.value.trim()?'请填写转交原因':'仅变更经办人，保留历史署名')
-function choose(b){focus.value=b;to.value='';reason.value=''}
+const transferTip=computed(()=>!transferTarget.value?'批次已更新，请取消后重新核对':!to.value?'请选择接手人':!reason.value.trim()?'请填写转交原因':'仅变更经办人，保留历史署名')
+function choose(b){selected.value=b;to.value='';reason.value=''}
 watch(()=>tasks.value.map(b=>b.id).join('|'),()=>{picked.value=[];taskTable.value?.clearSelection()})
 function pickStage(s){
  if(!s||s==='来料')openList(s)
@@ -59,7 +65,6 @@ function pickStage(s){
 function mark(list){
  if(list.length&&list.every(b=>tasks.value.includes(b)&&canWork(b,'leader')&&pendingLabel(b)))markLabels(list.map(pendingLabel))
 }
-watch(selected,(current,old)=>{if(old&&!current)choose(null)})
 function openList(s='',id=filters.taskPerson){
  Object.assign(filters,{lotView:s==='来料',state:s,taskPerson:id,text:'',arrivalDates:[],supplier:''})
  taskTable.value?.clearSort()
@@ -67,8 +72,8 @@ function openList(s='',id=filters.taskPerson){
  choose(null)
 }
 watch(()=>[filters.range,filters.dates],()=>{if(allLots.value)openList('来料')})
-function confirm(){
- if(selected.value&&transfer(selected.value,to.value,reason.value))choose(null)
+async function confirm(){
+ if(transferTarget.value&&await transfer(transferTarget.value,to.value,reason.value))choose(null)
 }
 
 function enter(b){
@@ -161,7 +166,7 @@ function enter(b){
 
     <WorkLog :batch="selected" expanded/>
    </div>
-   <template #footer><small role="status">潘武 · {{transferTip}}</small><div class="spacer"/><ElButton @click="cancelTransfer">取消</ElButton><ElButton type="primary" :disabled="!to||!reason.trim()" @click="confirm">确认转交</ElButton></template>
+   <template #footer><small role="status">潘武 · {{transferTip}}</small><div class="spacer"/><ElButton @click="cancelTransfer">取消</ElButton><ElButton type="primary" :disabled="!transferTarget||!to||!reason.trim()" @click="confirm">确认转交</ElButton></template>
   </ElDialog>
  </div>
  <ElDialog title="转交履历" v-model="logs" width="min(840px,90vw)" append-to-body>

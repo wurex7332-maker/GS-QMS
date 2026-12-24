@@ -9,6 +9,7 @@ import {complaintKey,readComplaints,storeKey} from './complaints'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { demoBatches, key, last, statusOf, workMatches, clone, stageInspection, stageRevoke, teamKey, takeOver, canWork, pendingLabel, stageLabels, prepareSubmission, recheckCause } from './iqc'
 import Report from './Report.vue'
+import {BatchStorageError,readBatchSnapshot,writeBatchSnapshot} from './iqcStorage.js'
 import InspectionActor from './InspectionActor.vue'
 import {templateStore,readVersions,catalog,startBatch} from './iqcTemplate'
 const TemplateManager=defineAsyncComponent(()=>import('./TemplateManager.vue'))
@@ -130,55 +131,35 @@ async function syncRoute(){
 window.addEventListener('hashchange',syncRoute)
 onUnmounted(()=>window.removeEventListener('hashchange',syncRoute))
 
-const readFailed=ref(false)
-let snapshot
-function read() {
+const snapshot=ref(null)
+const batches=computed(()=>snapshot.value?.rows??[])
+const batchProblem=ref('')
+const saving=ref(false)
+const selected=ref('')
+const incoming=ref(null)
+const fromDesk=ref(false)
+const active=computed(()=>incoming.value || batches.value.find(b=>b.id===selected.value))
+
+function reloadBatches(){
   try {
-    snapshot = localStorage.getItem(key)
-    const saved=snapshot===null?demoBatches():JSON.parse(snapshot)
-    if(!Array.isArray(saved)||saved.some(b=>!Array.isArray(b?.records)))throw Error('记录格式异常')
-    readFailed.value=false
-    return saved
-  } catch {
-    ElMessage.error('无法读取演示记录，请检查浏览器存储设置')
-    readFailed.value=true
-    return []
+    snapshot.value=readBatchSnapshot(localStorage,snapshot.value,active.value?.id)
+    batchProblem.value=''
+  } catch (error) {
+    batchProblem.value=error instanceof BatchStorageError?error.message:'无法读取本机批次，请检查浏览器存储权限。'
   }
 }
-const batches = ref(read())
+reloadBatches()
 function retryLocal(){
- reloadTemplates()
- if(!active.value&&!templateFailure.value)batches.value=read()
+  reloadTemplates()
+  reloadBatches()
 }
-// 空闲标签页接收其他演示账号保存的版本。正在录入时保留输入并由 persist 校验，禁止覆盖。
 function onStorage(event){
+  if(event.key===key||event.key===null)reloadBatches()
   if(event.key===templateStore&&!templateMode.value)reloadTemplates()
   if(event.key===storeKey&&!complaintOpen.value)complaints.value=readComplaints()
-  if(event.key!==key)return
-  if(active.value){
-    // 不同批次可继续录入。仅在本人正在操作的批次也被改动时拒绝旧快照。
-    const current=localStorage.getItem(key)
-    if(current){
-      const next=JSON.parse(current)
-      const remote=next.find(b=>b.id===active.value.id)
-      const baseline=batches.value.find(b=>b.id===active.value.id)
-      if(JSON.stringify(remote)===JSON.stringify(baseline)){
-        snapshot=current
-        batches.value=next.map(b=>b.id===active.value.id?baseline:b)
-        return
-      }
-    }
-    ElMessage.warning('其他标签页已更新模拟记录。当前输入已保留，请返回列表核对后继续。')
-    return
-  }
-  batches.value=read()
 }
 window.addEventListener('storage',onStorage)
 onUnmounted(()=>window.removeEventListener('storage',onStorage))
-const selected = ref('')
-const incoming=ref(null)
-const fromDesk=ref(false)
-const active = computed(() => incoming.value || batches.value.find(b => b.id === selected.value))
 const targetReport=ref('')
 const readCompleted=ref(false)
 function beginInspection(batch){
@@ -203,22 +184,22 @@ function openFromLedger(batch,id=''){
   beginInspection(batch)
   targetReport.value=id
 }
-function transfer(batch,to,reason){
+async function transfer(batch,to,reason){
   try{
     const current=batches.value.find(b=>b.id===batch.id)
     if(current!==batch)throw Error('当前记录已变化，请重新核对')
     const updated=assign(current,to,reason,actor.value,new Date().toLocaleString('sv-SE'))
-    if(!persist(batches.value.map(b=>b.id===updated.id?updated:b)))return
+    if(!await persist(batches.value.map(b=>b.id===updated.id?updated:b)))return
     ElMessage.success(batch.id+' 已转交给 '+accounts[to])
     return true
   }catch(error){ElMessage.warning(error.message)}
 }
-function handoff(batch){
+async function handoff(batch){
   try{
     const current=batches.value.find(b=>b.id===batch.id)
     if(current!==batch)throw Error('任务已更新，请重新选择')
     const updated=takeOver(current,actor.value,new Date().toLocaleString('sv-SE'))
-    if(!persist(batches.value.map(b=>b.id===updated.id?updated:b)))return
+    if(!await persist(batches.value.map(b=>b.id===updated.id?updated:b)))return
     ElMessage.success('已由 '+accounts[actor.value]+' 接手，原记录已保留')
     return updated
   }catch(error){ElMessage.warning(error.message)}
@@ -228,64 +209,72 @@ function clearSelection(){
   selected.value=''
   incoming.value=null
   fromDesk.value=false
-  batches.value=read()
+  reloadBatches()
 }
 const report = ref()
-function persist(data) {
-  if(readFailed.value)return false
+async function persist(data,editingId){
+  if(saving.value)return false
   if(templateFailure.value){ElMessage.error('本机 IQC 配置读取失败，请先恢复后再保存');return false}
-  try {
-    if (snapshot !== localStorage.getItem(key)) {
-      ElMessage.error('其他标签页已更新记录，本次未保存。请返回列表核对经办人与草稿')
-      return false
-    }
-    const next = JSON.stringify(data)
-    localStorage.setItem(key,next)
-    snapshot = next
-    batches.value = data
-    return true
-  } catch {
-    ElMessage.error('保存失败，请检查本地存储空间和权限')
+  if(batchProblem.value||!snapshot.value){ElMessage.warning(batchProblem.value||'请先读取本机批次');return false}
+  if(!navigator.locks){
+    batchProblem.value='浏览器不支持同源写入保护，请使用本机地址及支持 Web Locks 的浏览器。'
     return false
   }
+  const base=snapshot.value, operator=actor.value
+  saving.value=true
+  try {
+    // 在获得锁后重新核对快照，避免两页同时通过检查后相互覆盖。
+    return await navigator.locks.request(key,()=>{
+      if(actor.value!==operator||templateFailure.value||batchProblem.value||
+        (editingId&&active.value?.id!==editingId))return false
+      snapshot.value=writeBatchSnapshot(localStorage,base,data,editingId)
+      return true
+    })
+  } catch (error) {
+    batchProblem.value=error instanceof BatchStorageError?error.message:'保存失败，请检查本机存储空间和权限。'
+    ElMessage.error(batchProblem.value)
+    return false
+  } finally {
+    saving.value=false
+  }
 }
-function revokeRecheck(expected){
+async function revokeRecheck(expected){
   if(!active.value||readCompleted.value||board.value)return
   try{
     const index=active.value.records.length-1
     const next=stageRevoke(batches.value,active.value.id,expected,actor.value,new Date().toLocaleString('sv-SE'))
-    if(!persist(next))return
+    if(!await persist(next,active.value.id))return
     report.value.view(index)
     ElMessage.success('已撤销自选复检，原报告恢复待贴合格标')
   }catch(error){ElMessage.warning(error.message)}
 }
-function saveDraft(record,onSaved){
+async function saveDraft(record,onSaved){
   try{
     const next=stageInspection(batches.value,active.value,record,true,actor.value)
-    if(!persist(next))return
+    if(!await persist(next,active.value.id))return
     incoming.value=null
     if(typeof onSaved==='function')onSaved()
     ElMessage.success('草稿已保存，可从工作台或台账继续检验')
   }catch(error){ElMessage.warning(error.message)}
 }
-function save(record){
+async function save(record){
   try{
     const submitted=prepareSubmission(active.value,record,new Date().toLocaleString('sv-SE'),actor.value)
     const next=stageInspection(batches.value,active.value,{...submitted,inspector:accounts[actor.value],inspectorId:actor.value},false,actor.value)
-    if(!persist(next))return
+    if(!await persist(next,active.value.id))return
     incoming.value=null
     report.value.view(active.value.records.length-1)
     ElMessage.success(record.type+'已保存 · '+statusOf(active.value))
   }catch(error){ElMessage.warning(error.message)}
 }
-function markLabels(targets,note=''){
+async function markLabels(targets,note=''){
   try{
     const next=stageLabels(batches.value,targets,actor.value,new Date().toLocaleString('sv-SE'),note)
     const waiting=next.filter(b=>targets.some(t=>t.id===b.id)&&recheckCause(b)).length
-    if(persist(next))ElMessage.success('已确认 '+targets.length+' 批贴标'+(waiting?'，其中 '+waiting+' 批待复检，等实物返回后开始':'，可在台账回查'))
+    if(await persist(next))ElMessage.success('已确认 '+targets.length+' 批贴标'+(waiting?'，其中 '+waiting+' 批待复检，等实物返回后开始':'，可在台账回查'))
   }catch(err){ElMessage.warning(err.message)}
 }
-function handleAction(reportId,input){
+async function handleAction(reportId,input){
   if(isIqc(actor.value)&&!canWork(active.value,actor.value))return ElMessage.warning('请先从团队工作接手')
   if(input.type==='label'){
     const target=pendingLabel(active.value)
@@ -298,9 +287,9 @@ function handleAction(reportId,input){
   try{
     batch.records[index]=applyAction(batch.records[index],actor.value,input,new Date().toLocaleString('sv-SE'))
   }catch(err){return ElMessage.warning(err.message)}
-  if(!persist(next))return
+  if(!await persist(next,active.value.id))return
   if(actor.value==='manager'){
-    const task=tasksFor(next,'manager').find(t=>t.ready)
+    const task=tasksFor(batches.value,'manager').find(t=>t.ready)
     if(!task)return ElMessage.success('复核已保存，暂无下一张可正常审核的待办')
     selected.value=task.batch.id
     targetReport.value=task.record.id
@@ -315,7 +304,7 @@ async function back() {
 async function reset() {
   try {
     await ElMessageBox.confirm('将清除本浏览器中的 IQC 演示修改，恢复初始六批来料。','重置演示', {confirmButtonText:'重置',cancelButtonText:'取消'})
-    if (persist(demoBatches())) {
+    if (await persist(demoBatches())) {
       ElMessage.closeAll()
       clearSelection()
     }
@@ -325,16 +314,20 @@ async function reset() {
 
 <template>
   <ElConfigProvider :locale="zhCn">
-    <AppFrame :view="navView" @select="navigate">
+    <AppFrame :view="navView" :inert="saving" @select="navigate">
+      <div v-if="batchProblem&&!isQeView(board)" class="batch-alert" role="alert">
+        <span>{{batchProblem}} 已暂停批次写入。</span>
+        <ElButton size="small" @click="reloadBatches">重新读取批次</ElButton>
+      </div>
       <div v-if="templateFailure&&!isQeView(board)" role="alert">
         IQC 模板或日历读取失败，已暂停写入。请检查本机存储，原有记录已保留。
         <ElButton @click="retryLocal">重新读取</ElButton>
       </div>
       <KeepAlive>
         <QeShell ref="qeShell" v-if="isQeView(board)" :path="board"/>
-        <QualityBoard ref="quality" v-else-if="!templateFailure&&board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
+        <QualityBoard ref="quality" v-else-if="snapshot&&!templateFailure&&board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
       </KeepAlive>
-      <div v-if="(!templateFailure||active)&&(!board||board==='reports')" class="iqc-surface">
+      <div v-if="snapshot&&(!templateFailure||active)&&(!board||board==='reports')" class="iqc-surface">
         <main class="container">
           <div v-if="(board==='reports'&&!historyOpen)||(!board&&!active)" class="screen-heading">
             <div class="back-line"><ElButton size="small" :icon="ArrowLeft" @click="go('workbench')">返回 IQC 工作台</ElButton>
@@ -349,8 +342,7 @@ async function reset() {
             </div>
           </div>
           <div v-if="archive&&!historyOpen" class="back-line">组长工作台筛选 · 已完成 {{archive.length}} 批 <ElButton size="small" @click="archive=null">查看全部报告</ElButton></div>
-          <div v-if="readFailed" role="alert">本机检验记录读取失败，已暂停写入。<ElButton @click="batches=read()">重新读取</ElButton></div>
-          <HistoryReports v-else-if="board==='reports'" :batches="archive?batches.filter(b=>archive.includes(b.id)):batches" @detail="v=>historyOpen=v" @desk="go('workbench')"/>
+          <HistoryReports v-if="board==='reports'" :batches="archive?batches.filter(b=>archive.includes(b.id)):batches" @detail="v=>historyOpen=v" @desk="go('workbench')"/>
           <PendingTable v-show="!board&&!active" class="ledger" :batches="batches" @go="go" @inspect="openFromLedger"/>
           <template v-if="!board&&active">
             <div class="back-line">
@@ -373,7 +365,8 @@ async function reset() {
 </template>
 
 <style scoped>
+.batch-alert{position:sticky;top:0;z-index:9;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 16px;background:var(--el-color-warning-light-9);color:var(--el-text-color-primary)}
 .back-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding-top:15px}
 .back-line .el-button+.el-button{margin-left:0}
-@media print{.screen-heading,.back-line{display:none}}
+@media print{.screen-heading,.back-line,.batch-alert{display:none}}
 </style>

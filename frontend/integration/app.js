@@ -10,10 +10,11 @@ export async function withApp(run){
   try{
     browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
     const url='http://127.0.0.1:'+app.httpServer.address().port+'/'
-    const page=await browser.newPage({viewport:{width:1440,height:768}})
+    const context=await browser.newContext({viewport:{width:1440,height:768}})
     const errors=[]
-    page.on('pageerror',err=>errors.push(err.message))
-    page.setDefaultTimeout(12000)
+    context.on('page',tab=>tab.on('pageerror',err=>errors.push(err.message)))
+    context.setDefaultTimeout(12000)
+    const page=await context.newPage()
     // 演示数据使用 2026 年 12 月的固定样例。
     await page.clock.setFixedTime(new Date('2026-12-23T12:00:00'))
     const q=selector=>page.locator(selector)
