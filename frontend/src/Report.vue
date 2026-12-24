@@ -322,8 +322,12 @@ const printReport=()=>window.print()
 .tools-recheck{justify-content:space-between}
 .label-priority{background:#f1faf5;border:1px solid #bbdfcb;border-radius:7px;margin-bottom:8px}
 .screen .save{gap:8px;align-items:center;background:white;border:1px solid var(--line);border-radius:8px;padding:12px 16px}
-@media screen and (min-height:600px) and (min-width:900px){
+/* 1280 × 720 内容区在 125% 缩放时可用高度为 576 CSS px。 */
+@media screen and (min-height:576px) and (min-width:900px){
  .screen .submit-strip{position:sticky;bottom:5px;z-index:8;box-shadow:0 -3px 12px #193d5c10}
+ .iqc-nav.expanded:not(.is-pinned) + .app-content .submit-strip small{
+   padding-inline-start:calc(var(--iqc-menu-width) - var(--iqc-rail-width))
+ }
  .screen :deep(input),.screen :deep(textarea){scroll-margin-bottom:96px}
 }
 .screen .save small{flex:1 1 240px;line-height:1.6}

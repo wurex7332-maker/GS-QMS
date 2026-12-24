@@ -4,6 +4,62 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {expect} from 'playwright/test'
 import {withApp} from './app.js'
+import {createReport,demoBatches,key,point} from '../src/iqc.js'
+
+test('IQC-T41 · 低窗口下定位缺项和滚动时仍可保存、提交且不遮挡焦点',()=>withApp(async({page,url,button})=>{
+ // 1280 × 720 在浏览器缩放 125% 时的 CSS 视口。
+ await page.setViewportSize({width:1024,height:576})
+ const batch={...demoBatches()[0],id:'P1-T41',owner:'iqc',records:[]}
+ const record={...createReport(batch),basis:'T41-A',points:[
+   {...point(1,'外径','9','11','千分尺'),values:['10','','','','']}
+ ]}
+ batch.draft={record,savedAt:'2026-12-23 10:30'}
+ const raw=JSON.stringify([batch])
+ await page.evaluate(([k,v])=>localStorage.setItem(k,v),[key,raw])
+ const work=url+'#/iqc/workbench'
+ const resume=page.getByRole('row').filter({hasText:batch.id}).getByRole('button',{name:'继续检验'})
+ await page.goto(work)
+ await page.reload()
+ await resume.click()
+ const save=button('保存初检草稿'),submit=button('正式提交初检')
+ const missing=page.getByLabel('外径 样板2',{exact:true})
+ async function checkActions(){
+   // 在 click 自动滚动前检查，防止按钮实际位于屏幕外。
+   for(const action of [save,submit]){
+     await expect(action).toBeInViewport({ratio:1})
+     await expect(action).toBeEnabled()
+   }
+ }
+ await checkActions()
+ await page.getByLabel('外径 样板1',{exact:true}).fill('10.1')
+ await submit.click()
+ await expect(missing).toBeFocused()
+ await expect(missing).toBeInViewport({ratio:1})
+ const strip=page.locator('.submit-strip')
+ await expect(strip).toContainText('样板 2')
+ await checkActions()
+ assert.ok(await missing.evaluate(el=>el.getBoundingClientRect().bottom<document.querySelector('.submit-strip').getBoundingClientRect().top))
+ await page.locator('nav .rail').hover()
+ await expect(button('固定导航')).toBeVisible()
+ const drawer=await page.locator('nav .drawer').boundingBox()
+ const message=await strip.locator('.danger').boundingBox()
+ assert.ok(message.x>=drawer.x+drawer.width,'校验提示应避开临时导航')
+ await checkActions()
+ await button('固定导航').click()
+ await expect(button('收起导航')).toBeVisible()
+ await checkActions()
+ assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),raw)
+ await missing.fill('10.25')
+ await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight))
+ await checkActions()
+ await save.click()
+ await expect.poll(()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k))[0].draft.record.points[0].values[1],key)).toBe('10.25')
+ await page.reload()
+ await page.goto(work)
+ await resume.click()
+ await expect(missing).toHaveValue('10.25')
+ await checkActions()
+}))
 
 test('IQC-T30 · 检验点方式、草稿恢复、原文回查、模板复用和权限', {timeout:90000}, ()=>withApp(async({page,url:root})=>{
  const url=root+'#/iqc'
