@@ -27,6 +27,72 @@ async function seed(page,url){
   await expect(action(page,'开始来料检验')).toBeVisible()
 }
 
+test('IQC-T39 拒绝异常新件标记及大小写冲突，恢复后新批带出唯一最新模板',
+  ()=>withApp(async({page,url,button})=>{
+  await seed(page,url)
+  const v4={...template,version:4,drawing:'T39 有效图纸 D',isNew:false}
+  const valid=JSON.stringify([template,v4])
+  for(const [bad,reason] of [
+    [[{...template,isNew:'false'}],'新件标记'],
+    [[{...template,isNew:true}],'新件标记'],
+    [[{...template,code:'gs-1001'}],'料号'],
+    [[template,{...v4,code:'gs-1001'}],'料号'],
+    [[{...template,code:'QA-a'},{...v4,code:'qa-A'}],'料号']
+  ]){
+    const raw=JSON.stringify(bad)
+    await set(page,templateStore,raw)
+    await page.reload()
+    await expect(alert(page)).toContainText(reason)
+    await expect(button('开始来料检验')).toHaveCount(0)
+    assert.deepEqual(await read(page),[source,raw,days])
+    await set(page,templateStore,valid)
+    await button('重新读取').click()
+    await expect(button('开始来料检验')).toBeVisible()
+  }
+  await action(row(page,'IQC-DEMO-001'),'开始检验').click()
+  await expect(page.getByPlaceholder('图纸编号、版本或检验标准')).toHaveValue(v4.drawing)
+  await page.getByLabel('外径 样板1',{exact:true}).fill('10.24')
+  await button('保存初检草稿').click()
+  await expect(page.getByText(/草稿保存于/)).toBeVisible()
+  const [raw,current]=await read(page)
+  const draft=JSON.parse(raw)[0].draft.record
+  assert.equal(current,valid)
+  assert.equal(draft.templateVersion,4)
+  assert.equal(draft.points.length,1)
+  assert.equal(draft.basis,v4.drawing)
+}))
+
+test('IQC-T39 组长只读履历在修复重读及跨页更新后原位刷新，返回编辑取新版',
+  ()=>withApp(async({page,url})=>{
+  await seed(page,url)
+  const peer=await page.context().newPage()
+  await peer.goto(url+'#/qe')
+  await page.getByRole('combobox',{name:'切换演示账号'}).press('Enter')
+  await page.getByRole('option',{name:'IQC 组长 · 潘武'}).click()
+  const logButton=page.locator('.lead .bar').filter({hasText:'模板更新记录'}).getByRole('button')
+  await expect(logButton).toHaveText('1 项')
+  await logButton.click()
+  const history=page.getByRole('dialog',{name:'模板变更履历'})
+  const latest=history.locator('.versions summary').first()
+  await expect(latest).toContainText('V03')
+  await set(peer,templateStore,'null')
+  await expect(history.getByRole('alert')).toContainText('检验模板')
+  const v4={...template,version:4,drawing:'恢复图纸 D'}
+  await set(page,templateStore,JSON.stringify([template,v4]))
+  await action(history,'重新读取').click()
+  await expect(history.getByRole('alert')).toHaveCount(0)
+  await expect(latest).toContainText('V04')
+  await expect(history).toContainText('共 2 项')
+  const v5={...template,version:5,drawing:'最新图纸 E'}
+  const updated=JSON.stringify([template,v4,v5])
+  await set(peer,templateStore,updated)
+  await expect(latest).toContainText('V05')
+  await expect(history).toContainText('共 3 项')
+  await action(history,'返回模板管理').click()
+  await expect(page.getByLabel('模板检验依据',{exact:true})).toHaveValue(v5.drawing)
+  assert.deepEqual(await read(page),[source,updated,days])
+}))
+
 test('IQC-T39 损坏的模板或日历进入 IQC 前被拦截，QE、旧记录及恢复后的版本可核对',
   {timeout:90000},()=>withApp(async({page,url,button})=>{
   await seed(page,url)
@@ -135,5 +201,11 @@ test('IQC-T39 组长查看跨页日历变化，模板编辑中遇到异常不会
   await expect(page.getByText('其他页面已更新模板，请重新打开核对')).toBeVisible()
   await action(review,'返回编辑').click()
   await expect(dialog.getByLabel('模板品名',{exact:true})).toHaveValue('T39 暂未保存')
+  await action(dialog,'变更履历').click()
+  const history=page.getByRole('dialog',{name:'模板变更履历'})
+  await expect(history.locator('.versions summary').first()).toContainText('V04')
+  await action(history,'返回模板管理').click()
+  await expect(dialog.getByLabel('模板品名',{exact:true})).toHaveValue('T39 暂未保存')
+  await expect(dialog.locator('.tools .el-tag').first()).toHaveText('V03')
   assert.deepEqual(await read(peer),[source,newer,days])
 }))

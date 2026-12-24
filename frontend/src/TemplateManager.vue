@@ -1,5 +1,5 @@
 <script setup>
-import {computed,ref,inject,onUnmounted,nextTick,watch} from 'vue'
+import {computed,ref,shallowRef,inject,onUnmounted,nextTick,watch} from 'vue'
 import {ElButton,ElInput,ElMessage,ElSelect,ElOption,ElTag} from 'element-plus'
 import {ElDialog,ElMessageBox} from './iqcDialog'
 import {Plus,CopyDocument,Clock,ArrowLeft} from '@element-plus/icons-vue'
@@ -12,7 +12,9 @@ import TemplateChanges from './TemplateChanges.vue'
 const {templates,versions,templateMode,filters,reloadTemplates,templateFailure}=inject(leadKey)
 const actor=inject(actorKey)
 const selected=ref(''),form=ref(null),mode=ref('edit'),history=ref(templateMode.value==='history'),review=ref(false)
-const current=computed(()=>templates.value.find(t=>t.code===selected.value))
+// 履历始终读取最新版本。编辑及核对使用打开这一笔时的基线，跨页刷新不能推进它。
+const current=shallowRef(null)
+let editVersions
 const recent=computed(()=>versions.value.filter(v=>(!selected.value||v.code===selected.value)&&(templateMode.value!=='history'||inRange(v.time,dateRange(filters.range,dayText(new Date()),filters.dates)))).reverse())
 const diffs=computed(()=>compareStandards(mode.value==='new'?null:current.value,form.value))
 const manager=ref(),measurements=ref(),codeInput=ref(),nameInput=ref(),drawingInput=ref()
@@ -44,9 +46,15 @@ async function checkChanges(){
 const saved=ref('')
 const dirty=computed(()=>saved.value!==JSON.stringify(form.value))
 function begin(kind,code){
+ const t=kind==='new'?null:templates.value.find(v=>v.code===code)
+ if(kind==='copy'&&(!t||t.version!==current.value?.version)){
+   ElMessage.warning('原模板已变更，请重新选择后再复制')
+   return
+ }
  selected.value=code
  mode.value=kind
- const t=kind==='new'?null:current.value
+ current.value=t
+ editVersions=versions.value
  const copy=kind==='copy'
  form.value={code:copy?'':t?.code||'',original:copy?'':t?.code,from:copy?t.code:'',baseVersion:t?.version||0,
    name:t?.name||'',drawing:t?.drawing||'',reason:'',shape:t?.shape||'shaft',diameter:t?.diameter||10,
@@ -67,12 +75,12 @@ async function change(kind,code){if(await leave())begin(kind,code)}
 async function close(){if(await leave())templateMode.value=''}
 function returnToEditor(){
  history.value=false
- if(!selected.value)begin('edit',templates.value[0].code)
+ if(!dirty.value)begin('edit',templates.value.find(v=>v.code===selected.value)?.code||templates.value[0].code)
 }
 function save(){
  try{
   if(!reloadTemplates())return
-  const next=publish(versions.value,form.value,actor.value)
+  const next=publish(editVersions,form.value,actor.value)
   versions.value=next
   begin('edit',next.at(-1).code)
   ElMessage.success('已生效 · '+form.value.code+' '+versionText(next.at(-1).version)+'，已有草稿及报告保持原样')

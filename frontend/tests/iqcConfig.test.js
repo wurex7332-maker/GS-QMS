@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {demoBatches, point} from '../src/iqc.js'
-import {readVersions, templateStore, saveVersion, startBatch} from '../src/iqcTemplate.js'
+import {demoBatches, point, createReport} from '../src/iqc.js'
+import {readVersions, templateStore, saveVersion, startBatch, catalog, publish} from '../src/iqcTemplate.js'
 import {readCalendar, calendarKey, startClock, deadline} from '../src/iqcMetrics.js'
 
 const time='2026-12-24 10:00:00'
@@ -14,6 +14,45 @@ function memory(key,raw) {
 }
 const versions=raw=>readVersions(memory(templateStore,raw))
 const days=raw=>readCalendar(memory(calendarKey,raw))
+
+function rejectStored(list,reason){
+  const raw=JSON.stringify(list)
+  const store=memory(templateStore,raw)
+  assert.throws(()=>readVersions(store),reason)
+  const form={...batch,original:batch.code,drawing:'修订版',points:[p]}
+  assert.throws(()=>publish(list,form,'iqc',store),reason)
+  assert.equal(store.getItem(templateStore),raw)
+}
+
+test('T39 已发布模板拒绝错误新件标记，旧版缺省与 false 仍带出检验点和依据',()=>{
+  for(const isNew of [true,'false','true',1,0,null,{},[]]){
+    rejectStored([{...entry,isNew}],/新件标记/)
+  }
+  for(const isNew of [undefined,false]){
+    const list=versions(JSON.stringify([{...entry,isNew}]))
+    const current=catalog(list).find(t=>t.code===batch.code)
+    const report=createReport(startBatch(batch,current))
+    assert.equal(report.templateVersion,1)
+    assert.equal(report.points.length,1)
+    assert.equal(report.basis,entry.drawing)
+  }
+  assert.equal(catalog([]).find(t=>t.code==='GS-1002').isNew,true)
+})
+
+test('T39 读取和发布均拦截内置、历史及自建料号的大小写冲突',()=>{
+  const lower={...entry,code:entry.code.toLowerCase(),version:2}
+  const own={...entry,code:'QA-a'}
+  rejectStored([lower],/料号/)
+  rejectStored([entry,lower],/料号/)
+  rejectStored([own,{...own,code:'qa-A',version:2}],/料号/)
+  rejectStored([{...entry,code:' GS-1001 '}],/料号/)
+  const current=versions(JSON.stringify([own,{...own,drawing:'版本二',version:2}]))
+  const found=catalog(current).filter(t=>t.code==='QA-a')
+  assert.equal(found.length,1)
+  assert.equal(found[0].version,2)
+  assert.equal(found[0].drawing,'版本二')
+  assert.throws(()=>saveVersion(current,{...own,code:'qa-A',points:[p]},'iqc',time),/料号已存在/)
+})
 
 test('T39 缺少存储键时采用初始配置，空字符串、损坏 JSON 和空值均不能冒充未配置',()=>{
   assert.deepEqual(versions(null),[])

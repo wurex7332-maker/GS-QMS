@@ -4,6 +4,8 @@ import {parts,mm} from './quality/samples.js'
 import {isIqc} from './disposition.js'
 
 export const templateStore='gs-qms.iqc.templates.demo.v1'
+export class TemplateConfigError extends Error {}
+const codeKey=code=>code.trim().toLowerCase()
 export const versionText=n=>'V'+String(n??0).padStart(2,'0')
 export const stableId=p=>p.standardKey||'point-'+p.id
 
@@ -53,7 +55,7 @@ export function compareStandards(before,after){
 export function reviewProblem(form,list,changes){
  const {code,name,drawing,points,original,from}=form
  if(!code?.trim())return {target:'code',message:from?'请填写复制后的新料号':'请填写料号'}
- if(list.some(v=>v.code!==original&&v.code.toLowerCase()===code.trim().toLowerCase()))
+ if(list.some(v=>v.code!==original&&codeKey(v.code)===codeKey(code)))
    return {target:'code',message:'料号已存在，请使用新料号'}
  if(!name?.trim())return {target:'name',message:'请填写品名'}
  if(!drawing?.trim())return {target:'drawing',message:'请填写检验依据与版本，如图纸编号及版本'}
@@ -104,15 +106,22 @@ function validPoints(points){
 
 // 履历按追加顺序读取。只有整组版本均可用时才能替换当前配置。
 function validateVersions(list){
- if(!Array.isArray(list))throw Error('检验模板列表格式无效')
- const latest=new Map()
+ if(!Array.isArray(list))throw new TemplateConfigError('检验模板列表格式无效')
+ // 同一料号只允许一条版本链。保留原料号，不自动合并或改写冲突记录。
+ const latest=new Map(demoBatches().map(b=>[codeKey(b.code),b]))
  for(const v of list){
-   if(!text(v?.code)||!text(v.name)||!text(v.drawing)||!text(v.time)||
-      !Number.isSafeInteger(v.version)||v.version<=(latest.get(v.code)??0)||
+   if(!text(v?.code)||v.code!==v.code.trim())throw new TemplateConfigError('检验模板料号格式无效')
+   const id=codeKey(v.code)
+   const prior=latest.get(id)
+   if(prior&&prior.code!==v.code)throw new TemplateConfigError('检验模板料号存在大小写冲突')
+   // 内置未建点的新件可有 isNew=true，已发布的版本只能为 false 或旧版缺省。
+   if(Object.hasOwn(v,'isNew')&&v.isNew!==false)throw new TemplateConfigError('已发布检验模板的新件标记无效')
+   if(!text(v.name)||!text(v.drawing)||!text(v.time)||
+      !Number.isSafeInteger(v.version)||v.version<=(prior?.version??0)||
       !validPoints(v.standardPoints)||
       (v.changes!=null&&(!Array.isArray(v.changes)||v.changes.some(c=>!text(c?.type)))))
-     throw Error('检验模板版本或检验点格式无效')
-   latest.set(v.code,v.version)
+     throw new TemplateConfigError('检验模板版本或检验点格式无效')
+   latest.set(id,v)
  }
  return list
 }
@@ -123,11 +132,11 @@ export function readVersions(storage=localStorage){
  try{list=JSON.parse(raw)}catch{throw Error('本机检验模板无法解析')}
  return validateVersions(list)
 }
-export function publish(versions,form,actor){
- const saved=readVersions()
+export function publish(versions,form,actor,storage=localStorage){
+ const saved=readVersions(storage)
  if(JSON.stringify(saved)!==JSON.stringify(versions))throw Error('其他页面已更新模板，请重新打开核对')
  const next=validateVersions(saveVersion(versions,form,actor,new Date().toLocaleString('sv-SE')))
- localStorage.setItem(templateStore,JSON.stringify(next))
+ storage.setItem(templateStore,JSON.stringify(next))
  return next
 }
 

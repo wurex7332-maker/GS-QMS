@@ -11,7 +11,7 @@ import { demoBatches, key, last, statusOf, workMatches, clone, stageInspection, 
 import Report from './Report.vue'
 import {BatchStorageError,readBatchSnapshot,writeBatchSnapshot} from './iqcStorage.js'
 import InspectionActor from './InspectionActor.vue'
-import {templateStore,readVersions,catalog,startBatch} from './iqcTemplate'
+import {templateStore,readVersions,catalog,startBatch,TemplateConfigError} from './iqcTemplate'
 const TemplateManager=defineAsyncComponent(()=>import('./TemplateManager.vue'))
 import {calendarKey,readCalendar,startClock,clockText} from './iqcMetrics'
 import {leadKey,assign} from './lead'
@@ -53,13 +53,13 @@ function reloadTemplates(){
    const next=readVersions()
    source='工作日历'
    const days=readCalendar()
-   // 打开的模板编辑器保留原核对基线，由 publish 在保存时判断版本冲突。
-   if(!templateMode.value&&JSON.stringify(next)!==JSON.stringify(versions.value))versions.value=next
+   if(JSON.stringify(next)!==JSON.stringify(versions.value))versions.value=next
    calendar.value=days
    templateFailure.value=''
    return true
- }catch{
-   templateFailure.value=source+'格式异常或不可读取，请恢复有效配置后重新读取。'
+ }catch(error){
+   const reason=error instanceof TemplateConfigError?error.message:source+'格式异常或不可读取'
+   templateFailure.value=reason+'，请恢复有效配置后重新读取。'
    return false
  }
 }
