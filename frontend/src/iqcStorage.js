@@ -6,8 +6,12 @@ const text = value => typeof value === 'string' && value.trim().length > 0
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const optionalList = (list, valid) => list == null || (Array.isArray(list) && list.every(valid))
 const stringsWhenPresent = (item, names) => names.every(k => item[k] == null || typeof item[k] === 'string')
-const validEvent = e => object(e) && stringsWhenPresent(e, ['time','type','actor'])
+const validEvent = e => object(e) && stringsWhenPresent(e, ['time','type','actor','note','detail','reason']) &&
+  (!['组长转交','接手工作'].includes(e.type) || text(e.time))
 const batchId = id => id.trim().toLowerCase()
+
+// 重新解析快照会生成新对象。仅当批次的完整内容未变，旧输入才能继续用于该批。
+export const sameBatch = (a,b) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
 function validPoint(p) {
   return object(p) && text(p.kind) && typeof p.name === 'string' &&
@@ -16,13 +20,21 @@ function validPoint(p) {
       (p.kind === '螺纹' && object(v)) || (p.kind !== '外观' && typeof v === 'number'))
 }
 
+function validSorting(data) {
+  return object(data) && Array.isArray(data.lines) && data.lines.every(line =>
+    object(line) && stringsWhenPresent(line,['category','description','note','pointName']))
+}
+
 // 只校验页面读取所需的结构。草稿允许缺项，旧报告不要求补填新字段。
 function validReport(r) {
   return object(r) && text(r.id) && text(r.type) && Array.isArray(r.points) &&
     r.points.every(validPoint) && stringsWhenPresent(r, ['time','basis','note','decision']) &&
     optionalList(r.actions, validEvent) &&
-    (r.visual == null || (object(r.visual) && optionalList(r.visual.photos, object))) &&
-    (r.sorting == null || (Array.isArray(r.sorting.lines) && r.sorting.lines.every(object)))
+    (r.recheck == null || (object(r.recheck) && stringsWhenPresent(r.recheck,['from','cause']))) &&
+    (r.plan == null || (object(r.plan) && stringsWhenPresent(r.plan,['type','result','note']))) &&
+    (r.visual == null || (object(r.visual) && stringsWhenPresent(r.visual,['amount','note','decision']) &&
+      optionalList(r.visual.photos, object))) &&
+    (r.sorting == null || validSorting(r.sorting))
 }
 
 function validate(rows) {
@@ -32,7 +44,8 @@ function validate(rows) {
     if (!object(b) || ![b.id,b.code,b.name,b.supplier,b.date].every(text) ||
         ids.has(batchId(b.id)) || !stringsWhenPresent(b, ['createdAt','dueAt','owner']) ||
         !Array.isArray(b.records) || !b.records.every(validReport) || !optionalList(b.activity, validEvent) ||
-        (b.draft != null && (!text(b.draft.savedAt) || !validReport(b.draft.record)))) {
+        (b.draft != null && (!text(b.draft.savedAt) || !validReport(b.draft.record) ||
+          typeof b.draft.record.basis !== 'string'))) {
       throw new BatchStorageError('本机批次或检验记录格式错误。')
     }
     ids.add(batchId(b.id))
@@ -55,7 +68,7 @@ export function readBatchSnapshot(storage, base, editingId) {
     const matches = b => batchId(b.id) === batchId(editingId)
     const original = base.rows.find(matches)
     const index = rows.findIndex(matches)
-    if (JSON.stringify(original) !== JSON.stringify(rows[index])) throw new BatchStorageError(conflict)
+    if (!sameBatch(original,rows[index])) throw new BatchStorageError(conflict)
     // 另一页只改了其他批次。保留本批对象引用，不重建录入中的报告。
     if (original) rows[index] = original
   }
