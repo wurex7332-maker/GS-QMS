@@ -7,7 +7,7 @@
 **首轮原型迭代，正式业务验收待完成。** 首轮为 IQC、S03 QE 和 S04 两类看板。[二期](docs/PRD/GS%20QMS%20第一版产品需求.md#5-二期开发)包括 ERP、标签打印与追溯、外观 AQL。
 
 - **负责人**　看[里程碑跟进表](docs/development/开发任务总计划.md#里程碑跟进表)。IQC 同料号不同供应商、草稿隔离和批量贴标[已验收通过](docs/testing/业务验收标准.md#iqc-供应商草稿隔离与批量贴标验收)，其余范围按记录分别确认。
-- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。当前为 [IQC-T38 · 本地批次存储异常与跨标签页保护](docs/development/开发任务总计划.md#下一项优先任务)，任务分支 `codex/iqc-t38` 已通过[本地 P0、P1 验证](docs/testing/业务验收标准.md#iqc-t38-批次存储保护)，在 [PR #11](https://github.com/wurex7332-maker/GS-QMS/pull/11) 内处理首审意见，未合并。
+- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。IQC-T38 本地批次存储异常与跨标签页保护已合入，[主工程回归通过](docs/testing/业务验收标准.md#iqc-t38-合并后主工程回归)，业务待验收。[下一项 IQC-T39](docs/development/开发任务总计划.md#下一项优先任务) 为模板与工作日历结构校验，未启动，待单独授权。
 - **判断依据**　[PRD](docs/PRD/GS%20QMS%20第一版产品需求.md)查规则，[总方案](docs/design/产品设计总方案.md)查业务关系，[验收记录](docs/testing/业务验收标准.md)查实测与签认。
 
 ## QE-R9 试改入口
@@ -18,7 +18,7 @@
 
 ## 有效版本
 
-**IQC 后续开发以开工时核对的最新 `main` 为基线。** 2026-12-24 核对本地 `main` 为 `4576aa1`，已包含 IQC R10 的 [PR #10](https://github.com/wurex7332-maker/GS-QMS/pull/10)（`9821c14`）。获准后从届时最新 `main` 建立任务分支。接手时核对当前提交与工作区差异。
+**IQC 后续开发以开工时核对的最新 `main` 为基线。** 2026-12-24 核对本地及 GitHub `main` 均为 `0fca738`，包含 IQC R10 的 [PR #10](https://github.com/wurex7332-maker/GS-QMS/pull/10) 和 IQC-T38 的 [PR #11](https://github.com/wurex7332-maker/GS-QMS/pull/11)。获准后从届时最新 `main` 建立任务分支。接手时核对当前提交与工作区差异。
 
 ```powershell
 git rev-parse --show-toplevel --path-format=absolute --git-common-dir
