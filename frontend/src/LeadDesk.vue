@@ -67,8 +67,8 @@ function openList(s='',id=filters.taskPerson){
  choose(null)
 }
 watch(()=>[filters.range,filters.dates],()=>{if(allLots.value)openList('来料')})
-function confirm(){
- if(selected.value&&transfer(selected.value,to.value,reason.value))choose(null)
+async function confirm(){
+ if(selected.value&&await transfer(selected.value,to.value,reason.value))choose(null)
 }
 
 function enter(b){

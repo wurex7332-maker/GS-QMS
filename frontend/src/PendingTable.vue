@@ -53,8 +53,8 @@ function open(b,byNumber=false){
  const id=iqc.value&&!byNumber&&statusOf(b)==='待复检'?'@recheck':byNumber&&last(b)?last(b).id:''
  emit('inspect',b,id)
 }
-function accept(){
- const updated=team.handoff(target.value)
+async function accept(){
+ const updated=await team.handoff(target.value)
  if(!updated)return
  target.value=null
  emit('inspect',updated,statusOf(updated)==='待复检'?'@recheck':'')

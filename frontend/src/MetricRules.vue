@@ -27,9 +27,9 @@ function save(){
    ElMessage.success('演示日历已保存，仅影响此后建立的初检')
  }catch{ElMessage.error('日历未能保存，请检查本机存储空间')}
 }
-function load(){
+async function load(){
  if(dirty.value)return ElMessage.info('请先保存日历或取消更改')
- if(addExamples(metricExamples(props.day,readCalendar())))ElMessage.success('已新增五笔演示来料，可按 DEMO-KPI 查询')
+ if(await addExamples(metricExamples(props.day,readCalendar())))ElMessage.success('已新增五笔演示来料，可按 DEMO-KPI 查询')
  else ElMessage.warning('样例未载入，请核对是否存在同名批次')
 }
 </script>
