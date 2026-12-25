@@ -236,5 +236,10 @@ onUnmounted(()=>window.removeEventListener('resize',paginate))
  .print-preview .screen{display:none}
 }
 @page iqcSheet{size:A4 portrait;margin:12mm 12mm 16mm}
-@media print{.iqc-paper{display:block;page:iqcSheet;print-color-adjust:exact}.preview-tools{display:none!important}}
+@media print{
+ /* 让报告后的浮层容器沿用同一纸张，避免切回默认页时生成空白尾页。 */
+ body:has(.iqc-paper){page:iqcSheet}
+ .iqc-paper{display:block;print-color-adjust:exact}
+ .preview-tools{display:none!important}
+}
 </style>

@@ -7,7 +7,7 @@
 **首轮原型迭代，正式业务验收待完成。** 首轮为 IQC、S03 QE 和 S04 两类看板。[二期](docs/PRD/GS%20QMS%20第一版产品需求.md#5-二期开发)包括 ERP、标签打印与追溯、外观 AQL。
 
 - **负责人**　看[里程碑跟进表](docs/development/开发任务总计划.md#里程碑跟进表)。IQC 同料号不同供应商、草稿隔离和批量贴标[已验收通过](docs/testing/业务验收标准.md#iqc-供应商草稿隔离与批量贴标验收)，其余范围按记录分别确认。
-- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。[IQC-T38](docs/testing/业务验收标准.md#iqc-t38-合并后主工程回归) 批次存储保护、[IQC-T39](docs/testing/业务验收标准.md#iqc-t39-合并后主工程回归) 模板与工作日历校验、[IQC-T40](docs/testing/业务验收标准.md#iqc-t40-合并后主工程回归) 旧挑选草稿缺项定位和 [IQC-T41](docs/testing/业务验收标准.md#iqc-t41-合并后主工程回归) 低窗口操作栏与跨行焦点修复均已合入，业务待验收。T41 主工程 P1 首轮 28/29，复测 29/29。Windows 输入法实机选词待复核。[下一步](docs/development/开发任务总计划.md#下一项优先任务)待产品负责人确认。
+- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。[IQC-T38](docs/testing/业务验收标准.md#iqc-t38-合并后主工程回归) 批次存储保护、[IQC-T39](docs/testing/业务验收标准.md#iqc-t39-合并后主工程回归) 模板与工作日历校验、[IQC-T40](docs/testing/业务验收标准.md#iqc-t40-合并后主工程回归) 旧挑选草稿缺项定位和 [IQC-T41](docs/testing/业务验收标准.md#iqc-t41-合并后主工程回归) 低窗口操作栏与跨行焦点修复均已合入，业务待验收。T41 主工程 P1 首轮 28/29，复测 29/29。Windows 输入法实机选词待复核。[T42 打印空白尾页](docs/testing/业务验收标准.md#iqc-t42-打印空白尾页复测)已在 `codex/iqc-t42` 修复，五例本地复测通过，尚未合入。见[下一步](docs/development/开发任务总计划.md#下一项优先任务)。
 - **判断依据**　[PRD](docs/PRD/GS%20QMS%20第一版产品需求.md)查规则，[总方案](docs/design/产品设计总方案.md)查业务关系，[验收记录](docs/testing/业务验收标准.md)查实测与签认。
 
 ## QE-R9 试改入口
