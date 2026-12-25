@@ -12,7 +12,9 @@ const pinned=computed(()=>mode.value==='pinned')
 const active=computed(()=>props.menus.find(m=>m.sections.some(s=>s.pages.some(p=>p.id===props.view))))
 // 浏览另一个抽屉时仍以路由决定当前模块和当前页面。
 const browsing=ref('')
-const drawer=computed(()=>props.menus.find(m=>m.id===browsing.value) ?? active.value ?? props.menus[0])
+// 首页没有二级选项，固定展开时保留本岗位业务抽屉。
+const drawer=computed(()=>props.menus.find(m=>!m.direct && m.id===browsing.value)
+  ?? (active.value?.direct ? null : active.value) ?? props.menus.find(m=>!m.direct))
 const toggleText=computed(()=>pinned.value?'收起导航':expanded.value?'固定导航':'展开导航')
 watch(()=>props.view,()=>{browsing.value=''})
 
@@ -56,14 +58,13 @@ function toggle(event){
 }
 async function open(item,event){
   cancelPreview()
+  if(item.direct){
+    if(event.type==='click') emit('select',item.direct)
+    return
+  }
   waitForExit=false
   enter()
   browsing.value=item.id
-  const pages=item.sections[0].pages
-  if(item.sections.length===1 && pages.length===1 && event.type==='click'){
-    emit('select',pages[0].id)
-    return
-  }
   if(event.detail===0){
     await nextTick()
     nav.value.querySelector('.leaf')?.focus()
@@ -85,8 +86,8 @@ onUnmounted(cancelPreview)
       <div class="modules">
         <ElButton v-for="item in menus" :key="item.id" text class="module"
           :class="{current:item===active, browsing:expanded && item===drawer}"
-          :aria-expanded="expanded && item===drawer" :aria-current="item===active?'true':undefined"
-          @mouseenter="preview(item.id,$event)" @mouseleave="cancelPreview"
+          :aria-expanded="item.direct?undefined:expanded && item===drawer" :title="item.direct?'我的工作台':undefined" :aria-current="item===active?'true':undefined"
+          @mouseenter="preview(item.direct?'':item.id,$event)" @mouseleave="cancelPreview"
           @click="open(item,$event)" @keydown.right.prevent="open(item,$event)">
           <ElIcon :size="21"><component :is="item.icon"/></ElIcon>{{item.label}}
         </ElButton>
@@ -141,6 +142,8 @@ onUnmounted(cancelPreview)
 }
 .rail .toggle {width:100%;flex:0 0 66px;margin:0;border-radius:0;border-top:1px solid #375673;
   color:white;font-size:11px;background:#1e405e}
+/* 收起时图标会被替换，鼠标事件始终落在保留的按钮上。 */
+.rail .toggle :deep(*) {pointer-events:none}
 .rail .toggle.preview {background:#096c61}
 .drawer {flex:1;min-width:0;background:white;border-right:1px solid #d5e2eb}
 .drawer-title {display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 16px;border-bottom:1px solid #dce6ef}

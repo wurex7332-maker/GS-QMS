@@ -9,7 +9,7 @@ test('S03-T23 续填、刷新回查、验证保留与重新验证',async()=>{
     await first.locator('button.qtitle').last().click()
     const title=q('.edit-title textarea')
     await title.fill('模拟续填')
-    await menu('看板','项目进度对比')
+    await menu('看板','项目问题看板')
     await click('继续填写')
     await expect(title).toHaveValue('模拟续填')
     await expect(page).toHaveURL(/ledger\/NX$/)

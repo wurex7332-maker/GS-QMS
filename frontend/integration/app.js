@@ -3,13 +3,13 @@ import {fileURLToPath} from 'node:url'
 import {chromium,expect} from 'playwright/test'
 import assert from 'node:assert/strict'
 
-// 每次测试单独启动已构建的主应用，不连接开发预览或复用用户数据。
-export async function withApp(run){
-  const app=await preview({root:fileURLToPath(new URL('../',import.meta.url)),preview:{host:'127.0.0.1',port:0,open:false}})
+// 默认测试构建产物。导航回归可显式指定主工程，仍使用全新浏览器上下文。
+export async function withApp(run, {mainPreview=false}={}){
+  const app=mainPreview ? null : await preview({root:fileURLToPath(new URL('../',import.meta.url)),preview:{host:'127.0.0.1',port:0,open:false}})
   let browser
   try{
     browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
-    const url='http://127.0.0.1:'+app.httpServer.address().port+'/'
+    const url=mainPreview?'http://127.0.0.1:5173/':'http://127.0.0.1:'+app.httpServer.address().port+'/'
     const context=await browser.newContext({viewport:{width:1440,height:768}})
     const errors=[]
     context.on('page',tab=>tab.on('pageerror',err=>errors.push(err.message)))
@@ -33,6 +33,6 @@ export async function withApp(run){
     assert.deepEqual(errors,[])
   }finally{
     await browser?.close()
-    await app.close()
+    await app?.close()
   }
 }

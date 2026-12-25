@@ -34,7 +34,7 @@ test('核对模板时给出当前待补项，合法的纯复制可以进入核�
  f.points[0].high='0.02'
  assert.equal(check(),null)
 })
-test('IQC 左栏一个我的工作台，无独立设变与团队工作，QE 菜单不变',()=>{
+test('IQC 左栏一个我的工作台，无独立设变与团队工作，QE 直达本岗首页',()=>{
  for(const role of ['lead','staff','guest']){
   for(const view of ['workbench','reports','ledger','A','B','C','D']){
    const menus=menusFor(role+':'+view)
@@ -47,7 +47,7 @@ test('IQC 左栏一个我的工作台，无独立设变与团队工作，QE 菜�
    assert.equal(new Set(pages.map(p=>p.id)).size,pages.length)
   }
  }
- assert.deepEqual(menusFor('#/qe')[0].sections[0].pages.map(p=>p.id),['workbench','desk'])
+ assert.deepEqual(menusFor('#/qe')[0].sections[0].pages.map(p=>p.id),['desk'])
 })
 test('IQC-03 普通 IQC 同号更新，另一人复制到新号，拒绝旧窗口覆盖及非 IQC 写入',()=>{
  const f=edit(part)
