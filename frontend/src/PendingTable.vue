@@ -109,11 +109,12 @@ const responsible=b=>accounts[ownerOf(b)]?.split(' · ')[1]||'共同待检'
       <template #default="{row}"><b :class="clockOf(row).kind">{{clockOf(row).label}}</b><small v-if="row.dueAt">截止 {{row.dueAt.slice(5,16)}}</small></template>
     </ElTableColumn>
     <ElTableColumn label="检验状态" :width="compact?101:112" align="center">
-      <template #default="{row}"><ElTag size="small" :type="({'待贴标':'success','未检':'info','待处置':'warning','待复检':'warning','草稿':'warning'})[statusOf(row)]||'primary'">{{row.draft?row.draft.record.type+'草稿':statusOf(row)}}</ElTag>
+      <template #default="{row}"><ElTag size="small" :type="({'待人工核对':'warning','待贴标':'success','未检':'info','待处置':'warning','待复检':'warning','草稿':'warning'})[statusOf(row)]||'primary'">{{row.draft&&!row.reviewUnclear?row.draft.record.type+'草稿':statusOf(row)}}</ElTag>
         <small v-if="statusOf(row)==='待复检'">等待实物返回</small></template>
     </ElTableColumn>
     <ElTableColumn :label="picking?'应贴标签':'检验 / 处置'" align="center" :min-width="compact?94:113">
-     <template #default="{row}"><span v-if="row.draft">{{count(row)}}</span>
+     <template #default="{row}"><span v-if="row.reviewUnclear">暂停贴标</span>
+       <span v-else-if="row.draft">{{count(row)}}</span>
        <b v-else-if="pendingLabel(row)" class="success">{{pendingLabel(row).label}}</b>
        <template v-else>{{currentReport(row)?.decision||'—'}}<small v-if="isException(currentReport(row))">{{progress(currentReport(row)).status}}</small></template>
      </template>

@@ -4,7 +4,65 @@ import {expect} from 'playwright/test'
 import {withApp} from './app.js'
 import {demoBatches,key,createReport,pendingLabel,stageLabels,prepareSubmission,stageInspection} from '../src/iqc.js'
 import {accounts,applyAction} from '../src/disposition.js'
+import {purchaseRounds} from '../tests/iqcPurchaseRounds.js'
 import {addRetest} from '../src/iqcRounds.js'
+
+test('IQC-T17 多轮申请：经理批准 A，失效的 B 移出待办，原报告可回查终止依据',()=>withApp(async({page,url,q,button})=>{
+  const batch=purchaseRounds()
+  const read=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k))[0],key)
+  await page.evaluate(([k,b])=>localStorage.setItem(k,JSON.stringify([b])),[key,batch])
+  await page.goto(url+'#/iqc/workbench')
+  await page.reload()
+  const manager=async()=>{
+    await q('.desk-titlebar').getByRole('combobox',{name:'切换演示账号'}).press('Enter')
+    await page.getByRole('option',{name:'品质经理 · 王峰',exact:true}).click()
+    await expect(q('.desk-titlebar')).toContainText('王峰')
+  }
+  await manager()
+  await expect(q('.task-row')).toHaveCount(2)
+  await q('.task-row').filter({hasText:'待复核'}).getByRole('button',{name:'打开报告'}).click()
+  await button('批准并明确处置').click()
+  await page.getByRole('radiogroup',{name:'处置结果'}).getByText('退货',{exact:true}).click()
+  await button('确认批准').click()
+  await expect(q('.batch-summary')).toContainText('待贴不合格标')
+  await expect(q('.batch-summary')).not.toContainText('采购复核中')
+  await q('.history').getByRole('button',{name:/复检.*不合格/}).click()
+  await expect(q('.case-panel')).toContainText('申请已终止')
+  await q('.case-foot summary').click()
+  await expect(q('.case-foot')).toContainText('采购样例B')
+  await expect(q('.case-foot')).toContainText(batch.records[0].id)
+  const saved=await read()
+  assert.equal(saved.records[1].actions.at(-1).type,'terminate')
+  await page.goto(url+'#/iqc/workbench')
+  await page.reload()
+  await manager()
+  await expect(q('.task-row')).toHaveCount(0)
+  assert.deepEqual(await read(),saved)
+},{mainPreview:process.env.IQC_T17_MAIN==='1'}))
+
+for(const ambiguous of [false,true]){
+  test('IQC-T17 多轮申请：旧记录'+(ambiguous?'无法排序，暂停贴标和完成统计':'恢复最新退货决定'),()=>withApp(async({page,url,q,button})=>{
+    const batch=purchaseRounds('approved',ambiguous?'2026-12-22 10:07:00':'2026-12-22 10:20:00')
+    const raw=JSON.stringify([batch])
+    await page.evaluate(([k,s])=>localStorage.setItem(k,s),[key,raw])
+    await page.goto(url+'#/iqc/workbench')
+    await page.reload()
+    const row=page.getByRole('row').filter({hasText:batch.id})
+    const label=ambiguous?'待人工核对':'待贴不合格标'
+    await expect(row).toContainText(ambiguous?label:'不合格标')
+    await expect(row.getByRole('button',{name:'确认已贴标'})).toHaveCount(ambiguous?0:1)
+    await page.goto(url+'#/iqc/reports')
+    await expect(row).toContainText(ambiguous?label:'退货')
+    await expect(page.getByText('已完成 0',{exact:true})).toBeVisible()
+    await row.getByRole('button',{name:'查看报告'}).click()
+    await expect(q('.batch-summary')).toContainText(label)
+    await expect(q('.batch-summary')).not.toContainText(/本批检验已完成|已贴合格标/)
+    await button('打印完整报告').click()
+    await expect(q('.paper-status').first()).toContainText(label)
+    await expect(q('.paper-status').first()).not.toContainText(/本批检验已完成|已贴合格标/)
+    assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),raw)
+  },{mainPreview:process.env.IQC_T17_MAIN==='1'}))
+}
 
 const paths=[
   ['T17-JG','加工','待加工标签','20.01'],

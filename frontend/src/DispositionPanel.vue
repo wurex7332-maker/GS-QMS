@@ -19,11 +19,12 @@ const review=computed(()=>state.value.history.findLast(e=>e.review))
 const who=e=>e?[e.person,e.time].filter(Boolean).join(' · '):''
 const pendingSign=id=>state.value.waiting.includes(id)
 const conclusion=computed(()=>{
+ if(state.value.terminated&&!state.value.result)return '本轮已失效'
  if(state.value.result)return (props.historical?'当时处置 · ':'有效处置 · ')+state.value.result
  if(normal.value)return '检验合格'
  return state.value.waiting.length?'最终处置未生效':'待 IQC 处置'
 })
-const entries={self:'IQC 自主处置',request:'IQC 提交异常',sign:'签署建议',apply:'采购特别申请',approve:'经理批准',reject:'经理不批准',early:'经理提前结案',label:'贴标记录'}
+const entries={self:'IQC 自主处置',request:'IQC 提交异常',sign:'签署建议',apply:'采购特别申请',approve:'经理批准',reject:'经理不批准',early:'经理提前结案',terminate:'采购申请已终止',label:'贴标记录'}
 const mode=ref(''),result=ref(''),note=ref('')
 watch([actor,()=>props.record,()=>props.canLabel,()=>props.readOnly],()=>{
   mode.value=options.value.length===1&&options.value[0]!=='early'?options.value[0]:''
@@ -68,12 +69,13 @@ function submit(){
     <template v-if="opinion(id)"><b>{{opinion(id).result}}</b><small>{{who(opinion(id))}}</small><small v-if="opinion(id).note">{{opinion(id).note}}</small></template>
     <template v-else-if="id==='engineering'&&record.engineering"><b>{{record.engineering.result}} · 历史补录</b><small>{{record.engineering.note}} {{record.engineering.time}}</small></template>
     <template v-else-if="state.request"><b>{{pendingSign(id)&&actor===id&&!readOnly?'待本人签署':'未签'}}</b>
-     <small>{{state.decision?'已提前结案，无需补签':'等待 '+accounts[id]}}</small></template>
+     <small>{{state.terminated?'本轮失效，无需补签':state.decision?'已提前结案，无需补签':'等待 '+accounts[id]}}</small></template>
     <template v-else><b>{{normal||state.decision?'无需签核':'尚未送签'}}</b></template>
    </div>
    <div :class="{current:actor==='manager'&&state.application&&!readOnly}">
      <span>品质经理复核</span>
      <template v-if="state.application"><b>待复核</b><small>{{state.application.person}} · {{state.application.note}}</small></template>
+     <template v-else-if="state.terminated"><b>采购申请已终止</b><small>{{who(review)}}</small><small>{{review.note}}</small></template>
      <template v-else-if="review"><b>{{entries[review.type]}} {{review.result}}</b><small>{{who(review)}}</small><small>{{review.note}}</small></template>
      <template v-else><b>无需复核</b><small>无采购特别申请</small></template>
    </div>

@@ -20,18 +20,20 @@ export function progress(record){
   const decision=history.findLast(e=>e.effective)
   const purchase=history.findLast(e=>e.type==='apply'||e.review)
   const application=purchase?.type==='apply'?purchase:null
-  const waiting=request&&!decision?signers.filter(id=>!opinions.some(e=>e.actor===id)):[]
+  const terminated=purchase?.type==='terminate'
+  const waiting=request&&!decision&&!terminated?signers.filter(id=>!opinions.some(e=>e.actor===id)):[]
   const result=decision?.effective
   // 正常合格直接关联检验报告，不虚构异常处置或改写检验结论。
   const label=result?labels[result]:record?.decision==='合格'?'合格标':null
   const marked=!!label&&history.some(e=>e.type==='label'&&e.decisionId===(decision?.id??record.id))
-  const status=decision?result:waiting.length?'待签核':'待 IQC 处置'
-  return {history,request,opinions,decision,application,waiting,result,label,marked,status}
+  const status=decision?result:terminated?'申请已终止':waiting.length?'待签核':'待 IQC 处置'
+  return {history,request,opinions,decision,application,terminated,waiting,result,label,marked,status}
 }
 
 export function allowed(record,actor){
   if(!isException(record))return isIqc(actor)&&record?.decision==='合格'&&!progress(record).marked?['label']:[]
-  const {request,decision,application,waiting,marked,opinions}=progress(record)
+  const {request,decision,application,waiting,marked,opinions,terminated}=progress(record)
+  if(terminated)return []
   if(isIqc(actor)){
     if(!decision&&!request)return ['self','request']
     if(decision&&!marked)return ['label']
@@ -79,6 +81,7 @@ export const currentReport=batch=>batch.currentReportId
 
 // 复检合格不改写异常归类。沿复检来源回查，跳过已被改判取代的轮次。
 export function effectiveResult(batch){
+  if(batch.reviewUnclear)return ''
   let record=currentReport(batch)
   while(record){
     const result=progress(record).result
@@ -90,7 +93,7 @@ export function effectiveResult(batch){
 }
 
 export function tasksFor(batches,actor){
-  return batches.flatMap(batch=>batch.records.flatMap((record,index)=>{
+  return batches.flatMap(batch=>batch.reviewUnclear?[]:batch.records.flatMap((record,index)=>{
     const actions=allowed(record,actor)
     const {decision,application,label}=progress(record)
     let task=''

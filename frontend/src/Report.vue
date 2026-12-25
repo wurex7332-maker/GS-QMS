@@ -22,7 +22,7 @@ const {versions}=inject(leadKey)
 const props=defineProps({ batch:Object,batches:{type:Array,default:()=>[]},target:String,readOnly:Boolean,embedded:Boolean })
 const emit=defineEmits(['save','save-draft','act','revoke'])
 const closed=computed(()=>inspectionClosed(props.batch))
-const mine=computed(()=>!props.readOnly&&!closed.value&&canWork(props.batch,actor.value))
+const mine=computed(()=>!props.batch.reviewUnclear&&!props.readOnly&&!closed.value&&canWork(props.batch,actor.value))
 const current=computed(()=>currentReport(props.batch))
 const currentIndex=computed(()=>props.batch.records.indexOf(current.value))
 const index=ref(props.target&&props.target!=='@recheck'
@@ -42,7 +42,7 @@ const history=computed(()=>{
   return props.batch.records.slice(0,end)
 })
 const comparison=computed(()=>editing.value?current.value:history.value.at(-1))
-const locked=computed(()=>props.readOnly||(isIqc(actor.value)&&!mine.value)||(!isCurrent.value&&!(actor.value==='manager'&&state.value.application)))
+const locked=computed(()=>props.batch.reviewUnclear||props.readOnly||(isIqc(actor.value)&&!mine.value)||(!isCurrent.value&&!(actor.value==='manager'&&state.value.application)))
 
 const isCurrent=computed(()=>record.value.id===current.value?.id)
 const plan=computed(()=>record.value.plan||{type:'later'})
@@ -61,7 +61,7 @@ const state=computed(()=>progress(record.value))
 const latest=computed(()=>last(props.batch))
 const whole=computed(()=>batchConclusion(props.batch))
 const stage=computed(()=>{
- if(closed.value)return ''
+ if(closed.value||props.batch.reviewUnclear)return ''
  if(props.batch.draft)return '复检草稿'
  if(recheckCause(props.batch))return '待复检 · 等待实物返回'
  const s=progress(current.value)
@@ -238,7 +238,8 @@ const printReport=()=>window.print()
       <span>最新结论 <b>{{latest.type}} · {{whole.latest}}</b></span>
       <span>最近异常处置 <b>{{whole.result}}</b></span>
       <b v-if="stage">{{stage}}</b><b v-if="whole.pending">采购复核中</b>
-      <b>{{whole.label}}</b><b v-if="closed" class="success">本批检验已完成</b>
+      <ElTag v-if="batch.reviewUnclear" type="warning">待人工核对 · 改判顺序不明，已暂停贴标</ElTag>
+      <b v-else>{{whole.label}}</b><b v-if="closed" class="success">本批检验已完成</b>
     </div>
     <div v-if="revocable" class="revoke-option">
       <span>取消录入会保留草稿。如需恢复原待贴标任务，请撤销本次复检。</span>
@@ -325,7 +326,7 @@ const printReport=()=>window.print()
         <ElButton :disabled="photosBusy||downloading" @click="saveDraft">保存{{inspectionType}}草稿</ElButton>
         <ElButton :disabled="photosBusy||downloading" type="primary" @click="save">{{submitTitle}}</ElButton>
     </div>
-    <DispositionPanel ref="disposition" v-else :label-host="quickLabel?labelHost:null" :historical="!isCurrent" :key="record.id" :record="record" :can-label="canLabel" :read-only="locked" @act="input=>emit('act',record.id,input)"/>
+    <DispositionPanel ref="disposition" v-else :label-host="quickLabel?labelHost:null" :historical="!isCurrent||batch.reviewUnclear" :key="record.id" :record="record" :can-label="canLabel" :read-only="locked" @act="input=>emit('act',record.id,input)"/>
     <WorkLog v-if="!editing" :batch="batch"/>
   </div>
   <IqcPaper v-if="!embedded&&(!editing||preview||downloading)" ref="paper" :batch="batch" :draft="editing?record:null" :dirty="dirty"/>

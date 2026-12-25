@@ -26,6 +26,7 @@ export function taskMatches(batch,state){
  return stage===state||statusOf(batch)===state
 }
 export function statusText(b){
+ if(b.reviewUnclear)return '待人工核对'
  if(bucket(b)==='已完成')return '已完成 · '+(progress(currentReport(b)).label||currentReport(b)?.decision||'已检')
  if(b.draft){
    const s=summary(b.draft.record.points)

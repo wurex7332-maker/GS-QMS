@@ -7,7 +7,7 @@
 **首轮原型迭代，按模块和任务分项验收。** 首轮为 IQC、S03 QE 和 S04 两类看板。[二期](docs/PRD/GS%20QMS%20第一版产品需求.md#5-二期开发)包括从 ERP 拉取待检来料、向 ERP 推送检验结果、标签打印与追溯、外观 AQL。
 
 - **负责人**　看[里程碑跟进表](docs/development/开发任务总计划.md#里程碑跟进表)。IQC 同料号不同供应商、草稿隔离和批量贴标[已验收通过](docs/testing/业务验收标准.md#iqc-供应商草稿隔离与批量贴标验收)，其余范围按记录分别确认。
-- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。✅ 2026-12-25，产品负责人确认 [IQC-T38 至 T42 全部业务验收通过](docs/testing/业务验收标准.md#iqc-后续五项验收记录)（5/5）。验收基线为 `main` 的 `0588aa3`。T09 业务验收通过。[IQC-T17 最终贴标](docs/testing/业务验收标准.md#iqc-t17-最终贴标与业务完成)在 `codex/iqc-t17`，已在本地修正 [PR #17](https://github.com/wurex7332-maker/GS-QMS/pull/17) 的两项跨轮改判问题，待同步、复审及业务验收，未合并。加工或挑选的中间贴标转待复检，确认最终标签后才计本批业务完成。见[进度与建议](docs/development/开发任务总计划.md#下一项优先任务)。
+- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。✅ 2026-12-25，产品负责人确认 [IQC-T38 至 T42 全部业务验收通过](docs/testing/业务验收标准.md#iqc-后续五项验收记录)（5/5）。验收基线为 `main` 的 `0588aa3`。T09 业务验收通过。[IQC-T17 最终贴标](docs/testing/业务验收标准.md#iqc-t17-最终贴标与业务完成)在 `codex/iqc-t17`，多轮采购申请整改沿用 [PR #17](https://github.com/wurex7332-maker/GS-QMS/pull/17)，CI 与复审以最新提交为准，未合并，待业务验收。加工或挑选的中间贴标转待复检，确认最终标签后才计本批业务完成。见[进度与建议](docs/development/开发任务总计划.md#下一项优先任务)。
 - **判断依据**　[PRD](docs/PRD/GS%20QMS%20第一版产品需求.md)查规则，[总方案](docs/design/产品设计总方案.md)查业务关系，[验收记录](docs/testing/业务验收标准.md)查实测与签认。
 
 ## QE-R9 试改入口

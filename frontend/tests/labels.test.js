@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {purchaseRounds} from './iqcPurchaseRounds.js'
 import {readBatchSnapshot} from '../src/iqcStorage.js'
 import {batchConclusion} from '../src/iqcRounds.js'
 import {demoBatches,last,prepareSubmission,stageDisposition,stageInspection,createReport,pendingLabel,stageLabels,statusOf,inspectionClosed,workMatches,workTabs} from '../src/iqc.js'
@@ -135,6 +136,120 @@ for(const cause of ['加工','挑选']){
     assert.equal(completions(confirm([changed])[0]).length,1)
   })
 }
+
+const readLot=b=>readBatchSnapshot({getItem:()=>JSON.stringify([b])}).rows[0]
+const laterTime='2026-12-22 10:20:00'
+
+test('IQC-T17 多轮申请：改判自动终止后续未决申请，保留原文与关联，重复读取不再追加',()=>{
+  for(const mode of ['later','request','ready']){
+    const b=purchaseRounds(mode)
+    const previous=structuredClone(b.records[1])
+    const changed=stageDisposition(b,b.records[0].id,'manager',{type:'approve',result:'退货'},laterTime)
+    const [first,second]=changed.records
+    assert.equal(progress(second).application,null)
+    const end=second.actions.at(-1)
+    assert.equal(end.type,'terminate')
+    assert.equal(end.review,previous.actions.at(-1).id)
+    assert.equal(end.triggerReportId,first.id)
+    assert.equal(end.triggerDecisionId,first.actions.at(-1).id)
+    assert.equal(end.time,laterTime)
+    assert.match(end.note,/改判/)
+    assert.equal(end.effective,undefined)
+    assert.deepEqual(second.actions.slice(0,-1),previous.actions)
+    assert.deepEqual(b.records[1],previous)
+    for(const actor of ['engineering','qe','manager'])assert.deepEqual(tasksFor([changed],actor),[])
+    for(const type of ['approve','reject','early'])assert.throws(()=>stageDisposition(changed,second.id,'manager',{type,result:'特采',note:'旧申请'},time))
+    assert.deepEqual(readLot(changed),changed)
+    // 上版已保存 currentReportId，但尚未终止关联申请。
+    assert.deepEqual(readLot({...changed,records:[first,previous]}),changed)
+    const [done]=confirm([changed])
+    assert.equal(batchConclusion(done).pending,false)
+    assert.equal(completions(done).length,1)
+  }
+})
+
+test('IQC-T17 多轮申请：驳回不影响下游，批准下游不终止上游申请',()=>{
+  const b=purchaseRounds('ready')
+  const rejected=review(b,'reject')
+  assert.deepEqual(rejected.records[1],b.records[1])
+  const approved=stageDisposition(b,b.records[1].id,'manager',{type:'approve',result:'挑选'},laterTime)
+  assert.deepEqual(tasksFor([approved],'manager').map(t=>t.index),[0])
+  const again=review(approved,'approve','退货')
+  assert.deepEqual(again.records[1],approved.records[1])
+  assert.equal(pendingLabel(again).label,'不合格标')
+})
+
+test('IQC-T17 多轮申请：旧版向前追溯全部复检，恢复最后生效的退货，已签决定不被终止',()=>{
+  const b=purchaseRounds('approved',laterTime)
+  const loaded=readLot(b)
+  assert.equal(statusOf(loaded),'待贴标')
+  assert.equal(completions(loaded).length,0)
+  assert.equal(batchConclusion(loaded).result,'退货')
+  assert.deepEqual(loaded.records,b.records)
+  assert.equal(pendingLabel(loaded).reportId,b.records[0].id)
+  assert.equal(pendingLabel(loaded).label,'不合格标')
+  const [done]=confirm([loaded])
+  assert.equal(completions(readLot(done)).length,1)
+  assert.deepEqual(readLot(done),done)
+  // B 是最后批准且被后续复检使用的决定，不能让 A 再次覆盖。
+  const newerB=readLot(purchaseRounds('approved','2026-12-22 10:06:00'))
+  assert.equal(batchConclusion(newerB).result,'挑选')
+  assert.equal(inspectionClosed(newerB),true)
+})
+
+test('IQC-T17 多轮申请：旧版改判后已另起复检，跳过轮次的未决申请仍要终止',()=>{
+  const b=purchaseRounds('ready')
+  const changed=review(b,'approve','挑选')
+  const [rework]=confirm([changed])
+  const [passed]=stageInspection([rework],rework,{...createReport(rework),decision:'合格',time},false)
+  const [done]=confirm([passed])
+  // 上版跨轮改判后已有新复检，旧轮次尚未记录终止事件。
+  const legacy=structuredClone(done)
+  legacy.records[1]=b.records[1]
+  const restored=readLot(legacy)
+  assert.equal(batchConclusion(restored).pending,false)
+  assert.deepEqual(restored,done)
+  assert.equal(completions(restored).length,1)
+  assert.deepEqual(tasksFor([restored],'manager'),[])
+})
+
+test('IQC-T17 多轮申请：来源缺失或关联不明时不猜测，仍可查历史',()=>{
+  for(const missing of ['decisionId','from','unknown']){
+    const b=purchaseRounds('approved',laterTime)
+    if(missing==='unknown')b.records[1].recheck.decisionId=999
+    else delete b.records[1].recheck[missing]
+    const held=readLot(b)
+    assert.equal(statusOf(held),'待人工核对')
+    assert.deepEqual(held.records,b.records)
+    assert.equal(pendingLabel(held),null)
+    assert.equal(completions(held).length,0)
+  }
+})
+
+test('IQC-T17 多轮申请：同秒或缺失、错误时间无法排序，阻止单批、批量贴标及完成统计',()=>{
+  for(const at of ['2026-12-22 10:07:00','','时间未知','2026-02-30 10:03:00']){
+    const b=purchaseRounds('approved',at)
+    last(b).actions=[]
+    const oldTarget=pendingLabel(b)
+    const loaded=readLot(b)
+    assert.equal(statusOf(loaded),'待人工核对')
+    assert.equal(inspectionClosed(loaded),false)
+    assert.equal(workMatches(loaded,'全部'),true)
+    assert.equal(pendingLabel(loaded),null)
+    assert.deepEqual(loaded.records,b.records)
+    assert.throws(()=>stageLabels([loaded],[oldTarget],'iqc',time))
+    const other=demoBatches()[3]
+    assert.throws(()=>stageLabels([other,loaded],[pendingLabel(other),oldTarget],'iqc',time))
+    assert.equal(statusOf(other),'待贴标')
+    assert.throws(()=>stageInspection([loaded],loaded,createReport(loaded),true))
+    assert.throws(()=>stageDisposition(loaded,b.records[0].id,'buyer',{type:'apply',note:'不应继续'},time))
+    const closed=readLot(purchaseRounds('approved',at))
+    assert.equal(completions(closed).length,0)
+    assert.equal(batchConclusion(closed).label,'待人工核对')
+    assert.equal(batchConclusion(closed).result,'—')
+    assert.equal(bucket(closed),'处置中')
+  }
+})
 
 test('IQC-T17 读取旧版改判批次不回写，拒绝失效操作和损坏的报告引用',()=>{
   const [waiting]=confirm([act(self('加工'),'buyer','apply')])

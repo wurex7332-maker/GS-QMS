@@ -385,7 +385,7 @@ async function reset() {
       <TemplateManager v-if="isIqc(actor)&&templateMode" />
       <ComplaintRecords v-if="complaintOpen" :initial-state="complaintFilter" :only-ids="complaintIds" :batches="batches" @close="complaintOpen=false"/>
       <ElDialog v-if="buyerOpen" :model-value="true" title="采购特别申请 · 选择异常批次" @close="buyerOpen=false">
-        <div v-for="batch in batches.filter(b=>isException(currentReport(b)))" :key="batch.id">
+        <div v-for="batch in batches.filter(b=>!b.reviewUnclear&&isException(currentReport(b)))" :key="batch.id">
           <ElButton text @click="buyerOpen=false;board?inspect(batch,currentReport(batch).id):openFromLedger(batch,currentReport(batch).id)">{{batch.id}}　{{batch.name}}　{{progress(currentReport(batch)).status}}</ElButton>
         </div>
       </ElDialog>
