@@ -14,30 +14,32 @@ test('two sessions, replay, cancellation, lost response, expiration and freeze',
   await migrate(db.owner,db.target,await scripts())
   const a=db.run,b=await db.connect(db.target,'qms_run')
   const target=randomUUID(),epoch=randomUUID(),person=randomUUID()
-  const ctx=()=>({person,epoch,requestId:randomUUID(),authorize:async()=>true,ttlSeconds:3600})
+  const audit=await db.connect(db.target,'qms_audit_writer')
+  const otherAudit=await db.connect(db.target,'qms_audit_writer')
+  const ctx=()=>({audit,person,epoch,requestId:randomUUID(),authorize:async()=>true,ttlSeconds:3600})
   const ref=()=>({key:epoch+'.'+randomUUID(),operation:'adjust'})
   const input={...ref(),target,version:0,related:1,value:'private'}
   await db.owner.query('insert into object_version(id,related) values($1,1)',[target])
   const counts=async()=> (await db.owner.query(`select version,
     (select count(*)::int from operation_fact) facts,(select count(*)::int from operation_event) events,
     (select count(*)::int from operation_receipt where state='done') receipts from object_version`)).rows[0]
-  const [first,second]=await Promise.all([operate(a,ctx(),'submit',input),operate(b,ctx(),'submit',input)])
+  const [first,second]=await Promise.all([operate(a,ctx(),'submit',input),operate(b,{...ctx(),audit:otherAudit},'submit',input)])
   assert.deepEqual(first,second)
-  assert.deepEqual(await counts(),{version:1,facts:1,events:1,receipts:1})
+  assert.deepEqual(await counts(),{version:1,facts:1,events:2,receipts:1})
   await assert.rejects(operate(a,ctx(),'submit',{...input,value:'different'}),{statusCode:409})
   const key={operation:input.operation,key:input.key}
   assert.deepEqual(await operate(b,ctx(),'void',key),first)
   const restricted={...ctx(),authorize:async(_db,mode,_op,id)=>mode!=='lookup'||id!==target}
   for(const mode of ['submit','lookup','void']){
-    await assert.rejects(operate(a,restricted,mode,mode==='submit'?input:key),{statusCode:403})
+    await assert.rejects(operate(a,{...restricted,requestId:randomUUID()},mode,mode==='submit'?input:key),{statusCode:403})
   }
-  assert.deepEqual(await counts(),{version:1,facts:1,events:1,receipts:1})
+  assert.deepEqual(await counts(),{version:1,facts:1,events:2,receipts:1})
   await assert.rejects(operate(a,{...ctx(),authorize:async()=>false},'lookup',key),{statusCode:403})
   assert.equal((await operate(a,{...ctx(),person:randomUUID()},'lookup',key)).state,'unknown')
   const canceled=ref()
   // Hold the first transaction after it owns the key, then start the late submission.
   const acquired=Promise.withResolvers(),release=Promise.withResolvers()
-  const cancel=operate(b,{...ctx(),authorize:async()=>{
+  const cancel=operate(b,{...ctx(),audit:otherAudit,authorize:async()=>{
     acquired.resolve()
     await release.promise
     return true
@@ -89,7 +91,7 @@ test('two sessions, replay, cancellation, lost response, expiration and freeze',
   const restored={...ctx(),epoch:randomUUID()}
   await assert.rejects(operate(b,restored,'void',key),/GENERATION/)
   await db.owner.query('update object_version set frozen=true')
-  await assert.rejects(operate(b,restored,'submit',{...input,version:2,key:restored.epoch+'.'+randomUUID()}),/FROZEN/)
-  assert.deepEqual(await counts(),{version:2,facts:2,events:2,receipts:2})
+  await assert.rejects(operate(b,{...restored,requestId:randomUUID()},'submit',{...input,version:2,key:restored.epoch+'.'+randomUUID()}),/FROZEN/)
+  assert.deepEqual(await counts(),{version:2,facts:2,events:4,receipts:2})
   t.diagnostic(JSON.stringify(await counts()))
 })

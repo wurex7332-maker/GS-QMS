@@ -47,7 +47,7 @@ test('submit and void cannot return a receipt hidden from lookup',async()=>{
   const target=randomUUID(),epoch=randomUUID()
   const ref={operation:'adjust',key:epoch+'.'+randomUUID()}
   const payload={...ref,target,version:0,related:1,value:'private'}
-  const ctx={person:randomUUID(),requestId:randomUUID(),epoch,ttlSeconds:60,
+  const ctx={audit:{query:async()=>{}},person:randomUUID(),requestId:randomUUID(),epoch,ttlSeconds:60,
     authorize:async(_db,mode,_op,id)=>mode!=='lookup'||id!==target}
   const row={target,state:'done',digest:fingerprint(payload),expired:false,
     result:{state:'done',factId:randomUUID(),version:1}}
