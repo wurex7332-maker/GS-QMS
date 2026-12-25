@@ -27,6 +27,11 @@ test('two sessions, replay, cancellation, lost response, expiration and freeze',
   await assert.rejects(operate(a,ctx(),'submit',{...input,value:'different'}),{statusCode:409})
   const key={operation:input.operation,key:input.key}
   assert.deepEqual(await operate(b,ctx(),'void',key),first)
+  const restricted={...ctx(),authorize:async(_db,mode,_op,id)=>mode!=='lookup'||id!==target}
+  for(const mode of ['submit','lookup','void']){
+    await assert.rejects(operate(a,restricted,mode,mode==='submit'?input:key),{statusCode:403})
+  }
+  assert.deepEqual(await counts(),{version:1,facts:1,events:1,receipts:1})
   await assert.rejects(operate(a,{...ctx(),authorize:async()=>false},'lookup',key),{statusCode:403})
   assert.equal((await operate(a,{...ctx(),person:randomUUID()},'lookup',key)).state,'unknown')
   const canceled=ref()

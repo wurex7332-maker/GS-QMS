@@ -57,6 +57,8 @@ export async function operate(db:Client,ctx:Context,mode:Mode,input:unknown){
     const row=stored.rows[0]
     const target=row?.target??command?.target??null
     if(await ctx.authorize(client,mode,ref.operation,target)!==true) reject('DENIED',403)
+    if(row?.state==='done' && mode!=='lookup' &&
+      await ctx.authorize(client,'lookup',ref.operation,row.target)!==true) reject('DENIED',403)
     if(ref.key.split('.')[0]!==epoch) reject('GENERATION')
     if(row?.expired){
       await client.query('update operation_receipt set result=null where person=$1 and operation=$2 and request_key=$3',tuple)
