@@ -320,10 +320,16 @@ async function handleAction(reportId,input){
   if(actor.value==='manager'){
     const task=tasksFor(batches.value,'manager').find(t=>t.ready)
     if(!task)return ElMessage.success('复核已保存，暂无下一张可正常审核的待办')
-    selected.value=task.batch.id
+    if(!report.value)return ElMessage.success('复核已保存')
+    // 同批复用报告组件，手动换轮后入口参数也可能未变，须显式选中下一单。
     targetReport.value=task.record.id
+    if(selected.value===task.batch.id)report.value.view(task.index)
+    else{
+      selected.value=task.batch.id
+      window.scrollTo(0,0)
+    }
+    await nextTick()
     ElMessage.success('已保存，已打开下一张待复核报告')
-    window.scrollTo(0,0)
   }else ElMessage.success('已保存 · '+progress(currentReport(batch)).status)
 }
 async function back() {

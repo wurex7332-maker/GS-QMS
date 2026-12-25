@@ -7,6 +7,81 @@ import {accounts,applyAction} from '../src/disposition.js'
 import {purchaseRounds} from '../tests/iqcPurchaseRounds.js'
 import {addRetest} from '../src/iqcRounds.js'
 
+// 在隔离上下文模拟一次拒写，失败时检查原记录和当前页面，再恢复存储。
+async function rejectBatchWrite(page,action,check){
+  const read=()=>page.evaluate(k=>localStorage.getItem(k),key)
+  const saved=await read()
+  await page.evaluate(k=>{
+    const set=Storage.prototype.setItem
+    Storage.prototype.setItem=function(name,value){
+      if(name===k)throw new DOMException('模拟空间不足','QuotaExceededError')
+      return set.call(this,name,value)
+    }
+    window.restoreWrite=()=>{Storage.prototype.setItem=set}
+  },key)
+  const alert=page.locator('.batch-alert')
+  try{
+    await action()
+    await expect(alert).toContainText('保存失败')
+    await check()
+    assert.equal(await read(),saved)
+  }finally{
+    await page.evaluate(()=>window.restoreWrite())
+  }
+  await page.getByRole('button',{name:'重新读取批次',exact:true}).click()
+  await expect(alert).toHaveCount(0)
+}
+
+for(const early of [false,true]){
+  test('IQC-T17 同批连续复核：'+(early?'手动换轮提前结案':'批准复检申请')+'后自动打开初检，下一单独立签署',()=>withApp(async({page,url,q,button})=>{
+    const batch=purchaseRounds(early?'request':'ready')
+    const [first,second]=batch.records
+    const read=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k))[0],key)
+    await page.evaluate(([k,b])=>localStorage.setItem(k,JSON.stringify([b])),[key,batch])
+    await page.goto(url+'#/iqc/workbench')
+    await page.reload()
+    await q('.desk-titlebar').getByRole('combobox',{name:'切换演示账号'}).press('Enter')
+    await page.getByRole('option',{name:'品质经理 · 王峰',exact:true}).click()
+    const tasks=q('.task-row')
+    await expect(tasks).toHaveCount(2)
+    // 从 A 打开再手动查看 B 时，下一单 A 仍是最初的入口参数。
+    await tasks.nth(early?0:1).getByRole('button',{name:'打开报告'}).click()
+    if(early)await q('.history').getByRole('button',{name:/复检.*不合格/}).click()
+    await expect(q('.case-panel')).toContainText('采购样例B')
+    await button(early?'提前结案':'批准并明确处置').click()
+    const choices=page.getByRole('radiogroup',{name:'处置结果'})
+    await choices.getByText('挑选',{exact:true}).click()
+    const reason=q('.case-form input.el-input__inner')
+    await reason.fill('B 单独意见')
+    const submit=button(early?'确认提前结案':'确认批准')
+    if(!early){
+      await rejectBatchWrite(page,()=>submit.click(),async()=>{
+        await expect(q('.history')).toContainText(second.id)
+        await expect(reason).toHaveValue('B 单独意见')
+      })
+    }
+    await submit.click()
+    await expect(q('.el-message').filter({hasText:'已打开下一张待复核报告'})).toBeVisible()
+    await expect(q('.history')).toContainText(first.id)
+    await expect(q('.case-panel')).toContainText('采购样例A')
+    const afterB=await read()
+    assert.deepEqual(afterB.records[0],first)
+    assert.equal(afterB.records[1].actions.at(-1).type,early?'early':'approve')
+    assert.equal(afterB.records[1].actions.at(-1).note,'B 单独意见')
+    await button('批准并明确处置').click()
+    await expect(reason).toHaveValue('')
+    await expect(choices.locator('input:checked')).toHaveCount(0)
+    await choices.getByText('退货',{exact:true}).click()
+    await reason.fill('A 单独意见')
+    await button('确认批准').click()
+    await expect(q('.el-message').filter({hasText:'暂无下一张'})).toBeVisible()
+    const final=await read()
+    assert.deepEqual(final.records[1],afterB.records[1])
+    assert.equal(final.records[0].actions.at(-1).note,'A 单独意见')
+    assert.equal(final.currentReportId,first.id)
+  },{mainPreview:process.env.IQC_T17_MAIN==='1'}))
+}
+
 test('IQC-T17 多轮申请：经理批准 A，失效的 B 移出待办，原报告可回查终止依据',()=>withApp(async({page,url,q,button})=>{
   const batch=purchaseRounds()
   const read=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k))[0],key)
@@ -169,28 +244,7 @@ for(const [id,cause,label,value] of paths){
       if(completed)await expect(el).toContainText('本批检验已完成')
       else await expect(el).not.toContainText('本批检验已完成')
     }
-    // 只在隔离上下文里模拟本地保存失败。检查正式记录不变，恢复后才能继续。
-    const rejectWrite=async(action,el)=>{
-      const saved=await read()
-      await page.evaluate(k=>{
-        const set=Storage.prototype.setItem
-        Storage.prototype.setItem=function(name,value){
-          if(name===k)throw new DOMException('模拟空间不足','QuotaExceededError')
-          return set.call(this,name,value)
-        }
-        window.restoreWrite=()=>{Storage.prototype.setItem=set}
-      },key)
-      try{
-        await action()
-        await expect(q('.batch-alert')).toContainText('保存失败')
-        await check(el)
-        assert.deepEqual(await read(),saved)
-      }finally{
-        await page.evaluate(()=>window.restoreWrite())
-      }
-      await button('重新读取批次').click()
-      await expect(q('.batch-alert')).toHaveCount(0)
-    }
+    const rejectWrite=(action,el)=>rejectBatchWrite(page,action,()=>check(el))
     const open=async path=>{
       await page.goto(url+'#/iqc'+path)
       await page.reload()
