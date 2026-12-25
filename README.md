@@ -7,7 +7,7 @@
 **首轮原型迭代，正式业务验收待完成。** 首轮为 IQC、S03 QE 和 S04 两类看板。[二期](docs/PRD/GS%20QMS%20第一版产品需求.md#5-二期开发)包括 ERP、标签打印与追溯、外观 AQL。
 
 - **负责人**　看[里程碑跟进表](docs/development/开发任务总计划.md#里程碑跟进表)。IQC 同料号不同供应商、草稿隔离和批量贴标[已验收通过](docs/testing/业务验收标准.md#iqc-供应商草稿隔离与批量贴标验收)，其余范围按记录分别确认。
-- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。[IQC-T38](docs/testing/业务验收标准.md#iqc-t38-合并后主工程回归) 批次存储保护、[IQC-T39](docs/testing/业务验收标准.md#iqc-t39-合并后主工程回归) 模板与工作日历校验、[IQC-T40](docs/testing/业务验收标准.md#iqc-t40-合并后主工程回归) 旧挑选草稿缺项定位和 [IQC-T41](docs/testing/业务验收标准.md#iqc-t41-合并后主工程回归) 低窗口操作栏与跨行焦点修复均已合入，业务待验收。T41 主工程 P1 首轮 28/29，复测 29/29。Windows 输入法实机选词待复核。[T42 打印空白尾页](docs/testing/业务验收标准.md#iqc-t42-打印空白尾页复测)已在 `codex/iqc-t42` 修复，五例本地复测通过，尚未合入。见[下一步](docs/development/开发任务总计划.md#下一项优先任务)。
+- **新对话**　读[项目规则](AGENTS.md)和[文档索引](docs/index/README.md)，核对[有效版本](#有效版本)。[IQC-T38](docs/testing/业务验收标准.md#iqc-t38-合并后主工程回归) 批次存储保护、[IQC-T39](docs/testing/业务验收标准.md#iqc-t39-合并后主工程回归) 模板与工作日历校验、[IQC-T40](docs/testing/业务验收标准.md#iqc-t40-合并后主工程回归) 旧挑选草稿缺项定位和 [IQC-T41](docs/testing/业务验收标准.md#iqc-t41-合并后主工程回归) 低窗口操作栏与跨行焦点修复均已合入，业务待验收。T41 主工程 P1 首轮 28/29，复测 29/29。Windows 输入法实机选词待复核。[T42 打印修复](docs/testing/业务验收标准.md#iqc-t42-合并后主工程回归)已合入，五个样例的预览、打印和下载页数一致，业务待验收。见[当前进度](docs/development/开发任务总计划.md#下一项优先任务)。
 - **判断依据**　[PRD](docs/PRD/GS%20QMS%20第一版产品需求.md)查规则，[总方案](docs/design/产品设计总方案.md)查业务关系，[验收记录](docs/testing/业务验收标准.md)查实测与签认。
 
 ## QE-R9 试改入口
@@ -18,7 +18,7 @@
 
 ## 有效版本
 
-**IQC 后续以开工时核对的最新 `main` 为基线。** 2026-12-24，IQC-T41 的 [PR #14](https://github.com/wurex7332-maker/GS-QMS/pull/14) 从 `459670c` 基线合入，本次主工程回归版本为 [`0488706`](https://github.com/wurex7332-maker/GS-QMS/commit/048870638bed4bc0bef2dbfef898050efa080fc2)。此前已合入 IQC R10 的 [PR #10](https://github.com/wurex7332-maker/GS-QMS/pull/10)、IQC-T38 的 [PR #11](https://github.com/wurex7332-maker/GS-QMS/pull/11)、IQC-T39 的 [PR #12](https://github.com/wurex7332-maker/GS-QMS/pull/12) 和 IQC-T40 的 [PR #13](https://github.com/wurex7332-maker/GS-QMS/pull/13)。接手时核对实际提交与工作区差异，开发任务获准后再从最新 `main` 建立独立分支。
+**IQC 后续以开工时核对的最新 `main` 为基线。** 2026-12-25，IQC-T42 的 [PR #15](https://github.com/wurex7332-maker/GS-QMS/pull/15) 从 `966a4ec` 基线合入，主工程回归版本为 [`786db43`](https://github.com/wurex7332-maker/GS-QMS/commit/786db435c7b578bd762237f6eef032fb73793886)。此前已合入 IQC R10 的 [PR #10](https://github.com/wurex7332-maker/GS-QMS/pull/10)、IQC-T38 至 T41 的 [#11](https://github.com/wurex7332-maker/GS-QMS/pull/11)、[#12](https://github.com/wurex7332-maker/GS-QMS/pull/12)、[#13](https://github.com/wurex7332-maker/GS-QMS/pull/13) 和 [#14](https://github.com/wurex7332-maker/GS-QMS/pull/14)。接手时核对实际提交与工作区差异，开发任务获准后再从最新 `main` 建立独立分支。
 
 ```powershell
 git rev-parse --show-toplevel --path-format=absolute --git-common-dir
@@ -66,4 +66,4 @@ npm.cmd --prefix .\frontend run dev
 
 **5175 已归档保留，仅供历史对照。** 原样保留 `tmp/iqc-trial-20261221`、分支 `codex/iqc-trial-20261221`、未提交改动、评审资料及原浏览器数据。停止在该区追加开发，不整支合入，不跨端口迁移数据。当前验收使用 [5173 主工程](#验收入口)。
 
-[IQC R10 交付进度](docs/development/开发任务总计划.md#iqc-r10-交付进度)记录已合入范围。后续顺序见[开发与验证计划](docs/development/开发任务总计划.md#iqc-后续开发与验证)及[五项验收记录](docs/testing/业务验收标准.md#iqc-后续五项验收记录)。已完成锁定、自选复检撤销及原报告回查纳入 IQC-T42。
+[IQC R10 交付进度](docs/development/开发任务总计划.md#iqc-r10-交付进度)记录已合入范围。后续顺序见[开发与验证计划](docs/development/开发任务总计划.md#iqc-后续开发与验证)及[五项验收记录](docs/testing/业务验收标准.md#iqc-后续五项验收记录)。完成锁定、自选复检撤销及原报告回查见 [T42 验证记录](docs/testing/业务验收标准.md#iqc-t42-复检与报告打印)。
