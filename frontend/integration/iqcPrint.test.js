@@ -106,7 +106,10 @@ for(const [tag,photos,attachmentPages] of [
       await expect(sheet).toContainText('第 '+(i+1)+' / '+count+' 页')
       await expect(sheet).toContainText(id)
       await expect(sheet.locator('tbody tr,figure').first()).toBeVisible()
-      await expect(sheet.locator('.paper-status')).toContainText('未放行')
+      const status=sheet.locator('.paper-status')
+      await expect(sheet).not.toContainText(/未放行|入库资格|可办理入库|暂不可入库/)
+      await expect(status).toContainText(batch?.draft?'本轮结论待正式提交':'待贴合格标')
+      await expect(status).not.toContainText('本批检验已完成')
     }
     const pdf=await page.pdf({format:'A4',preferCSSPageSize:true,printBackground:true})
     assert.equal(printedPages(pdf),count,id+' 浏览器打印页数应与预览一致')

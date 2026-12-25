@@ -6,7 +6,9 @@ export const buckets=['已完成','检验中','处置中','待复检','待贴标
 export const shortName=id=>accounts[id]?.split(' · ')[1]||'共同待检'
 export function bucket(batch){
  const status=statusOf(batch)
- if(!workMatches(batch,'全部'))return '已完成'
+ if(status==='已贴标')return '已完成'
+ // 旧检验记录可能既无待办，也无最终贴标事实，保留原状态。
+ if(status==='已检')return status
  if(['待复检','待贴标'].includes(status))return status
  return ['草稿','未检'].includes(status)?'检验中':'处置中'
 }
@@ -20,7 +22,7 @@ export function withinPeriod(date,range,day){
 export function taskMatches(batch,state){
  const stage=bucket(batch)
  if(state==='来料')return true
- if(!state)return stage!=='已完成'
+ if(!state)return workMatches(batch,'全部')
  return stage===state||statusOf(batch)===state
 }
 export function statusText(b){

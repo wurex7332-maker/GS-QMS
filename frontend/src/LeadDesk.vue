@@ -5,7 +5,7 @@ import {ElDialog,mayDiscard} from './iqcDialog'
 import {ChatLineSquare,Tickets,Histogram,ArrowRight,Plus} from '@element-plus/icons-vue'
 import {leadKey,operators,buckets,bucket,taskMatches,shortName,statusText,waitText} from './lead'
 import {accounts} from './disposition'
-import {ownerOf,last,canWork,teamKey,pendingLabel,statusOf} from './iqc'
+import {ownerOf,last,canWork,teamKey,pendingLabel,statusOf,workMatches} from './iqc'
 import {sameBatch} from './iqcStorage'
 import {complaintKey} from './complaints'
 import WorkMetrics from './WorkMetrics.vue'
@@ -26,7 +26,7 @@ const matching=(b,id)=>id==='all'||ownerOf(b)===id
 const matchDate=d=>inRange(d,dateRange(filters.range,today.value,filters.dates))
 const period=computed(()=>props.batches.filter(b=>matchDate(b.date)))
 const rows=computed(()=>period.value.filter(b=>matching(b,filters.taskPerson)))
-const pending=computed(()=>props.batches.filter(b=>bucket(b)!=='已完成'&&matching(b,filters.taskPerson)))
+const pending=computed(()=>props.batches.filter(b=>workMatches(b,'全部')&&matching(b,filters.taskPerson)))
 const allLots=computed(()=>filters.lotView)
 const suppliers=computed(()=>[...new Set(props.batches.map(b=>b.supplier))])
 const clockOf=b=>timing(b,now.value)
@@ -51,7 +51,7 @@ const changes=computed(()=>props.batches.flatMap(b=>(b.activity||[]).filter(a=>[
 const follow=computed(()=>complaints.value.filter(c=>c.state==='跟进中'))
 const revisions=computed(()=>versions.value.filter(v=>matchDate(v.time.slice(0,10))).reverse())
 const shortcuts=[['客户投诉维护','关联批次与图片，设置检验提醒',ChatLineSquare,show],['检验模板管理','新建、调整和查阅共用标准',Tickets,()=>templateMode.value='standards'],['供应商品质看板','查看绩效、尺寸与配合分析',Histogram,()=>emit('go','A')]]
-const load=id=>props.batches.filter(b=>ownerOf(b)===id&&bucket(b)!=='已完成').length
+const load=id=>props.batches.filter(b=>ownerOf(b)===id&&workMatches(b,'全部')).length
 async function cancelTransfer(){
  if(await mayDiscard(to.value||reason.value,'转交信息'))choose(null)
 }
@@ -133,12 +133,12 @@ function enter(b){
      <ElTableColumn label="工作进度" min-width="132"><template #default="{row}">{{statusText(row)}}</template></ElTableColumn>
      <ElTableColumn label="来料日期" prop="date" width="125" sortable/>
      <ElTableColumn label="建立时间" prop="createdAt" width="152" sortable><template #default="{row}">{{row.createdAt||'未记录'}}</template></ElTableColumn>
-     <ElTableColumn label="等待时间" min-width="94"><template #default="{row}">{{bucket(row)==='已完成'?'—':waitText(row,now)}}</template></ElTableColumn>
+     <ElTableColumn label="等待时间" min-width="94"><template #default="{row}">{{workMatches(row,'全部')?waitText(row,now):'—'}}</template></ElTableColumn>
      <ElTableColumn label="操作" width="184" align="center" fixed="right"><template #default="{row}">
       <div class="task-actions">
       <ElButton v-if="canWork(row,'leader')&&pendingLabel(row)" type="success" size="small" @click="mark([row])">确认已贴标</ElButton>
       <ElButton v-else-if="last(row)||canWork(row,'leader')" :type="canWork(row,'leader')&&(!last(row)||statusOf(row)==='草稿')?'primary':canWork(row,'leader')&&statusOf(row)==='待复检'?'warning':'default'" size="small" @click="enter(row)">{{canWork(row,'leader')&&statusOf(row)==='草稿'?'继续检验':canWork(row,'leader')&&statusOf(row)==='待复检'?'开始复检':last(row)?'查看报告':'开始检验'}}</ElButton>
-      <ElButton v-if="bucket(row)!=='已完成'" size="small" class="transfer-action" @click="choose(row)">转交</ElButton>
+      <ElButton v-if="workMatches(row,'全部')" size="small" class="transfer-action" @click="choose(row)">转交</ElButton>
       </div>
      </template></ElTableColumn>
     </ElTable>

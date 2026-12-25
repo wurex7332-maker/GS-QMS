@@ -72,7 +72,7 @@ defineExpose({afterSave,expand:()=>{open.value=true}})
    <div>挑选不良率<b class="warning">{{stats.rate}}</b></div>
    <div>未挑选<b>{{stats.remaining}} 件</b></div>
   </div>
-  <div class="sort-head"><small>按本轮实物核算，挑选后仍需复检，未自动放行。</small>
+  <div class="sort-head"><small>按本轮实物核算，挑选后仍需复检，最终贴标后才完成。</small>
    <template v-if="editing">
     <span class="danger" v-if="stats.error">{{stats.error}}</span>
     <ElButton v-if="!stats.error" :disabled="busy" @click="emit('save',afterSave)">保存并继续复检</ElButton>

@@ -30,6 +30,7 @@ export function recheckCause(batch){
   const state=progress(last(batch))
   return state.marked&&['加工','挑选'].includes(state.result)?state.result:''
 }
+// 只有当前有效结果对应的最终贴标才完成本批，加工、挑选贴标仅触发复检。
 export function inspectionClosed(batch){
   return progress(last(batch)).marked&&!recheckCause(batch)
 }

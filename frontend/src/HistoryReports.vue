@@ -2,7 +2,7 @@
 import {ref,computed,nextTick,watch} from 'vue'
 import {ElButton,ElInput,ElTable,ElTableColumn,ElRadioGroup,ElRadioButton,ElSelect,ElOption,ElDatePicker,ElTag,ElPagination} from 'element-plus'
 import {ArrowLeft,Search} from '@element-plus/icons-vue'
-import {last,statusOf,tone,workMatches} from './iqc'
+import {last,statusOf,tone,workMatches,inspectionClosed} from './iqc'
 
 import Report from './Report.vue'
 const props=defineProps({batches:Array,context:Object})
@@ -40,7 +40,7 @@ const rows=computed(()=>props.batches.filter(b=>b.records.length&&(!props.contex
    const dual=events.some(e=>e.type==='sign'&&e.effective==='特采')
    return events.filter(e=>e.type==='sign'?dual&&e.result==='特采':e.effective==='特采').map(e=>e.person)
  })
- return {batch,time:r.time||'',inspector:r.inspector||'历史未记录',initial:first.decision,effective,status:statusOf(batch)==='草稿'?'复检中':statusOf(batch),signed:[...new Set(signed)].join('、'),active:workMatches(batch,'全部')}
+ return {batch,time:r.time||'',inspector:r.inspector||'历史未记录',initial:first.decision,effective,status:statusOf(batch)==='草稿'?'复检中':statusOf(batch),signed:[...new Set(signed)].join('、'),active:workMatches(batch,'全部'),closed:inspectionClosed(batch)}
 }).sort((a,b)=>b.time.localeCompare(a.time)))
 const suppliers=computed(()=>[...new Set(rows.value.map(r=>r.batch.supplier))])
 const inspectors=computed(()=>[...new Set(rows.value.flatMap(r=>r.batch.records.map(s=>s.inspector||'历史未记录')))])
@@ -51,7 +51,7 @@ const filtered=computed(()=>rows.value.filter(({batch,effective})=>{
  return match&&batch.records.some(r=>(!q.inspector||(r.inspector||'历史未记录')===q.inspector)&&
  (!q.dates?.length||r.time?.slice(0,10)>=q.dates[0]&&r.time?.slice(0,10)<=q.dates[1]))
 }))
-const list=k=>filtered.value.filter(r=>k==='全部报告'||r.active===(k==='处理中'))
+const list=k=>filtered.value.filter(r=>k==='全部报告'||(k==='处理中'?r.active:r.closed))
 const visible=computed(()=>list(f.value.state))
 watch(f,()=>page.value=1,{deep:true})
 </script>

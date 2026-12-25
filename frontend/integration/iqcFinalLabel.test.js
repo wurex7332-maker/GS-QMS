@@ -1,0 +1,180 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {expect} from 'playwright/test'
+import {withApp} from './app.js'
+import {demoBatches,key} from '../src/iqc.js'
+import {accounts} from '../src/disposition.js'
+
+const paths=[
+  ['T17-JG','加工','待加工标签','20.01'],
+  ['T17-TX','挑选','待挑选标','19.99']
+]
+
+test('IQC-T17 无最终贴标的旧检验只留在全部报告，不计完成或生成新待办',()=>withApp(async({page,url,q})=>{
+  const batch=demoBatches()[2]
+  batch.records[0].engineering={result:'特采',note:'历史补录'}
+  await page.evaluate(([k,b])=>localStorage.setItem(k,JSON.stringify([b])),[key,batch])
+  await page.goto(url+'#/iqc/reports')
+  await page.reload()
+  const row=page.getByRole('row').filter({hasText:batch.id})
+  await expect(row).toContainText('已检')
+  await expect(page.getByText('处理中 0',{exact:true})).toBeVisible()
+  await page.getByText('已完成 0',{exact:true}).click()
+  await expect(row).toHaveCount(0)
+  await page.getByText('全部报告 1',{exact:true}).click()
+  await row.getByRole('button',{name:'查看报告'}).click()
+  await expect(q('.batch-summary')).toContainText('初检结论')
+  await expect(q('.batch-summary')).not.toContainText(/本批检验已完成|未放行|入库资格/)
+  assert.deepEqual(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),key),[batch])
+},{mainPreview:process.env.IQC_T17_MAIN==='1'}))
+
+for(const [id,cause,label,value] of paths){
+  test('IQC-T17 '+cause+'中间贴标仍待复检，最终贴标才完成，历史及打印一致',()=>withApp(async({page,url,q,button})=>{
+    // 只预置原始不合格初检。处置、两次贴标、草稿及正式复检全部从主工程操作。
+    const batch=demoBatches()[5]
+    Object.assign(batch,{id,qty:100,owner:'iqc'})
+    const first=batch.records[0]
+    Object.assign(first,{id:id+'-1',basis:'GS-1006-A',inspector:accounts.iqc,inspectorId:'iqc',points:first.points.slice(0,1)})
+    const row=page.getByRole('row').filter({hasText:id})
+    const act=name=>row.getByRole('button',{name,exact:true}).click()
+    const field=name=>page.getByLabel(name,{exact:true}).and(q('input'))
+    const read=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k))[0],key)
+    const summary=q('.batch-summary')
+    const check=async(el,completed=false)=>{
+      await expect(el).toBeVisible()
+      await expect(el).not.toContainText(/入库资格|可办理入库|暂不可入库|未放行|已入库|已放行/)
+      if(completed)await expect(el).toContainText('本批检验已完成')
+      else await expect(el).not.toContainText('本批检验已完成')
+    }
+    // 只在隔离上下文里模拟本地保存失败。检查正式记录不变，恢复后才能继续。
+    const rejectWrite=async(action,el)=>{
+      const saved=await read()
+      await page.evaluate(k=>{
+        const set=Storage.prototype.setItem
+        Storage.prototype.setItem=function(name,value){
+          if(name===k)throw new DOMException('模拟空间不足','QuotaExceededError')
+          return set.call(this,name,value)
+        }
+        window.restoreWrite=()=>{Storage.prototype.setItem=set}
+      },key)
+      try{
+        await action()
+        await expect(q('.batch-alert')).toContainText('保存失败')
+        await check(el)
+        assert.deepEqual(await read(),saved)
+      }finally{
+        await page.evaluate(()=>window.restoreWrite())
+      }
+      await button('重新读取批次').click()
+      await expect(q('.batch-alert')).toHaveCount(0)
+    }
+    const open=async path=>{
+      await page.goto(url+'#/iqc'+path)
+      await page.reload()
+      await expect(q('h1').first()).toBeVisible()
+    }
+    await page.evaluate(([k,b])=>localStorage.setItem(k,JSON.stringify([b])),[key,batch])
+    await open('/workbench')
+    await act(id)
+    await check(summary)
+    await button('IQC 自主处置').click()
+    await page.getByRole('radiogroup',{name:'处置结果'}).getByText(cause,{exact:true}).click()
+    await button('确认处置').click()
+    await expect(summary).toContainText(label)
+    await check(summary)
+    await button('确认已贴标').click()
+    await expect(button('开始复检')).toBeVisible()
+    await expect(summary).toContainText('待复检')
+    await check(summary)
+    await button('打印完整报告').click()
+    await check(q('.paper-status').first())
+    await expect(q('.paper-status').first()).toContainText('待复检')
+    await button('返回报告').click()
+    const original=(await read()).records[0]
+    assert.deepEqual(original.actions.filter(a=>a.type==='label').map(a=>a.label),[label])
+    await button('返回 IQC 工作台').click()
+    await expect(row).toContainText('待复检')
+    await check(row)
+    await act('开始复检')
+    await expect(q('.tools-recheck')).toContainText(cause+'后复检')
+    await button('复检').first().click()
+    await page.getByPlaceholder('图纸编号、版本或检验标准').fill('GS-1006-B')
+    if(cause==='挑选')await field('实际不良件数').fill('0')
+    await field('外径 样板1').fill(value)
+    await button('保存复检草稿').click()
+    await expect(page.getByText(/草稿保存于/)).toBeVisible()
+    await open('')
+    await check(row)
+    await act('继续检验')
+    await expect(field('外径 样板1')).toHaveValue(value)
+    for(let j=2;j<=5;j++)await field('外径 样板'+j).fill('20.00')
+    await page.getByRole('radiogroup',{name:'IQC 人工判定'}).getByText('合格',{exact:true}).click()
+    await button('保存复检草稿').click()
+    await expect.poll(async()=>(await read()).draft?.record.decision).toBe('合格')
+    await check(summary)
+    assert.deepEqual((await read()).records,[original])
+    await open('/reports')
+    await expect(row).toContainText('复检中')
+    await check(row)
+    await open('/workbench')
+    await act('继续检验')
+    await expect(page.getByRole('radio',{name:'合格',exact:true})).toBeChecked()
+    if(cause==='加工')await rejectWrite(()=>button('正式提交复检').click(),summary)
+    await button('正式提交复检').click()
+    await expect(summary).toContainText('待贴合格标')
+    await check(summary)
+    await expect(button('确认已贴标')).toBeVisible()
+    const submitted=await read()
+    assert.equal(submitted.draft,undefined)
+    assert.equal(submitted.records.length,2)
+    assert.deepEqual(submitted.records[0],original)
+    assert.deepEqual(submitted.records[1].actions||[],[])
+    await open('')
+    await expect(row).toContainText('待贴标')
+    await check(row)
+    await open('/reports')
+    await expect(row).toContainText('待贴标')
+    await expect(page.getByText('已完成 0',{exact:true})).toBeVisible()
+    await check(row)
+    await open('/workbench')
+    await check(row)
+    await page.getByRole('combobox',{name:'切换演示账号'}).press('Enter')
+    await page.getByRole('option',{name:'IQC 组长 · 潘武'}).click()
+    const leadRow=q('.lead').getByRole('row').filter({hasText:id})
+    await check(leadRow)
+    await expect(leadRow).toContainText('待贴标')
+    assert.deepEqual(await read(),submitted)
+    await page.getByRole('combobox',{name:'切换演示账号'}).press('Enter')
+    await page.getByRole('option',{name:'IQC · 陈敏'}).click()
+    await expect(q('.pending-list')).toBeVisible()
+    if(cause==='挑选'){
+      await rejectWrite(()=>act('确认已贴标'),row)
+      await expect(row).toContainText('待贴标')
+    }
+    await act('确认已贴标')
+    await expect(row).toHaveCount(0)
+    await open('/reports')
+    await expect(row).toContainText('已贴标')
+    await page.getByText('已完成 1',{exact:true}).click()
+    await expect(row).toContainText(cause)
+    await check(row)
+    await act('查看报告')
+    await expect(summary).toContainText('已贴合格标')
+    await check(summary,true)
+    await expect(q('.history')).toContainText(id+'-2')
+    await expect(q('.meta')).toContainText('GS-1006-B')
+    await q('.history').getByRole('button',{name:/初检.*不合格/}).click()
+    await expect(q('.history')).toContainText(id+'-1')
+    await expect(q('.meta')).toContainText('GS-1006-A')
+    await expect(q('body')).toContainText('20.04')
+    await check(summary,true)
+    const final=await read()
+    assert.deepEqual(final.records[0],original)
+    assert.deepEqual(final.records.flatMap(r=>r.actions||[]).filter(e=>e.effective).map(e=>e.effective),[cause])
+    assert.deepEqual(final.records[1].actions.map(e=>[e.type,e.label]),[['label','合格标']])
+    await button('打印完整报告').click()
+    await check(q('.paper-status').first(),true)
+    await expect(q('.paper-status').first()).toContainText('已贴合格标')
+    assert.deepEqual(await read(),final)
+  },{mainPreview:process.env.IQC_T17_MAIN==='1'}))
+}

@@ -234,7 +234,7 @@ const printReport=()=>window.print()
       <span>最新结论 <b>{{latest.type}} · {{whole.latest}}</b></span>
       <span>最近异常处置 <b>{{whole.result}}</b></span>
       <b v-if="stage">{{stage}}</b><b v-if="whole.pending">采购复核中</b>
-      <b>{{whole.label}}</b><b v-if="closed" class="success">本批检验已完成</b><b>未放行</b>
+      <b>{{whole.label}}</b><b v-if="closed" class="success">本批检验已完成</b>
     </div>
     <div v-if="revocable" class="revoke-option">
       <span>取消录入会保留草稿。如需恢复原待贴标任务，请撤销本次复检。</span>

@@ -1,7 +1,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {demoBatches,last,stageInspection,createReport,pendingLabel,stageLabels,statusOf,workMatches,workTabs} from '../src/iqc.js'
+import {demoBatches,last,stageInspection,createReport,pendingLabel,stageLabels,statusOf,inspectionClosed,workMatches,workTabs} from '../src/iqc.js'
 import {accounts,applyAction,progress,tasksFor} from '../src/disposition.js'
+import {statistics,dateRange} from '../src/iqcMetrics.js'
+import {bucket,taskMatches} from '../src/lead.js'
 
 const time='2026-12-21 08:35:00'
 function act(batch,actor,type,result){
@@ -48,6 +50,8 @@ test('六种标签来源按批确认，保留原处置、签署及未选批次',
   assert.equal(next[6],batches[0])
   assert.deepEqual(next.slice(0,6).map(statusOf),['已贴标','已贴标','已贴标','待复检','待复检','已贴标'])
   assert.equal(tasksFor(next,'iqc').length,0)
+  assert.deepEqual(next.slice(0,6).map(inspectionClosed),[true,true,true,false,false,true])
+  assert.equal(statistics(next,[],dateRange('全部')).closed.length,4)
 })
 
 test('拒绝越权、重复、缺失及过期目标，整批无部分写入',()=>{
@@ -86,8 +90,77 @@ test('加工或挑选贴标后待复检，复检合格再贴合格标',()=>{
   }
 })
 
+const completions=b=>statistics([b],[],dateRange('全部')).closed
+
+for(const cause of ['加工','挑选']){
+  test('IQC-T17 '+cause+'贴标及复检提交均不完成，只有最终贴标计一次',()=>{
+    const [waiting]=confirm([self(cause)])
+    const original=structuredClone(waiting.records[0])
+    assert.equal(statusOf(waiting),'待复检')
+    const passed={...createReport(waiting),decision:'合格',time}
+    const [draft]=stageInspection([waiting],waiting,passed,true)
+    const [submitted]=stageInspection([draft],draft,passed,false)
+    for(const b of [waiting,draft,submitted]){
+      assert.equal(inspectionClosed(b),false)
+      assert.equal(workMatches(b,'全部'),true)
+      assert.notEqual(bucket(b),'已完成')
+      assert.equal(completions(b).length,0)
+    }
+    assert.equal(pendingLabel(draft),null)
+    assert.equal(statusOf(submitted),'待贴标')
+    assert.equal(pendingLabel(submitted).label,'合格标')
+    assert.equal(progress(last(submitted)).request,undefined)
+    const target=pendingLabel(submitted)
+    const finalTime='2026-12-22 09:00:00'
+    const [done]=stageLabels([submitted],[target],'iqc',finalTime)
+    assert.equal(inspectionClosed(done),true)
+    assert.equal(bucket(done),'已完成')
+    assert.equal(workMatches(done,'全部'),false)
+    assert.deepEqual(completions(done).map(x=>[x.person,x.time]),[['iqc',finalTime]])
+    assert.deepEqual(done.records[0],original)
+    assert.equal(progress(done.records[0]).result,cause)
+    assert.throws(()=>stageLabels([done],[target],'iqc',finalTime))
+    assert.equal(completions(done).length,1)
+  })
+}
+
+test('IQC-T17 复检仍不合格，再处置为加工时须继续复检',()=>{
+  const [waiting]=confirm([self('挑选')])
+  const [failed]=stageInspection([waiting],waiting,{...createReport(waiting),decision:'不合格',time},false)
+  assert.equal(statusOf(failed),'待处置')
+  const [again]=confirm([act(failed,'iqc','self','加工')])
+  assert.equal(statusOf(again),'待复检')
+  assert.equal(completions(again).length,0)
+  const [passed]=stageInspection([again],again,{...createReport(again),decision:'合格',time},false)
+  assert.equal(completions(passed).length,0)
+  const [done]=confirm([passed])
+  assert.equal(completions(done).length,1)
+  assert.deepEqual(done.records.map(r=>progress(r).label),['待挑选标','待加工标签','合格标'])
+})
+
+test('IQC-T17 没有最终贴标事件的历史检验不计业务完成',()=>{
+  const old=demoBatches()[2]
+  last(old).engineering={result:'特采',note:'历史补录'}
+  assert.equal(inspectionClosed(old),false)
+  assert.equal(bucket(old),'已检')
+  assert.equal(taskMatches(old,''),false)
+  assert.equal(taskMatches(old,'来料'),true)
+  assert.equal(completions(old).length,0)
+})
+
+test('IQC-T17 最终标签对应当前处置，改判后旧贴标不能完成新任务',()=>{
+  const [marked]=confirm([act(self('退货'),'buyer','apply')])
+  assert.equal(completions(marked).length,1)
+  const changed=act(marked,'manager','approve','特采')
+  assert.equal(inspectionClosed(changed),false)
+  assert.equal(completions(changed).length,0)
+  const [done]=confirm([changed])
+  assert.equal(completions(done).length,1)
+  assert.deepEqual(last(done).actions.filter(e=>e.type==='label').map(e=>e.label),['不合格标','特采标'])
+})
+
 test('IQC-T35 最终贴标后拒绝原报告、旧页及草稿再次录入',async()=>{
- const {inspectionClosed,prepareSubmission}=await import('../src/iqc.js')
+ const {prepareSubmission}=await import('../src/iqc.js')
  for(const prior of [demoBatches()[3],self('接受入库'),self('退货')]){
    const [done]=confirm([prior]),stale=createReport(prior)
    assert.ok(inspectionClosed(done))
