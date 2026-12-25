@@ -18,7 +18,9 @@
 
 ## 有效版本
 
-**IQC 后续以开工时核对的最新 `main` 为基线。** 2026-12-25，IQC-T42 的 [PR #15](https://github.com/wurex7332-maker/GS-QMS/pull/15) 从 `966a4ec` 基线合入，主工程回归版本为 [`786db43`](https://github.com/wurex7332-maker/GS-QMS/commit/786db435c7b578bd762237f6eef032fb73793886)。此前已合入 IQC R10 的 [PR #10](https://github.com/wurex7332-maker/GS-QMS/pull/10)、IQC-T38 至 T41 的 [#11](https://github.com/wurex7332-maker/GS-QMS/pull/11)、[#12](https://github.com/wurex7332-maker/GS-QMS/pull/12)、[#13](https://github.com/wurex7332-maker/GS-QMS/pull/13) 和 [#14](https://github.com/wurex7332-maker/GS-QMS/pull/14)。接手时核对实际提交与工作区差异，开发任务获准后再从最新 `main` 建立独立分支。
+**当前导航版本**　2026-12-25，[PR #16](https://github.com/wurex7332-maker/GS-QMS/pull/16) 已合入主工程 `main`（[`ec3af29`](https://github.com/wurex7332-maker/GS-QMS/commit/ec3af29569bf4a20c3efd02903ea8eaea2411f37)）。UI-T06 单岗导航已通过业务验收和[合并后主工程回归](docs/testing/业务验收标准.md#ui-t06-合并后主工程回归)。沿用原有四岗工作台，未启动新任务。
+
+**此前 IQC 交付**　2026-12-25，IQC-T42 的 [PR #15](https://github.com/wurex7332-maker/GS-QMS/pull/15) 从 `966a4ec` 基线合入，主工程回归版本为 [`786db43`](https://github.com/wurex7332-maker/GS-QMS/commit/786db435c7b578bd762237f6eef032fb73793886)。此前已合入 IQC R10 的 [PR #10](https://github.com/wurex7332-maker/GS-QMS/pull/10)、IQC-T38 至 T41 的 [#11](https://github.com/wurex7332-maker/GS-QMS/pull/11)、[#12](https://github.com/wurex7332-maker/GS-QMS/pull/12)、[#13](https://github.com/wurex7332-maker/GS-QMS/pull/13) 和 [#14](https://github.com/wurex7332-maker/GS-QMS/pull/14)。接手时核对实际提交与工作区差异，开发任务获准后再从最新 `main` 建立独立分支。
 
 ```powershell
 git rev-parse --show-toplevel --path-format=absolute --git-common-dir
@@ -40,7 +42,7 @@ git log -1 --oneline
 | 专项评审 | [独立特采](http://127.0.0.1:5173/demos/waiver/) · [QE 主表示例](http://127.0.0.1:5173/demos/qe-ledger/) | 对应 `frontend/demos/` 下的两个独立演示。特采签核仍有已知差异，QE 示例刷新还原。不能代替主流程验收。 |
 | QE-R9 专项复测 | [5176 工作台](http://127.0.0.1:5176/#/qe) | 仅限 [QE-R9 试改版](#qe-r9-试改入口)，与 5173 数据独立。 |
 
-**[UI-T06 单岗导航](docs/testing/业务验收标准.md#ui-t06-单岗共用导航)**　从上表 IQC 工作台切换检验员、组长，从 QE 工作台切换 QE 工程师、品质主管。左栏「工作台」直接回本岗首页。品质主管可在看板抽屉对照两类模拟看板，未接正式登录。
+**[UI-T06 单岗导航](docs/testing/业务验收标准.md#ui-t06-单岗共用导航)**　在 [IQC 工作台](http://127.0.0.1:5173/#/iqc/workbench) 选择检验员或组长，在 [QE 工作台](http://127.0.0.1:5173/#/qe) 选择 QE 工程师或品质主管。左栏「工作台」直接回本岗首页。品质主管可在看板抽屉对照两类模拟看板，不增加来料办理权限。原型使用模拟身份，IQC 整页刷新后恢复默认检验员。
 
 **所有对话统一使用 5173。** 旧 5174 副本仅留作历史对照。两个端口的浏览器数据分开保存，旧草稿不会自动迁移。先保留未保存输入，再从上表新开主工程。参见 [UI-T03 实测](docs/testing/业务验收标准.md#ui-t03-跨模块回归)。
 
