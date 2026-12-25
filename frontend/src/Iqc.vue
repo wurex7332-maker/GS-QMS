@@ -145,8 +145,19 @@ async function syncRoute(){
     })
   }
 }
+// 通过历史列表跨步回到同址看板时，地址不变，只有 popstate 能通知来源变化。
+// 其余跳转仍交给 hashchange，避免重复执行离开确认。
+function syncSameBoard(event){
+  const source=event.state?.qeBoardSource
+  if(typeof source!=='boolean'||source===fromSupervisor.value)return
+  if(isIncomingBoard(board.value)&&routeView(location.hash)===board.value)syncRoute()
+}
+window.addEventListener('popstate',syncSameBoard)
 window.addEventListener('hashchange',syncRoute)
-onUnmounted(()=>window.removeEventListener('hashchange',syncRoute))
+onUnmounted(()=>{
+  window.removeEventListener('popstate',syncSameBoard)
+  window.removeEventListener('hashchange',syncRoute)
+})
 
 const snapshot=ref(null)
 const batches=computed(()=>snapshot.value?.rows??[])

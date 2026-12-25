@@ -158,6 +158,12 @@ test('UI-T06 组长与主管分别访问同址看板，后退和前进沿用各�
   await menu('看板','同料号供应商对比')
   await checkBoard('QE','品质主管')
 
+  // 长按后退直接选中同址记录时，只有 popstate，没有 hashchange。
+  await page.evaluate(()=>history.go(-2))
+  await checkBoard('IQC','潘武')
+  await page.evaluate(()=>history.go(2))
+  await checkBoard('QE','品质主管')
+
   await page.goBack()
   await expect(q('.qhead')).toContainText('品质主管')
   await page.goBack()
