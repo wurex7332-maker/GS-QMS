@@ -61,6 +61,16 @@ export function activeMenu(view) {
 
 export const isIncomingBoard = view => incoming.pages.some(page => page.id === view)
 
+// 同一地址可分别从 IQC 和主管菜单打开。每条历史记录首次进入时标明来源，
+// 普通 IQC 的 false 也是已记录的值，后退、前进和刷新都不重新推断。
+export function rememberBoardSource(view, history, viaSupervisor = false) {
+  if (!isIncomingBoard(view)) return false
+  const stored = history.state?.qeBoardSource
+  if (typeof stored === 'boolean') return stored
+  history.replaceState({...history.state, qeBoardSource:viaSupervisor}, '')
+  return viaSupervisor
+}
+
 export function menusFor(view, supervisor = false) {
   // 独立主表示例保留原有的跨页跳转，主工程的工作台一键直达。
   if (view === 'review') {

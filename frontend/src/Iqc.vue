@@ -17,7 +17,7 @@ import {calendarKey,readCalendar,startClock,clockText} from './iqcMetrics'
 import {leadKey,assign} from './lead'
 import {actorKey,applyAction,tasksFor,accounts,progress,isIqc,isException} from './disposition'
 import AppFrame from './AppFrame.vue'
-import {hrefFor, isIncomingBoard, isQeView, routeView} from './quality/iqcMenus'
+import {hrefFor, isIncomingBoard, isQeView, rememberBoardSource, routeView} from './quality/iqcMenus'
 import {demoUser} from './qe/demoIdentity'
 
 const actor=ref('iqc')
@@ -86,7 +86,7 @@ function boardRoute() {
 }
 const board=ref(boardRoute())
 // 只在从主管菜单进入的来料看板保留 QE 来源。直接打开 IQC 入口仍沿用 IQC 演示账号。
-const fromSupervisor=ref(isIncomingBoard(board.value) && history.state?.qeBoardSource === true)
+const fromSupervisor=ref(rememberBoardSource(board.value,history))
 const supervisor=computed(()=>demoUser.value==='品质主管' && (isQeView(board.value)||fromSupervisor.value))
 const navView=computed(()=>isQeView(board.value)||fromSupervisor.value?board.value:
   (actor.value==='leader'?'lead:':isIqc(actor.value)?'staff:':'guest:')+(board.value||'ledger'))
@@ -129,11 +129,7 @@ async function syncRoute(){
   templateMode.value=''
   complaintOpen.value=false
   buyerOpen.value=false
-  fromSupervisor.value=isIncomingBoard(view) && demoUser.value==='品质主管' &&
-    (supervisor.value || history.state?.qeBoardSource === true)
-  if(fromSupervisor.value && !history.state?.qeBoardSource){
-    history.replaceState({...history.state,qeBoardSource:true},'')
-  }
+  fromSupervisor.value=rememberBoardSource(view,history,supervisor.value)
   board.value=view
   window.scrollTo(0,0)
   if(view==='workbench'&&deskScroll?.actor===actor.value){

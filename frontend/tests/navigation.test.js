@@ -1,6 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { activeMenu, hrefFor, menusFor, routeView, isQeBoard } from '../src/quality/iqcMenus.js'
+import { activeMenu, hrefFor, menusFor, routeView, isQeBoard, rememberBoardSource } from '../src/quality/iqcMenus.js'
+
+test('UI-T06 两条同址来料看板历史分别记住来源，往返和刷新不覆盖已有来源',()=>{
+  const entry=()=>({state:{other:'保留'},replaceState(state){this.state=state}})
+  const iqc=entry(), manager=entry()
+  assert.equal(rememberBoardSource('B',iqc),false)
+  assert.equal(rememberBoardSource('B',manager,true),true)
+  assert.equal(rememberBoardSource('B',iqc,true),false)
+  assert.equal(rememberBoardSource('B',manager,false),true)
+  assert.deepEqual(iqc.state,{other:'保留',qeBoardSource:false})
+  assert.deepEqual(manager.state,{other:'保留',qeBoardSource:true})
+  assert.equal(rememberBoardSource('#/qe',manager,true),false)
+  const other=entry()
+  assert.equal(rememberBoardSource('reports',other,true),false)
+  assert.deepEqual(other.state,{other:'保留'})
+})
 
 test('UI-T06 单岗只有一个工作台，菜单不随业务页面变化，同一目的地不重复', () => {
   const iqcViews=['ledger','reports','workbench','A','B','C','D']
