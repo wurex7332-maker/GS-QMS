@@ -27,3 +27,8 @@ if(base){
       assert.deepEqual(doc.paths[path],item,'Review compatibility before changing '+path)
   }
 }
+
+if(base){
+  const modified=execFileSync('git',['diff','--no-renames','--diff-filter=MDT','--name-only',base,'--','migrations/'],{encoding:'utf8'})
+  assert.equal(modified,'','Existing migrations must be immutable')
+}
