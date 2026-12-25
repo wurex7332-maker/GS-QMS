@@ -56,14 +56,20 @@ export async function operate(db:Client,ctx:Context,mode:Mode,input:unknown){
   return response
 }
 
+function request<T>(schema:z.ZodType<T>,input:unknown){
+  const parsed=schema.safeParse(input)
+  if(!parsed.success) reject('INVALID_REQUEST',400)
+  return parsed.data
+}
+
 async function execute(db:Client,ctx:Context,mode:Mode,input:unknown){
   z.enum(['submit','lookup','void']).parse(mode)
   const person=z.uuid().parse(ctx.person).toLowerCase()
   const epoch=z.uuid().parse(ctx.epoch)
   const requestId=z.uuid().parse(ctx.requestId)
   const ttl=z.int().positive().max(2147483647).parse(ctx.ttlSeconds)
-  const command=mode==='submit'?action.parse(input):undefined
-  const ref=command??reference.parse(input)
+  const command=mode==='submit'?request(action,input):undefined
+  const ref=command??request(reference,input)
   const tuple=[person,ref.operation,ref.key]
   const digest=command?fingerprint(command):undefined
   const response=await transaction(db,async client=>{
@@ -82,7 +88,11 @@ async function execute(db:Client,ctx:Context,mode:Mode,input:unknown){
       return {state:'expired'} as const
     }
     const state=decide(epoch,ref,row,digest)
-    if(state==='done') return result.parse(row.result)
+    if(state==='done'){
+      const saved=result.safeParse(row.result)
+      if(!saved.success) reject('INVALID_RECEIPT',500)
+      return saved.data
+    }
     if(state==='void'||mode==='lookup') return {state} as const
     if(!command){
       await client.query(`insert into operation_receipt(person,operation,request_key,state)

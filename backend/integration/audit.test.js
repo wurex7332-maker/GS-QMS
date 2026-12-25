@@ -82,6 +82,16 @@ test('trace multiple events and retry, deny tampering, preserve failed attempt a
   assert.deepEqual(await trace(recovered,second.requestId,true),following)
   assert.equal((await trace(recovered,denied.requestId,true)).audit[1].outcome,'denied')
   assert.equal((await trace(recovered,failed.requestId,true)).log[1].outcome,'fault')
+  const restoredOwner=await db.connect(restored.target,'qms_migrate')
+  const restoredRun=await db.connect(restored.target,'qms_run')
+  const restoredAudit=await db.connect(restored.target,'qms_audit_writer')
+  const badInput={...ctx(),audit:restoredAudit},badResult={...ctx(),audit:restoredAudit}
+  await assert.rejects(operate(restoredRun,badInput,'lookup',{}),{statusCode:400})
+  await restoredOwner.query("update operation_receipt set result='{}' where request_key=$1",[command.key])
+  await assert.rejects(operate(restoredRun,badResult,'lookup',
+    {key:command.key,operation:command.operation}),{statusCode:500})
+  assert.equal((await trace(recovered,badInput.requestId,true)).audit[1].outcome,'denied')
+  assert.equal((await trace(recovered,badResult.requestId,true)).audit[1].outcome,'fault')
   t.diagnostic(JSON.stringify({success:success.requestId,denied:denied.requestId,fault:failed.requestId,
     events:first.events.map(r=>r.event_id),afterRollback:state.rows[0]}))
 })

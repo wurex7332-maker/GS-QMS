@@ -18,3 +18,15 @@ test('audit and log contain only validated identifiers, action and outcome',asyn
   await assert.rejects(trace(writer,ctx.requestId,false),/DENIED/)
   assert.equal(values.length,3)
 })
+
+test('invalid input is denied but a corrupt stored result is an internal fault',async()=>{
+  const {operate}=await import('../src/operations.ts')
+  const outcomes=[]
+  const epoch=randomUUID()
+  const ctx=()=>({audit:{query:async(_sql,values)=>outcomes.push(values[3])},
+    person:randomUUID(),requestId:randomUUID(),epoch,ttlSeconds:60,authorize:async()=>true})
+  const db={query:async()=>({rows:[{state:'done',target:randomUUID(),result:{value:'private'}}]})}
+  await assert.rejects(operate(db,ctx(),'lookup',{}),{statusCode:400})
+  await assert.rejects(operate(db,ctx(),'lookup',{operation:'adjust',key:epoch+'.'+randomUUID()}),/INVALID_RECEIPT/)
+  assert.deepEqual(outcomes,['started','denied','started','fault'])
+})

@@ -6,7 +6,6 @@ const method=z.enum(['submit','lookup','void'])
 const outcome=z.enum(['started','success','denied','fault'])
 const uuid=z.uuid()
 export function classification(error:unknown){
-  if(error instanceof z.ZodError) return 'denied'
   const code=(error as {statusCode?:number}|null)?.statusCode
   return code && code>=400 && code<500?'denied':'fault'
 }
