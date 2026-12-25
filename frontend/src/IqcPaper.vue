@@ -3,7 +3,7 @@ import {computed,ref,watch,nextTick,onMounted,onUnmounted} from 'vue'
 import {sortingSummary} from './iqcSorting'
 import {threadPrintParts} from './threadGauge'
 import {readingMode,gaugeLegend} from './iqcReading'
-import {reportSummary} from './iqc'
+import {reportSummary,inspectionClosed,recheckCause} from './iqc'
 import {savePaperPDF} from './iqcPdf'
 import {progress,isException} from './disposition'
 import {pointTitle,requirements,abnormal,rowResult,readingText} from './iqc'
@@ -175,7 +175,7 @@ onUnmounted(()=>window.removeEventListener('resize',paginate))
        <colgroup><col v-for="(w,k) in part.widths" :key="k" :style="{width:w+'%'}"/></colgroup>
        <thead><tr><th v-for="s in part.headers" :key="s">{{s}}</th></tr></thead>
        <tbody><tr v-for="(row,n) in part.rows" :key="n">
-        <td v-for="(v,k) in row.cells" :key="k" :class="{flag:!row.thread?.[k-5]&&(String(v).endsWith('*')||v==='不合格'||v==='未放行')}">
+        <td v-for="(v,k) in row.cells" :key="k" :class="{flag:!row.thread?.[k-5]&&(String(v).endsWith('*')||v==='不合格')}">
           <span v-if="row.continued&&k===0">续 </span>
           <template v-if="row.thread?.[k-5]"><span v-for="(end,index) in row.thread[k-5]" :key="index" class="gauge-end">{{end}}</span></template>
           <template v-else-if="row.gauge&&k>=5&&k<row.cells.length-2"><span class="gauge-end" v-for="(part,index) in v.split(/(?<=[/／])/)" :key="index">{{part}}</span></template>
@@ -191,11 +191,12 @@ onUnmounted(()=>window.removeEventListener('resize',paginate))
         <b>{{draft.type}} · 本轮结论待正式提交</b>
         <span>录入进度 {{totals.count-totals.missing}} / {{totals.count}}</span>
         <span v-if="last">上轮结论　{{last.type}} · {{last.decision}}　{{progress(last).result}}</span>
-        <b class="flag">未放行</b>
        </template>
        <template v-else>
        <span>初检结论　{{conclusion.first}}</span><b>最新结论　{{last.type}} · {{conclusion.latest}}</b>
-       <span>最近异常处置　{{conclusion.result}}</span><span>{{conclusion.label}}</span><b class="flag">未放行</b>
+       <span>最近异常处置　{{conclusion.result}}</span><span>{{conclusion.label}}</span>
+       <b v-if="inspectionClosed(batch)">本批检验已完成</b>
+       <b v-else-if="recheckCause(batch)">待复检</b>
        <span v-if="conclusion.pending">采购申请待复核，原结果仍有效</span>
        </template>
      </div>

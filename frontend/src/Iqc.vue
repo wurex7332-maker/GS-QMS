@@ -7,7 +7,7 @@ import PendingTable from './PendingTable.vue'
 import ComplaintRecords from './ComplaintRecords.vue'
 import {complaintKey,readComplaints,storeKey} from './complaints'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { demoBatches, key, last, statusOf, workMatches, clone, stageInspection, stageRevoke, teamKey, takeOver, canWork, pendingLabel, stageLabels, prepareSubmission, recheckCause } from './iqc'
+import { demoBatches, key, last, statusOf, workMatches, stageInspection, stageDisposition, stageRevoke, teamKey, takeOver, canWork, pendingLabel, stageLabels, prepareSubmission, recheckCause } from './iqc'
 import Report from './Report.vue'
 import {BatchStorageError,readBatchSnapshot,writeBatchSnapshot} from './iqcStorage.js'
 import InspectionActor from './InspectionActor.vue'
@@ -15,7 +15,7 @@ import {templateStore,readVersions,catalog,startBatch,TemplateConfigError} from 
 const TemplateManager=defineAsyncComponent(()=>import('./TemplateManager.vue'))
 import {calendarKey,readCalendar,startClock,clockText} from './iqcMetrics'
 import {leadKey,assign} from './lead'
-import {actorKey,applyAction,tasksFor,accounts,progress,isIqc,isException} from './disposition'
+import {actorKey,currentReport,tasksFor,accounts,progress,isIqc,isException} from './disposition'
 import AppFrame from './AppFrame.vue'
 import {hrefFor, isIncomingBoard, isQeView, rememberBoardSource, routeView} from './quality/iqcMenus'
 import {demoUser} from './qe/demoIdentity'
@@ -311,21 +311,26 @@ async function handleAction(reportId,input){
     if(target?.reportId!==reportId)return ElMessage.warning('请核对最新待贴标报告')
     return markLabels([target],input.note)
   }
-  const next=clone(batches.value)
-  const batch=next.find(b=>b.id===selected.value)
-  const index=batch.records.findIndex(r=>r.id===reportId)
+  let batch
   try{
-    batch.records[index]=applyAction(batch.records[index],actor.value,input,new Date().toLocaleString('sv-SE'))
+    batch=stageDisposition(active.value,reportId,actor.value,input,new Date().toLocaleString('sv-SE'))
   }catch(err){return ElMessage.warning(err.message)}
+  const next=batches.value.map(b=>b.id===batch.id?batch:b)
   if(!await persist(next,active.value.id))return
   if(actor.value==='manager'){
     const task=tasksFor(batches.value,'manager').find(t=>t.ready)
     if(!task)return ElMessage.success('复核已保存，暂无下一张可正常审核的待办')
-    selected.value=task.batch.id
+    if(!report.value)return ElMessage.success('复核已保存')
+    // 同批复用报告组件，手动换轮后入口参数也可能未变，须显式选中下一单。
     targetReport.value=task.record.id
+    if(selected.value===task.batch.id)report.value.view(task.index)
+    else{
+      selected.value=task.batch.id
+      window.scrollTo(0,0)
+    }
+    await nextTick()
     ElMessage.success('已保存，已打开下一张待复核报告')
-    window.scrollTo(0,0)
-  }else ElMessage.success('已保存 · '+progress(batch.records[index]).status)
+  }else ElMessage.success('已保存 · '+progress(currentReport(batch)).status)
 }
 async function back() {
   if(fromDesk.value)go('workbench')
@@ -386,8 +391,8 @@ async function reset() {
       <TemplateManager v-if="isIqc(actor)&&templateMode" />
       <ComplaintRecords v-if="complaintOpen" :initial-state="complaintFilter" :only-ids="complaintIds" :batches="batches" @close="complaintOpen=false"/>
       <ElDialog v-if="buyerOpen" :model-value="true" title="采购特别申请 · 选择异常批次" @close="buyerOpen=false">
-        <div v-for="batch in batches.filter(b=>isException(last(b)))" :key="batch.id">
-          <ElButton text @click="buyerOpen=false;board?inspect(batch,last(batch).id):openFromLedger(batch,last(batch).id)">{{batch.id}}　{{batch.name}}　{{progress(last(batch)).status}}</ElButton>
+        <div v-for="batch in batches.filter(b=>!b.reviewUnclear&&isException(currentReport(b)))" :key="batch.id">
+          <ElButton text @click="buyerOpen=false;board?inspect(batch,currentReport(batch).id):openFromLedger(batch,currentReport(batch).id)">{{batch.id}}　{{batch.name}}　{{progress(currentReport(batch)).status}}</ElButton>
         </div>
       </ElDialog>
     </AppFrame>

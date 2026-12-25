@@ -16,14 +16,18 @@ import WorkLog from './WorkLog.vue'
 import SortingResults from './SortingResults.vue'
 import VisualCheck from './VisualCheck.vue'
 import PartAlerts from './PartAlerts.vue'
-import {accounts,actorKey,isException,progress,selfResults,isIqc} from './disposition'
+import {accounts,actorKey,currentReport,isException,progress,selfResults,isIqc} from './disposition'
 const actor=inject(actorKey)
 const {versions}=inject(leadKey)
 const props=defineProps({ batch:Object,batches:{type:Array,default:()=>[]},target:String,readOnly:Boolean,embedded:Boolean })
 const emit=defineEmits(['save','save-draft','act','revoke'])
 const closed=computed(()=>inspectionClosed(props.batch))
-const mine=computed(()=>!props.readOnly&&!closed.value&&canWork(props.batch,actor.value))
-const index=ref((props.readOnly||closed.value)?Math.max(0,props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.records.length-1):props.target==='@recheck'?-1:props.target?props.batch.records.findIndex(r=>r.id===props.target):props.batch.draft&&mine.value?-1:props.batch.records.length-1)
+const mine=computed(()=>!props.batch.reviewUnclear&&!props.readOnly&&!closed.value&&canWork(props.batch,actor.value))
+const current=computed(()=>currentReport(props.batch))
+const currentIndex=computed(()=>props.batch.records.indexOf(current.value))
+const index=ref(props.target&&props.target!=='@recheck'
+  ?props.batch.records.findIndex(r=>r.id===props.target)
+  :mine.value&&(props.target==='@recheck'||props.batch.draft)?-1:currentIndex.value)
 const editing=computed(()=>index.value===-1)
 const draft=ref(resumeReport(props.batch))
 const record=computed(()=>editing.value ? draft.value : props.batch.records[index.value])
@@ -37,10 +41,10 @@ const history=computed(()=>{
   const end=editing.value?props.batch.records.length:index.value
   return props.batch.records.slice(0,end)
 })
-const comparison=computed(()=>history.value.at(-1))
-const locked=computed(()=>props.readOnly||(isIqc(actor.value)&&!mine.value)||(!isLatest.value&&!state.value.application))
+const comparison=computed(()=>editing.value?current.value:history.value.at(-1))
+const locked=computed(()=>props.batch.reviewUnclear||props.readOnly||(isIqc(actor.value)&&!mine.value)||(!isCurrent.value&&!(actor.value==='manager'&&state.value.application)))
 
-const isLatest=computed(()=>record.value.id===last(props.batch)?.id)
+const isCurrent=computed(()=>record.value.id===current.value?.id)
 const plan=computed(()=>record.value.plan||{type:'later'})
 function choosePlan(type){
   record.value.plan={type,result:'',note:''}
@@ -52,24 +56,24 @@ const submitTitle=computed(()=>{
   }
   return '正式提交'+inspectionType.value
 })
-const canRecheck=computed(()=>props.batch.draft||!isException(last(props.batch))||recheckCause(props.batch))
+const canRecheck=computed(()=>props.batch.draft||!isException(current.value)||recheckCause(props.batch))
 const state=computed(()=>progress(record.value))
 const latest=computed(()=>last(props.batch))
 const whole=computed(()=>batchConclusion(props.batch))
 const stage=computed(()=>{
- if(closed.value)return ''
+ if(closed.value||props.batch.reviewUnclear)return ''
  if(props.batch.draft)return '复检草稿'
  if(recheckCause(props.batch))return '待复检 · 等待实物返回'
- const s=progress(latest.value)
+ const s=progress(current.value)
  if(s.waiting.length)return '待'+s.waiting.map(id=>id==='qe'?'QE':'工程').join('、')+'签署'
- if(!s.decision&&isException(latest.value))return '待 IQC 处置'
+ if(!s.decision&&isException(current.value))return '待 IQC 处置'
  return ''
 })
 const canLabel=computed(()=>!editing.value&&pendingLabel(props.batch)?.reportId===record.value.id)
 const totals=computed(()=>reportSummary(record.value))
 const needReason=computed(()=>record.value.decision==='合格' && totals.value.over>0)
 const screen=ref(null),sorting=ref(null),labelHost=ref(null)
-const quickLabel=computed(()=>mine.value&&canLabel.value&&isLatest.value&&record.value.decision==='合格')
+const quickLabel=computed(()=>mine.value&&canLabel.value&&isCurrent.value&&record.value.decision==='合格')
 const baseline=computed(()=>JSON.stringify(resumeReport(props.batch)))
 const disposition=ref(null)
 const dirty=computed(()=>editing.value?JSON.stringify(draft.value)!==baseline.value:!!disposition.value?.hasInput)
@@ -121,7 +125,7 @@ async function locateIssue(problem){
   el?.focus({preventScroll:true})
   if(el&&el.matches('input[type=radio]'))el.closest('.el-radio-group')?.scrollIntoView({block:'center',inline:'nearest'})
 }
-const revocable=computed(()=>mine.value&&(editing.value||isLatest.value)&&canRevokeRecheck(props.batch,actor.value))
+const revocable=computed(()=>mine.value&&(editing.value||isCurrent.value)&&canRevokeRecheck(props.batch,actor.value))
 async function revoke(){
  if(!revocable.value||photosBusy.value||downloading.value)return
  const expected=clone(props.batch.draft)
@@ -137,7 +141,7 @@ async function cancelRecheck(){
   if(!editing.value||!latest.value||!mine.value)return
   if(!await canLeave())return
   draft.value=resumeReport(props.batch)
-  view(props.batch.records.length-1)
+  view(currentIndex.value)
   ElMessage.info(props.batch.draft?'已返回原报告，复检草稿仍可继续。':recheckCause(props.batch)?'已退出录入，待复检任务保留。':'已取消本次复检，原报告保持不变。')
 }
 function view(i){
@@ -234,7 +238,8 @@ const printReport=()=>window.print()
       <span>最新结论 <b>{{latest.type}} · {{whole.latest}}</b></span>
       <span>最近异常处置 <b>{{whole.result}}</b></span>
       <b v-if="stage">{{stage}}</b><b v-if="whole.pending">采购复核中</b>
-      <b>{{whole.label}}</b><b v-if="closed" class="success">本批检验已完成</b><b>未放行</b>
+      <ElTag v-if="batch.reviewUnclear" type="warning">待人工核对 · 改判顺序不明，已暂停贴标</ElTag>
+      <b v-else>{{whole.label}}</b><b v-if="closed" class="success">本批检验已完成</b>
     </div>
     <div v-if="revocable" class="revoke-option">
       <span>取消录入会保留草稿。如需恢复原待贴标任务，请撤销本次复检。</span>
@@ -321,7 +326,7 @@ const printReport=()=>window.print()
         <ElButton :disabled="photosBusy||downloading" @click="saveDraft">保存{{inspectionType}}草稿</ElButton>
         <ElButton :disabled="photosBusy||downloading" type="primary" @click="save">{{submitTitle}}</ElButton>
     </div>
-    <DispositionPanel ref="disposition" v-else :label-host="quickLabel?labelHost:null" :historical="!isLatest" :key="record.id" :record="record" :can-label="canLabel" :read-only="locked" @act="input=>emit('act',record.id,input)"/>
+    <DispositionPanel ref="disposition" v-else :label-host="quickLabel?labelHost:null" :historical="!isCurrent||batch.reviewUnclear" :key="record.id" :record="record" :can-label="canLabel" :read-only="locked" @act="input=>emit('act',record.id,input)"/>
     <WorkLog v-if="!editing" :batch="batch"/>
   </div>
   <IqcPaper v-if="!embedded&&(!editing||preview||downloading)" ref="paper" :batch="batch" :draft="editing?record:null" :dirty="dirty"/>

@@ -1,4 +1,5 @@
-import {demoBatches, key} from './iqc.js'
+import {progress} from './disposition.js'
+import {demoBatches, key, recoverReview} from './iqc.js'
 
 export class BatchStorageError extends Error {}
 const conflict = '其他标签页已更新本批记录，当前输入已保留。请返回列表核对后继续。'
@@ -44,6 +45,9 @@ function validate(rows) {
     if (!object(b) || ![b.id,b.code,b.name,b.supplier,b.date].every(text) ||
         ids.has(batchId(b.id)) || !stringsWhenPresent(b, ['createdAt','dueAt','owner']) ||
         !Array.isArray(b.records) || !b.records.every(validReport) || !optionalList(b.activity, validEvent) ||
+        (b.currentReportId != null && (!text(b.currentReportId) ||
+          !b.records.some(r => r.id === b.currentReportId && progress(r).decision?.review))) ||
+        !optionalList(b.revokedRechecks, entry => object(entry) && validReport(entry.draft?.record)) ||
         (b.draft != null && (!text(b.draft.savedAt) || !validReport(b.draft.record) ||
           typeof b.draft.record.basis !== 'string'))) {
       throw new BatchStorageError('本机批次或检验记录格式错误。')
@@ -64,6 +68,7 @@ export function readBatchSnapshot(storage, base, editingId) {
   try { rows = JSON.parse(raw) }
   catch { throw new BatchStorageError('本机批次数据无法解析。') }
   validate(rows)
+  rows = rows.map(recoverReview)
   if (editingId) {
     const matches = b => batchId(b.id) === batchId(editingId)
     const original = base.rows.find(matches)

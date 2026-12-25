@@ -1,12 +1,14 @@
-import {accounts,isIqc,progress} from './disposition.js'
-import {auditTrail,ownerOf,statusOf,workMatches,last,summary} from './iqc.js'
+import {accounts,isIqc,progress,currentReport} from './disposition.js'
+import {auditTrail,ownerOf,statusOf,workMatches,summary} from './iqc.js'
 export const leadKey=Symbol('iqc-lead')
 export const operators=Object.keys(accounts).filter(isIqc)
 export const buckets=['已完成','检验中','处置中','待复检','待贴标']
 export const shortName=id=>accounts[id]?.split(' · ')[1]||'共同待检'
 export function bucket(batch){
  const status=statusOf(batch)
- if(!workMatches(batch,'全部'))return '已完成'
+ if(status==='已贴标')return '已完成'
+ // 旧检验记录可能既无待办，也无最终贴标事实，保留原状态。
+ if(status==='已检')return status
  if(['待复检','待贴标'].includes(status))return status
  return ['草稿','未检'].includes(status)?'检验中':'处置中'
 }
@@ -20,16 +22,17 @@ export function withinPeriod(date,range,day){
 export function taskMatches(batch,state){
  const stage=bucket(batch)
  if(state==='来料')return true
- if(!state)return stage!=='已完成'
+ if(!state)return workMatches(batch,'全部')
  return stage===state||statusOf(batch)===state
 }
 export function statusText(b){
- if(bucket(b)==='已完成')return '已完成 · '+(progress(last(b)).label||last(b)?.decision||'已检')
+ if(b.reviewUnclear)return '待人工核对'
+ if(bucket(b)==='已完成')return '已完成 · '+(progress(currentReport(b)).label||currentReport(b)?.decision||'已检')
  if(b.draft){
    const s=summary(b.draft.record.points)
    return b.draft.record.type+'草稿 · '+(s.count-s.missing)+' / '+s.count
  }
- const s=progress(last(b))
+ const s=progress(currentReport(b))
  const status=statusOf(b)
  if(status==='待复检')return s.result+'后复检'
  if(status==='待贴标')return s.label

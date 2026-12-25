@@ -1,4 +1,4 @@
-import {accounts,isIqc,applyAction,isException,progress} from './disposition.js'
+import {accounts,isIqc,applyAction,isException,progress,currentReport} from './disposition.js'
 import {readingMode,gaugeReading,modes} from './iqcReading.js'
 import {classifyPoint} from './matchPoints.mjs'
 import {newSorting,sortingSummary} from './iqcSorting.js'
@@ -19,7 +19,7 @@ export function auditTrail(batch){
   if(!entries.length&&batch.draft)entries.push({type:'原有草稿',detail:batch.draft.record.type,time:batch.draft.savedAt})
   for(const r of batch.records){
     entries.push({time:r.time,type:r.type+' · '+r.decision,detail:r.id,person:r.inspector})
-    for(const e of r.actions||[])entries.push({time:e.time,type:({self:'自主处置',sign:'签署建议',request:'提交异常',apply:'采购申请',approve:'批准',reject:'驳回',early:'提前结案',label:'已贴标'})[e.type],person:e.person,detail:e.result||e.label||e.note})
+    for(const e of r.actions||[])entries.push({time:e.time,type:({self:'自主处置',sign:'签署建议',request:'提交异常',apply:'采购申请',terminate:'采购申请已终止',approve:'批准',reject:'驳回',early:'提前结案',label:'已贴标'})[e.type],person:e.person,detail:e.result||e.label||e.note})
   }
   return entries.sort((a,b)=>(a.time||'').localeCompare(b.time||''))
 }
@@ -27,15 +27,17 @@ export const pending = '待工程判定'
 export const last = batch => batch.records.at(-1)
 // 同一批只从最近一次有效处置派生复检，草稿和历史轮次不重复派单。
 export function recheckCause(batch){
-  const state=progress(last(batch))
+  if(batch.reviewUnclear)return ''
+  const state=progress(currentReport(batch))
   return state.marked&&['加工','挑选'].includes(state.result)?state.result:''
 }
+// 只有当前有效结果对应的最终贴标才完成本批，加工、挑选贴标仅触发复检。
 export function inspectionClosed(batch){
-  return progress(last(batch)).marked&&!recheckCause(batch)
+  return !batch.reviewUnclear&&progress(currentReport(batch)).marked&&!recheckCause(batch)
 }
 export function canRevokeRecheck(batch,actor){
-  const previous=last(batch),draft=batch.draft?.record
-  return !!(isIqc(actor)&&batch.owner===actor&&previous?.decision==='合格'&&
+  const previous=currentReport(batch),draft=batch.draft?.record
+  return !!(!batch.reviewUnclear&&isIqc(actor)&&batch.owner===actor&&previous?.decision==='合格'&&
     !progress(previous).marked&&!recheckCause(batch)&&draft?.recheck&&
     !draft.recheck.cause&&draft.recheck.from===previous.id&&
     draft.id===batch.id+'-'+(batch.records.length+1))
@@ -48,16 +50,120 @@ export function stageRevoke(batches,id,expected,actor,time){
   if(!expected||JSON.stringify(batch.draft)!==JSON.stringify(expected))
     throw Error('草稿已变化，请重新核对')
   const {draft,...rest}=batch
-  const source=last(batch).id
+  const source=currentReport(batch).id
   const event={actor,time,type:'撤销自选复检',detail:source+' · 草稿保存于 '+draft.savedAt+' · 恢复待贴合格标'}
   const next={...rest,activity:[...(batch.activity||[]),event],
     revokedRechecks:[...(batch.revokedRechecks||[]),{source,actor,time,draft:clone(draft)}]}
   if(pendingLabel(next)?.label!=='合格标')throw Error('原待贴标任务已变化，请重新核对')
   return batches.map(b=>b===batch?next:b)
 }
+function requireClearReview(batch){
+  if(batch.reviewUnclear)throw Error('改判顺序待人工核对，暂不能操作')
+}
+export function stageDisposition(batch,reportId,actor,input,time){
+  requireClearReview(batch)
+  const index=batch.records.findIndex(r=>r.id===reportId)
+  if(index<0||input.type==='label')throw Error('请核对处置报告与操作')
+  const current=currentReport(batch)
+  if((reportId!==current?.id&&actor!=='manager')||(isIqc(actor)&&!canWork(batch,actor))){
+    throw Error('请核对当前有效报告与经办人')
+  }
+  const records=batch.records.slice()
+  records[index]=applyAction(records[index],actor,input,time)
+  const next={...batch,records}
+  const decision=records[index].actions.at(-1)
+  return decision.review&&decision.effective?applyReview(next,reportId,decision):next
+}
+
+function applyReview(batch,reportId,decision){
+  const next=closeSuperseded({...batch,currentReportId:reportId},reportId,decision)
+  const {actor,time}=decision
+  if(batch.draft){
+    const {draft}=batch
+    const source=draft.record.recheck?.from||last(batch).id
+    const detail=source+' · 草稿保存于 '+draft.savedAt+' · '+reportId+' 改判为'+decision.effective
+    next.activity=[...(batch.activity||[]),{actor,time,type:'改判终止复检',detail}]
+    next.revokedRechecks=[...(batch.revokedRechecks||[]),{
+      source,actor,time,draft:clone(draft),reason:'改判',reportId,decisionId:decision.id
+    }]
+    delete next.draft
+  }
+  return next
+}
+// 只终止被本次改判取代的后续轮次，不替经理作签核，也不影响上游申请。
+function closeSuperseded(batch,reportId,decision,limit=batch.records.length){
+  const index=batch.records.findIndex(r=>r.id===reportId)
+  const records=batch.records.map((r,i)=>{
+    if(i<=index||i>=limit)return r
+    const {application,history}=progress(r)
+    if(!application)return r
+    const end={id:history.length+1,type:'terminate',time:decision.time,person:'系统',
+      review:application.id,triggerReportId:reportId,triggerDecisionId:decision.id,
+      note:reportId+' 的决定 #'+decision.id+' 改判为'+decision.effective+'，本轮已失效'}
+    return {...r,actions:[...history,end]}
+  })
+  return {...batch,records}
+}
+
+function reviewTime(value){
+  if(!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value))return null
+  const iso=value.replace(' ','T')+'.000Z'
+  const ms=Date.parse(iso)
+  return Number.isFinite(ms)&&new Date(ms).toISOString()===iso?ms:null
+}
+
+// 按复检来源回溯。跳过的旧轮次可能残留未办申请，已使用的决定也要参与排序。
+export function recoverReview(batch){
+  const {records,currentReportId}=batch
+  const uncertain=()=>({...batch,reviewUnclear:true})
+  const reviews=[]
+  let child=currentReportId?null:batch.draft?.record
+  let end=records.length
+  let i=currentReportId?records.indexOf(currentReport(batch)):end-1
+  while(i>=0){
+    const link=child?.recheck
+    if(child){
+      i=records.findIndex((r,index)=>index<=i&&r.id===link?.from)
+      if(i<0){
+        const prior=records.slice(0,end)
+        if(prior.some(r=>progress(r).decision?.review))return uncertain()
+        break
+      }
+    }
+    const source=records[i]
+    const {decision,history}=progress(source)
+    if(decision?.type==='approve'||decision?.type==='early'){
+      if(child&&(link.decisionId==null||!history.some(e=>e.id===link.decisionId&&e.effective===link.cause)))return uncertain()
+      reviews.push({source,decision,changed:!!child&&link.decisionId!==decision.id,start:i+1,end})
+    }
+    child=source
+    end=i
+    i--
+  }
+
+  // 只有跨轮改判相互竞争时才依赖时间。明确保存的当前报告优先于旧版推断。
+  let latest
+  if(!currentReportId&&reviews.some(r=>r.changed)){
+    if(reviews.length>1){
+      for(const r of reviews){
+        r.time=reviewTime(r.decision.time)
+        if(r.time===null)return uncertain()
+      }
+      reviews.sort((a,b)=>b.time-a.time)
+      if(reviews[0].time===reviews[1].time)return uncertain()
+    }
+    latest=reviews[0]
+  }
+  let next=batch
+  for(const r of reviews){
+    if(r.start<r.end)next=closeSuperseded(next,r.source.id,r.decision,r.end)
+  }
+  return latest?.changed?applyReview(next,latest.source.id,latest.decision):next
+}
+
 export function pendingLabel(batch){
-  const record=last(batch)
-  if(!record||batch.draft)return null
+  const record=currentReport(batch)
+  if(!record||batch.draft||batch.reviewUnclear)return null
   const {label,marked,decision}=progress(record)
   if(!label||marked)return null
   return {id:batch.id,reportId:record.id,decisionId:decision?.id??record.id,label}
@@ -74,14 +180,17 @@ export function stageLabels(batches,targets,actor,time,note=''){
     if(!current||['reportId','decisionId','label'].some(k=>current[k]!==selected[k]))
       throw Error('待贴标状态已变化，请重新核对批次')
     pending.delete(batch.id)
-    const record=applyAction(last(batch),actor,{type:'label',note},time)
-    return {...batch,records:[...batch.records.slice(0,-1),record]}
+    const records=batch.records.slice()
+    const index=records.findIndex(r=>r.id===current.reportId)
+    records[index]=applyAction(records[index],actor,{type:'label',note},time)
+    return {...batch,records}
   })
   if(pending.size)throw Error('未找到所选批次，请重新核对')
   return next
 }
 export function statusOf(batch){
-  const r=last(batch)
+  if(batch.reviewUnclear)return '待人工核对'
+  const r=currentReport(batch)
   if(inspectionClosed(batch))return '已贴标'
   if(batch.draft)return '草稿'
   if(!r)return '未检'
@@ -94,13 +203,13 @@ export function statusOf(batch){
 }
 export const finalOf = report => report?.engineering?.result || report?.decision
 export const tone = value => ({ 合格: 'success', 不合格: 'danger', 未检: 'info', 草稿: 'warning', 待复检:'warning', [pending]: 'warning' })[value] || 'primary'
-export const inspectionAction = batch => inspectionClosed(batch)?'查看记录':batch.draft ? '继续检验' : recheckCause(batch)?'开始复检': !last(batch) ? '开始检验' : isException(last(batch))?'查看处置':'查看记录'
-export const inspectionTabs = ['全部','未检','草稿','待处置','待签核','采购复核中','待贴标','待复检','已贴标','已检']
+export const inspectionAction = batch => batch.reviewUnclear||inspectionClosed(batch)?'查看记录':batch.draft ? '继续检验' : recheckCause(batch)?'开始复检': !last(batch) ? '开始检验' : isException(currentReport(batch))?'查看处置':'查看记录'
+export const inspectionTabs = ['全部','未检','草稿','待处置','待签核','采购复核中','待人工核对','待贴标','待复检','已贴标','已检']
 export const workTabs=inspectionTabs.filter(t=>!['已贴标','已检'].includes(t))
 export function workMatches(batch,tab){
   const status=statusOf(batch)
   if(!workTabs.includes(status))return false
-  if(tab==='采购复核中')return !batch.draft&&!!progress(last(batch)).application
+  if(tab==='采购复核中')return !batch.reviewUnclear&&!batch.draft&&!!progress(currentReport(batch)).application
   return tab==='全部'||tab===status
 }
 export const labelOf = i => i ? '复检 ' + i : '初检'
@@ -151,8 +260,10 @@ export function stageInspection(batches,active,record,asDraft,actor='iqc'){
     delete batch.seed
     next.unshift(batch)
   }
+  requireClearReview(batch)
   if(inspectionClosed(batch))throw Error('本批检验已完成，仅可查阅')
   if(!canWork(batch,actor))throw Error('请先接手该批次')
+  checkRecheckSource(batch,record)
   if(!batch.records.length&&!batch.draft&&active.templateVersion!=null){
     batch.templateVersion=active.templateVersion
     batch.standardPoints=clone(active.standardPoints)
@@ -182,6 +293,7 @@ export function stageInspection(batches,active,record,asDraft,actor='iqc'){
     batch.draft={record:clone(record),savedAt:stamp(),revision:crypto.randomUUID()}
   }else{
     batch.records.push(clone(record))
+    delete batch.currentReportId
     delete batch.draft
   }
   return next
@@ -271,12 +383,23 @@ export function submissionIssue(batch,record){
     return {field:'note',message:'尺寸超差判合格，必须填写原因'}
   return null
 }
+function checkRecheckSource(batch,record){
+  const source=currentReport(batch)
+  const link=record.recheck
+  if(!source)return
+  // 决定编号仅在一份报告内唯一，保存草稿和正式提交都要核对来源。
+  if((link?.from&&link.from!==source.id)||link?.decisionId!==progress(source).decision?.id||
+    (link?.cause||'')!==recheckCause(batch)){
+    throw Error('上轮处置已变更，请重新核对')
+  }
+}
 export function prepareSubmission(batch,draft,time,actor){
+  requireClearReview(batch)
   if(inspectionClosed(batch))throw Error('本批检验已完成，仅可查阅')
   const record=clone(draft)
   if(record.id!==batch.id+'-'+(batch.records.length+1))throw Error('检验记录已更新，请核对当前批次')
   if(!canWork(batch,actor))throw Error('请使用本批经办人的 IQC 账号提交')
-  if(record.recheck&&record.recheck.decisionId!==progress(last(batch)).decision?.id)throw Error('上轮处置已变更，请重新核对')
+  checkRecheckSource(batch,record)
   const issue=submissionIssue(batch,record)
   if(issue)throw Error('请补全检验记录 · '+issue.message)
   if(record.visual?.special){
@@ -291,7 +414,7 @@ export function prepareSubmission(batch,draft,time,actor){
   return applyAction(record,actor,{type:plan.type,result:plan.result,note:plan.note},time)
 }
 export function createReport(batch) {
-  const prev = last(batch)
+  const prev = currentReport(batch)
   const cause=recheckCause(batch)
   const appendOnly=!!prev
   const points=prev?[]:clone(batch.seed??[])

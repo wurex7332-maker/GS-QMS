@@ -20,18 +20,20 @@ export function progress(record){
   const decision=history.findLast(e=>e.effective)
   const purchase=history.findLast(e=>e.type==='apply'||e.review)
   const application=purchase?.type==='apply'?purchase:null
-  const waiting=request&&!decision?signers.filter(id=>!opinions.some(e=>e.actor===id)):[]
+  const terminated=purchase?.type==='terminate'
+  const waiting=request&&!decision&&!terminated?signers.filter(id=>!opinions.some(e=>e.actor===id)):[]
   const result=decision?.effective
   // 正常合格直接关联检验报告，不虚构异常处置或改写检验结论。
   const label=result?labels[result]:record?.decision==='合格'?'合格标':null
   const marked=!!label&&history.some(e=>e.type==='label'&&e.decisionId===(decision?.id??record.id))
-  const status=decision?result:waiting.length?'待签核':'待 IQC 处置'
-  return {history,request,opinions,decision,application,waiting,result,label,marked,status}
+  const status=decision?result:terminated?'申请已终止':waiting.length?'待签核':'待 IQC 处置'
+  return {history,request,opinions,decision,application,terminated,waiting,result,label,marked,status}
 }
 
 export function allowed(record,actor){
   if(!isException(record))return isIqc(actor)&&record?.decision==='合格'&&!progress(record).marked?['label']:[]
-  const {request,decision,application,waiting,marked,opinions}=progress(record)
+  const {request,decision,application,waiting,marked,opinions,terminated}=progress(record)
+  if(terminated)return []
   if(isIqc(actor)){
     if(!decision&&!request)return ['self','request']
     if(decision&&!marked)return ['label']
@@ -73,15 +75,32 @@ export function applyAction(record,actor,input,time){
   return {...record,actions:[...history,e]}
 }
 
+// 正式轮次保持原顺序。经理跨轮改判后，贴标和后续复检暂由被改判的报告驱动。
+export const currentReport=batch=>batch.currentReportId
+  ?batch.records.find(r=>r.id===batch.currentReportId):batch.records.at(-1)
+
+// 复检合格不改写异常归类。沿复检来源回查，跳过已被改判取代的轮次。
+export function effectiveResult(batch){
+  if(batch.reviewUnclear)return ''
+  let record=currentReport(batch)
+  while(record){
+    const result=progress(record).result
+    if(result)return result
+    const previous=batch.records.slice(0,batch.records.indexOf(record))
+    record=record.recheck?.from?previous.find(r=>r.id===record.recheck.from):previous.at(-1)
+  }
+  return ''
+}
+
 export function tasksFor(batches,actor){
-  return batches.flatMap(batch=>batch.records.flatMap((record,index)=>{
+  return batches.flatMap(batch=>batch.reviewUnclear?[]:batch.records.flatMap((record,index)=>{
     const actions=allowed(record,actor)
     const {decision,application,label}=progress(record)
     let task=''
-    if(actions.includes('sign'))task='待签核'
+    if(record===currentReport(batch)&&actions.includes('sign'))task='待签核'
     if(actions.includes('approve'))task='待复核'
     else if(actor==='manager'&&application)task=actions.includes('early')?'待签齐 · 可提前结案':'待 IQC 判断'
-    if(actions.includes('label')&&decision&&decision.type!=='self'&&index===batch.records.length-1&&!batch.draft)task='贴标 · '+label
+    if(actions.includes('label')&&decision&&decision.type!=='self'&&record===currentReport(batch)&&!batch.draft)task='贴标 · '+label
     return task?[{batch,record,index,task,ready:actions.includes('approve')}]:[]
   }))
 }
