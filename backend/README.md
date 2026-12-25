@@ -20,8 +20,8 @@ Linux 使用 PATH 中的 openssl 和 Chrome，Windows 使用 Edge。P1 自动创
 
 ## 独立启动
 
-配置 QMS_ENV（test、development、acceptance、production 之一）、QMS_PORT（如 8443）、QMS_DATABASE（带账号、密码、库名的 PostgreSQL URL，不带查询或片段）、QMS_ATTACHMENTS（专用可读写目录绝对路径）、QMS_KEY 和 QMS_CERT（PEM 文件路径）。使用各环境独立配置和凭据。禁止其他 QMS_、VITE_ 开关。执行 `npm --prefix backend start`，以 8443 为例，访问 https://127.0.0.1:8443/ 。仅本机验证，未部署。
+配置 QMS_ENV（test、development、acceptance、production 之一）、QMS_PORT（如 8443）、QMS_DATABASE（带账号、密码、库名的 PostgreSQL URL，不带查询或片段）、QMS_ATTACHMENTS（已存在的专用可读写目录绝对路径）、QMS_KEY 和 QMS_CERT（PEM 文件路径）。使用各环境独立配置和凭据。禁止其他 QMS_、VITE_ 开关。执行 `npm --prefix backend start`，以 8443 为例，访问 https://127.0.0.1:8443/ 。仅本机验证，未部署。
 
 GET /api/v1/live 检查进程，GET /api/v1/ready 执行 SELECT 1 及随机临时文件读写和删除。两者不要求登录，无参数、无业务写入。检查失败返回 503，可手动重新检查。配置缺失时启动失败。错误仅含 code、message、requestId。
 
-Fastify 和静态文件插件提供同源 HTTPS，pg 提供数据库连接，Zod 校验两端并生成 [OpenAPI](openapi.json)。在 backend 执行 `node scripts/contract.js --write` 更新生成物。检查时与当前定义及 PR 基线比对，已有路径的变更保守拦截，新路径可追加。TypeScript 用于编译和静态检查，Ajv 仅在 P1 独立校验响应。正式入口未接入身份或业务功能。
+Fastify 提供同源 HTTPS，启动时核对私有目录与静态目录隔离，只发布与构建清单摘要相符的页面及脚本、样式，pg 提供数据库连接，Zod 校验两端并生成 [OpenAPI](openapi.json)。在 backend 执行 `node scripts/contract.js --write` 更新生成物。检查时与当前定义及 PR 基线比对，已有路径的变更保守拦截，新路径可追加。TypeScript 用于编译和静态检查，Ajv 仅在 P1 独立校验响应。正式入口未接入身份或业务功能。
