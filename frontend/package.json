@@ -7,7 +7,9 @@
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "vite build",
     "test:p0": "node --test tests/navigation.test.js tests/labels.test.js tests/qe-r9.test.js tests/qe-r5.test.js tests/qe-timeliness.test.js tests/iqcStorage.test.js tests/iqcConfig.test.js tests/iqcManual.test.js",
-    "test:p1": "node --test --test-concurrency=1 integration/*.test.js"
+    "test:p1": "node --test --test-concurrency=1 integration/*.test.js",
+    "build:formal": "vite build formal",
+    "check:formal": "tsc -p formal"
   },
   "dependencies": {
     "@e965/xlsx": "0.20.3",
@@ -16,8 +18,10 @@
     "vue": "3.5.48"
   },
   "devDependencies": {
+    "@types/node": "24.19.5",
     "@vitejs/plugin-vue": "6.1.2",
     "playwright": "1.56.1",
+    "typescript": "5.9.3",
     "vite": "8.4.4"
   }
 }

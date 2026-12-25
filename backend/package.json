@@ -1,0 +1,27 @@
+{
+  "name": "gs-qms-service",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "build": "tsc && npm --prefix ../frontend run build:formal && node scripts/assets.js",
+    "check": "tsc --noEmit && npm --prefix ../frontend run check:formal && node scripts/contract.js",
+    "test:p0": "node --test tests/*.test.js",
+    "test:p1": "node --test --test-concurrency=1 integration/*.test.js",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "ajv": "8.20.0",
+    "embedded-postgres": "17.12.0-beta.19",
+    "typescript": "5.9.3"
+  }
+}

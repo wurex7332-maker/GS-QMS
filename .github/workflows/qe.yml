@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -27,6 +28,11 @@ jobs:
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
       - run: npm run test:p0
       - run: node --test tests/*.test.js
+      - run: npm ci --prefix ../backend --no-audit --no-fund
+      - run: npm --prefix ../backend run check
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - run: npm --prefix ../backend run test:p0
   integration:
     name: P1
     runs-on: ubuntu-latest
@@ -40,6 +46,11 @@ jobs:
           node-version: 24
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
       - run: npm run build
+      - run: npm ci --prefix ../backend --no-audit --no-fund
+      - run: npm --prefix ../backend run build
+      - run: npm --prefix ../backend run test:p1
+        env:
+          QE_BROWSER: chrome
       - run: npm run test:p1
         env:
           QE_BROWSER: chrome
