@@ -1,0 +1,6 @@
+{
+ "compilerOptions":{"module":"ESNext","moduleResolution":"bundler","target":"ES2023",
+ "strict":true,"skipLibCheck":true,"noUnusedLocals":true,"noUnusedParameters":true,
+ "noImplicitReturns":true,"allowImportingTsExtensions":true,"noEmit":true},
+ "include":["main.ts"]
+}
