@@ -58,3 +58,9 @@ test('empty db, upgrade, roles, rollback and offline recovery',async t=>{
   await assert.rejects(restore(admin,point),/校验/)
   t.diagnostic(JSON.stringify({migrations:sql.length,point:point.target.name,versions:point.manifest}))
 })
+
+test('recovery cannot read directories outside the current fixture',async t=>{
+  const db=await database(t)
+  await db.disconnect()
+  await assert.rejects(capture(db.admin,db.target,process.cwd()),/附件目录不符/)
+})

@@ -1,6 +1,7 @@
 import { hash,randomUUID } from 'node:crypto'
-import { mkdtemp,readFile,readdir,writeFile } from 'node:fs/promises'
-import { join,dirname } from 'node:path'
+import { mkdtemp,readFile,readdir,writeFile,realpath,lstat } from 'node:fs/promises'
+import { join,dirname,basename,relative } from 'node:path'
+import { tmpdir } from 'node:os'
 import type { Client } from 'pg'
 import { checkTarget,type Target } from './data.ts'
 
@@ -20,6 +21,14 @@ export async function verifyAdmin(admin:Client){
 async function copy(admin:Client,source:Target,files:string,expected?:Record<string,string>){
   const {name}=checkTarget(source)
   await verifyAdmin(admin)
+  const {rows}=await admin.query('show data_directory')
+  const root=dirname(await realpath(rows[0].data_directory))
+  const safeName=expected?/^versions-[a-zA-Z0-9]{6}$/:/^attachments$/
+  if(relative(await realpath(tmpdir()),dirname(root))!=='' ||
+    !/^gs-qms-test-[a-zA-Z0-9]{6}$/.test(basename(root)) ||
+    !safeName.test(basename(files)) || (await lstat(files)).isSymbolicLink() ||
+    relative(join(root,basename(files)),await realpath(files))!=='')
+    throw Error('附件目录不符')
   const sourceDb=await admin.query(`select 1 from pg_database where datname=$1
     and pg_get_userbyid(datdba)='qms_migrate'`,[name])
   if(!sourceDb.rowCount) throw Error('恢复来源不符')
@@ -28,6 +37,7 @@ async function copy(admin:Client,source:Target,files:string,expected?:Record<str
   const manifest:Record<string,string>={}
   for(const file of await readdir(files,{withFileTypes:true})){
     if(!file.isFile() || !/^[a-zA-Z0-9_-]+\.bin$/.test(file.name)) throw Error('附件版本无效')
+    if((await lstat(join(files,file.name))).nlink!==1) throw Error('附件链接无效')
     const data=await readFile(join(files,file.name))
     const digest=hash('sha256',data)
     if(expected && expected[file.name]!==digest) throw Error('附件校验失败')

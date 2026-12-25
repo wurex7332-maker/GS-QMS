@@ -29,3 +29,10 @@ test('cleanup rejects non-fixture paths',async()=>{
   assert.throws(()=>checkCleanup(process.cwd()))
   assert.throws(()=>checkCleanup('gs-qms-test-abcdef'))
 })
+
+test('cleanup attempts shutdown even if connection cleanup fails',async()=>{
+  const {shutdown}=await import('../integration/resources.js')
+  let stopped=false
+  await assert.rejects(shutdown(async()=>{throw Error('disconnect')},async()=>{stopped=true}),/disconnect/)
+  assert.equal(stopped,true)
+})

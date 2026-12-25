@@ -6,8 +6,11 @@ import { checkTarget } from '../dist/data.js'
 
 export async function database(t){
   const clients=new Set()
-  const env=await resources(t,async()=>{ await disconnect(); await admin.end() })
-  const admin=new pg.Client({connectionString:env.url})
+  let admin
+  const env=await resources(t,async()=>{
+    try { await disconnect() } finally { await admin?.end() }
+  })
+  admin=new pg.Client({connectionString:env.url})
   await admin.connect()
   async function disconnect(){
     for(const client of clients) {

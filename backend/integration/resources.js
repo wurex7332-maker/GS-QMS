@@ -20,6 +20,10 @@ export function checkCleanup(root){
     throw Error('拒绝清理非测试目标')
 }
 
+export async function shutdown(beforeStop,stop){
+  try { await beforeStop() } finally { await stop() }
+}
+
 export async function resources(t, beforeStop=async()=>{}){
   const root=await mkdtemp(join(tmpdir(),'gs-qms-test-'))
   const files=join(root,'attachments')
@@ -30,7 +34,7 @@ export async function resources(t, beforeStop=async()=>{}){
     initdbFlags:['--locale=C','--encoding=UTF8'], postgresFlags:['-h','127.0.0.1'],
     authMethod:'scram-sha-256', onLog:()=>{}
   })
-  let started=false
+  let started=false, uncertain=false
   // pg_ctl starts the Windows server with a restricted token.
   const win=process.platform==='win32'
   async function control(...args){
@@ -45,8 +49,8 @@ export async function resources(t, beforeStop=async()=>{}){
     started=false
   }
   t.after(async()=>{
-    await beforeStop()
-    await stop()
+    await shutdown(beforeStop,stop)
+    if(uncertain) throw Error('未确认测试实例已停止，保留目录 '+root)
     checkCleanup(root)
     if((await lstat(root)).isSymbolicLink()) throw Error('拒绝清理目录链接')
     await rm(root,{force:true,recursive:true,maxRetries:4})
@@ -59,6 +63,7 @@ export async function resources(t, beforeStop=async()=>{}){
     catch(error){
       console.error((await readFile(log,'utf8').catch(()=> '无启动日志')).slice(-800))
       started=await lstat(join(root,'pg','postmaster.pid')).then(()=>true,()=>false)
+      uncertain=!started
       throw error
     }
   }
