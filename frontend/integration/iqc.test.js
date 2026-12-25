@@ -4,19 +4,19 @@ import {expect} from 'playwright/test'
 import {withApp} from './app.js'
 
 test('IQC-T34 工作台、台账、历史和 QE 看板单入口往返',()=>withApp(async({page,url,menu,button})=>{
- await menu('工作台','IQC 工作台')
+ await page.goto(url+'#/iqc/workbench')
  await expect(page.locator('h1')).toContainText('我的工作台')
  await button('来料检验台账').click()
  await expect(page.locator('h1')).toContainText('来料检验台账')
  await button('历史报告查询').click()
  await expect(page.locator('h1')).toContainText('历史报告查询')
  await button('返回 IQC 工作台').click()
- await menu('QE','QE 工作台')
+ await page.goto(url+'#/qe')
  await expect(page.locator('.qhead')).toContainText('QE 工作台')
- await menu('看板','项目进度对比')
+ await menu('看板','项目问题看板')
  await expect(page).toHaveURL(url+'#/qe/board')
  await expect(page.locator('nav').getByText('阶段分析',{exact:true})).toHaveCount(0)
- await menu('工作台','IQC 工作台')
+ await page.goto(url+'#/iqc/workbench')
  await expect(page.locator('h1')).toContainText('我的工作台')
 }))
 
@@ -35,8 +35,8 @@ test('IQC-T34 模板缓存异常时隔离 IQC，保留旧批次及 QE 入口',()
  assert.equal(await page.evaluate(k=>localStorage.getItem(k),lots),before)
 }))
 
-test('IQC-T29 原始记录只读、手选与草稿预览',()=>withApp(async({page,menu,button})=>{
- await menu('工作台','IQC 工作台')
+test('IQC-T29 原始记录只读、手选与草稿预览',()=>withApp(async({page,url,button})=>{
+ await page.goto(url+'#/iqc/workbench')
  await button('IQC-DEMO-004').click()
  await button('新增复检').click()
  await expect(page.getByText('尚未选择复检项目')).toBeVisible()
@@ -51,8 +51,8 @@ test('IQC-T29 原始记录只读、手选与草稿预览',()=>withApp(async({pag
  await expect(page.getByLabel('外径 样板1',{exact:true})).toHaveValue('18.01')
 }))
 
-test('IQC-T35 已完成原页与历史都不能重新开单',()=>withApp(async({page,menu,button})=>{
- await menu('工作台','IQC 工作台')
+test('IQC-T35 已完成原页与历史都不能重新开单',()=>withApp(async({page,url,button})=>{
+ await page.goto(url+'#/iqc/workbench')
  await button('IQC-DEMO-004').click()
  await expect(button('新增复检')).toBeVisible()
  await button('确认已贴标').click()
@@ -67,8 +67,8 @@ test('IQC-T35 已完成原页与历史都不能重新开单',()=>withApp(async({
  await expect(button('确认已贴标')).toHaveCount(0)
 }))
 
-test('IQC-T36 撤销与退出分开，保留履历并恢复原待贴标',()=>withApp(async({page,menu,button})=>{
- await menu('工作台','IQC 工作台')
+test('IQC-T36 撤销与退出分开，保留履历并恢复原待贴标',()=>withApp(async({page,url,button})=>{
+ await page.goto(url+'#/iqc/workbench')
  await button('IQC-DEMO-004').click()
  await button('新增复检').click()
  await expect(button('撤销本次复检')).toHaveCount(0)
@@ -92,8 +92,8 @@ test('IQC-T36 撤销与退出分开，保留履历并恢复原待贴标',()=>wit
  await expect(page.getByRole('row').filter({hasText:'IQC-DEMO-004'})).toContainText('待贴标')
 }))
 
-test('IQC-T37 复原历史查询条件，导入缺项有反馈，IQC 看板与工作台可返回',()=>withApp(async({page,menu,button,url})=>{
- await menu('工作台','IQC 工作台')
+test('IQC-T37 复原历史查询条件，导入缺项有反馈，IQC 看板与工作台可返回',()=>withApp(async({page,button,url})=>{
+ await page.goto(url+'#/iqc/workbench')
  await button('历史报告查询').click()
  const search=page.getByLabel('搜索历史报告')
  await search.fill('IQC-DEMO-004')

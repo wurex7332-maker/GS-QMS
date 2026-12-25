@@ -17,7 +17,8 @@ import {calendarKey,readCalendar,startClock,clockText} from './iqcMetrics'
 import {leadKey,assign} from './lead'
 import {actorKey,applyAction,tasksFor,accounts,progress,isIqc,isException} from './disposition'
 import AppFrame from './AppFrame.vue'
-import {hrefFor, isQeView, routeView} from './quality/iqcMenus'
+import {hrefFor, isIncomingBoard, isQeView, rememberBoardSource, routeView} from './quality/iqcMenus'
+import {demoUser} from './qe/demoIdentity'
 
 const actor=ref('iqc')
 provide(actorKey,actor)
@@ -35,8 +36,6 @@ provide(complaintKey,{complaints,show:openComplaints,buyer:()=>buyerOpen.value=t
 const templateMode=ref('')
 const historyOpen=ref(false)
 const archiveSource=ref('')
-const navView=computed(()=>isQeView(board.value)?board.value:
-  (actor.value==='leader'?'lead:':isIqc(actor.value)?'staff:':'guest:')+(board.value||'ledger'))
 const initialFilters=()=>({range:'本月',dates:[],person:'all',taskPerson:'all',lotView:false,state:'',text:'',supplier:'',arrivalDates:[]})
 const filters=reactive(initialFilters())
 watch(actor,()=>{
@@ -76,11 +75,21 @@ const QualityBoard = defineAsyncComponent(()=>import('./quality/QualityBoard.vue
 const QeShell = defineAsyncComponent(()=>import('./qe/QeShell.vue'))
 function boardRoute() {
   const view=routeView(location.hash)
+  // 已切回普通 QE 时，旧的主管看板历史不能变成 IQC 办理入口。
+  if(isIncomingBoard(view) && history.state?.qeBoardSource && demoUser.value!=='品质主管'){
+    history.replaceState(null,'',hrefFor('desk'))
+    return '#/qe'
+  }
   // 兼容原看板首页书签，后退时不再经过中间页。
   if(location.hash==='#/boards') history.replaceState(history.state,'',hrefFor(view))
   return view
 }
 const board=ref(boardRoute())
+// 只在从主管菜单进入的来料看板保留 QE 来源。直接打开 IQC 入口仍沿用 IQC 演示账号。
+const fromSupervisor=ref(rememberBoardSource(board.value,history))
+const supervisor=computed(()=>demoUser.value==='品质主管' && (isQeView(board.value)||fromSupervisor.value))
+const navView=computed(()=>isQeView(board.value)||fromSupervisor.value?board.value:
+  (actor.value==='leader'?'lead:':isIqc(actor.value)?'staff:':'guest:')+(board.value||'ledger'))
 const qeShell=ref()
 const quality=ref()
 async function navigate(view){
@@ -99,7 +108,7 @@ async function navigate(view){
   else go(view)
 }
 function go(view){
-  const href=hrefFor(view)
+  const href=hrefFor(fromSupervisor.value && supervisor.value && view==='workbench'?'desk':view)
   if(href) location.hash=href.slice(1)
 }
 let deskScroll=null
@@ -120,6 +129,7 @@ async function syncRoute(){
   templateMode.value=''
   complaintOpen.value=false
   buyerOpen.value=false
+  fromSupervisor.value=rememberBoardSource(view,history,supervisor.value)
   board.value=view
   window.scrollTo(0,0)
   if(view==='workbench'&&deskScroll?.actor===actor.value){
@@ -135,8 +145,19 @@ async function syncRoute(){
     })
   }
 }
+// 通过历史列表跨步回到同址看板时，地址不变，只有 popstate 能通知来源变化。
+// 其余跳转仍交给 hashchange，避免重复执行离开确认。
+function syncSameBoard(event){
+  const source=event.state?.qeBoardSource
+  if(typeof source!=='boolean'||source===fromSupervisor.value)return
+  if(isIncomingBoard(board.value)&&routeView(location.hash)===board.value)syncRoute()
+}
+window.addEventListener('popstate',syncSameBoard)
 window.addEventListener('hashchange',syncRoute)
-onUnmounted(()=>window.removeEventListener('hashchange',syncRoute))
+onUnmounted(()=>{
+  window.removeEventListener('popstate',syncSameBoard)
+  window.removeEventListener('hashchange',syncRoute)
+})
 
 const snapshot=ref(null)
 const batches=computed(()=>snapshot.value?.rows??[])
@@ -323,7 +344,7 @@ async function reset() {
 
 <template>
   <ElConfigProvider :locale="zhCn">
-    <AppFrame :view="navView" :inert="saving" @select="navigate">
+    <AppFrame :view="navView" :supervisor="supervisor" :inert="saving" @select="navigate">
       <div v-if="batchProblem&&!isQeView(board)" class="batch-alert" role="alert">
         <span>{{batchProblem}} 已暂停批次写入。</span>
         <ElButton size="small" @click="reloadBatches">重新读取批次</ElButton>
@@ -334,7 +355,7 @@ async function reset() {
       </div>
       <KeepAlive>
         <QeShell ref="qeShell" v-if="isQeView(board)" :path="board"/>
-        <QualityBoard ref="quality" v-else-if="snapshot&&calendar&&board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
+        <QualityBoard ref="quality" :supervisor="supervisor" v-else-if="snapshot&&calendar&&board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
       </KeepAlive>
       <div v-if="snapshot&&(!templateFailure||active)&&(!board||board==='reports')" class="iqc-surface">
         <main class="container">

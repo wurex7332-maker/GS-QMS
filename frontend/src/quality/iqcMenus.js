@@ -22,7 +22,7 @@ const verify = { id:'verify', icon:Finished, title:'验证清单', href:'/#/qe/v
 const project = {
   code:'QE', title:'项目问题',
   pages:[
-    { id:'qe', icon:TrendCharts, title:'项目进度对比', href:'/#/qe/board' },
+    { id:'qe', icon:TrendCharts, title:'项目问题看板', href:'/#/qe/board' },
   ],
 }
 // 页内视图保留原书签和路由，共用一个左栏入口。
@@ -59,17 +59,35 @@ export function activeMenu(view) {
   return pageMenus.find(item => item.href === '/' + view)?.id || view
 }
 
-export function menusFor(view) {
-  if(!isQeView(view)){
-    const pages=[]
-    if(view.startsWith('lead:'))pages.push({id:'complaints',icon:Tickets,title:'客户投诉维护'})
-    if(!view.startsWith('guest:'))pages.push({id:'standards',icon:Document,title:'检验模板管理'})
-    const personal={...home,sections:[{pages:[{...workbench,title:'我的工作台'}]}]}
-    const managed=pages.length?{...iqc,sections:[...iqc.sections,{pages}]}:iqc
-    return [personal,managed,{...quality,sections:[{pages:[desk,...quality.sections[0].pages]}]},boards]
+export const isIncomingBoard = view => incoming.pages.some(page => page.id === view)
+
+// 同一地址可分别从 IQC 和主管菜单打开。每条历史记录首次进入时标明来源，
+// 普通 IQC 的 false 也是已记录的值，后退、前进和刷新都不重新推断。
+export function rememberBoardSource(view, history, viaSupervisor = false) {
+  if (!isIncomingBoard(view)) return false
+  const stored = history.state?.qeBoardSource
+  if (typeof stored === 'boolean') return stored
+  history.replaceState({...history.state, qeBoardSource:viaSupervisor}, '')
+  return viaSupervisor
+}
+
+export function menusFor(view, supervisor = false) {
+  // 独立主表示例保留原有的跨页跳转，主工程的工作台一键直达。
+  if (view === 'review') {
+    return [home, {...iqc, sections:[{pages:[ledger]}]},
+      {...quality, sections:[...quality.sections, {pages:[review]}]}, boards]
   }
-  const qeIqc = {...iqc,sections:[{pages:[ledger]}]}
-  if (view === 'review') return [home, qeIqc, {...quality, sections:[...quality.sections, {pages:[review]}]}, boards]
-  if (view.startsWith('#/qe')) return [home, qeIqc, {...quality, action:reset}, boards]
-  return isQeBoard(view)?[home,qeIqc,quality,boards]:menus
+  const qe = isQeView(view) || (supervisor && isIncomingBoard(view))
+  const target = qe ? desk : workbench
+  const personal = {...home, direct:target.id,
+    sections:[{pages:[{...target, title:'我的工作台'}]}]}
+  if (qe) {
+    const business = view.startsWith('#/qe') ? {...quality, action:reset} : quality
+    return [personal, business, supervisor ? boards : {...boards, sections:[project]}]
+  }
+  const tools = []
+  if (view.startsWith('lead:')) tools.push({id:'complaints',icon:Tickets,title:'客户投诉维护'})
+  if (!view.startsWith('guest:')) tools.unshift({id:'standards',icon:Document,title:'检验模板管理'})
+  const business = tools.length ? {...iqc, sections:[...iqc.sections, {pages:tools}]} : iqc
+  return [personal, business, {...boards, sections:[incoming]}]
 }

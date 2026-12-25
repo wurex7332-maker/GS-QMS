@@ -8,6 +8,7 @@ import 'element-plus/es/components/date-picker/style/css'
 import 'element-plus/es/components/checkbox/style/css'
 import {atStage,tally,ratio} from '../quality/projects'
 import {db,commit} from './store'
+import {demoUser as user,rememberDemoUser} from './demoIdentity'
 import {seed,roleOf,allowed,testers,engineers,copy,follow,fuzzyMatch,current,today,voidIssue,categories,issueNumber,matchesIssue} from './model'
 import {nextProjectCode,projectName,projectLabel,projectOptions,phasePlan,applyPlan} from './model'
 import LedgerGrid from './LedgerGrid.vue'
@@ -29,10 +30,8 @@ const props=defineProps({path:{type:String,required:true}})
 const trialLabel=import.meta.env.DEV&&location.port==='5176'?'QE 试改版':''
 const titlePrefix=trialLabel?trialLabel+' · ':''
 const people=[...testers,'品质主管',...engineers]
-const identityKey='gs-qms:qe-demo:identity'
-let initialUser
-try{initialUser=sessionStorage.getItem(identityKey)}catch{}
-const user=ref(people.includes(initialUser)?initialUser:'林悦'),view=ref('工作台'),code=ref('RX'),scope=ref(queues[0])
+if(!people.includes(user.value))user.value='林悦'
+const view=ref('工作台'),code=ref('RX'),scope=ref(queues[0])
 const visible=computed(()=>db.projects.filter(p=>roleOf(p,user.value)))
 const p=computed(()=>visible.value.find(x=>x.code===code.value)||visible.value[0])
 const access=computed(()=>p.value?allowed(p.value,user.value):{})
@@ -144,7 +143,7 @@ function changePage(path){
 }
 watch(user,()=>{
   trail.value=[];lastPath='';backState=null;clear()
-  try{sessionStorage.setItem(identityKey,user.value)}catch{}
+  rememberDemoUser(user.value)
   code.value=visible.value[0]?.code
   navigate('工作台')
 })

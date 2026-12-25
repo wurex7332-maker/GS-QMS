@@ -22,7 +22,8 @@ import './quality.css'
 const deskActor=inject(actorKey)
 import {monthRange,defaults as defaultWeights} from './performance'
 
-const props=defineProps({view:String,batches:Array})
+const props=defineProps({view:String,batches:Array,supervisor:Boolean})
+const boardUser=computed(()=>props.supervisor?'品质主管':accounts[deskActor.value])
 const emit=defineEmits(['go','inspect'])
 const rules=ref(false), request=ref(null)
 const defaults=()=>({ dates:[...period],item:0,point:0,ids:[0,1,2],main:0 })
@@ -181,7 +182,7 @@ function pick(k){
         <InspectionActor desk/>
       </div>
       <div v-else class="row"><ElButton v-if="view==='A'" :icon="Operation" @click="settings=true">评分设置</ElButton><span v-else class="mut cutoff">{{view==='D'?'配合样本截至 '+period[1]:'模拟数据 · 2026 年'}}</span><ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
-        <div class="identity"><div class="badge">{{accounts[deskActor].split(' · ').at(-1)[0]}}</div>{{accounts[deskActor]}}</div>
+        <div class="identity"><div class="badge">{{boardUser.split(' · ').at(-1)[0]}}</div>{{boardUser}}</div>
       </div>
     </div>
     <KeepAlive><IqcWorkbench v-if="view==='workbench'" :batches="batches" :weights="weights" :scope="overview" @go="go" @inspect="(batch,id)=>emit('inspect',batch,id)"/></KeepAlive>
