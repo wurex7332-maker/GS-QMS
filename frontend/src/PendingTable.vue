@@ -3,7 +3,7 @@ import {computed,inject,ref,watch,onUnmounted,onDeactivated} from 'vue'
 import {ElDatePicker,ElButton,ElTable,ElTableColumn,ElTag,ElRadioGroup,ElRadioButton,ElInput,ElSelect,ElOption} from 'element-plus'
 import {ElDialog} from './iqcDialog'
 import {Search,Tickets,Document,Switch} from '@element-plus/icons-vue'
-import {actorKey,isIqc,accounts,progress,isException} from './disposition'
+import {actorKey,isIqc,accounts,progress,isException,currentReport} from './disposition'
 import {teamKey,canWork,ownerOf,workMatches,statusOf,workTabs,pendingLabel,inspectionAction,last,summary,pointTitle,readingText} from './iqc'
 import {timing,byDeadline,inRange} from './iqcMetrics'
 import WorkLog from './WorkLog.vue'
@@ -50,7 +50,7 @@ function open(b,byNumber=false){
  if(colleague(b)){target.value=b;return}
  if(!iqc.value&&!last(b))return
  if(!byNumber&&iqc.value&&pendingLabel(b))return mark([b])
- const id=iqc.value&&!byNumber&&statusOf(b)==='待复检'?'@recheck':byNumber&&last(b)?last(b).id:''
+ const id=iqc.value&&!byNumber&&statusOf(b)==='待复检'?'@recheck':byNumber&&last(b)?currentReport(b).id:''
  emit('inspect',b,id)
 }
 async function accept(){
@@ -115,7 +115,7 @@ const responsible=b=>accounts[ownerOf(b)]?.split(' · ')[1]||'共同待检'
     <ElTableColumn :label="picking?'应贴标签':'检验 / 处置'" align="center" :min-width="compact?94:113">
      <template #default="{row}"><span v-if="row.draft">{{count(row)}}</span>
        <b v-else-if="pendingLabel(row)" class="success">{{pendingLabel(row).label}}</b>
-       <template v-else>{{last(row)?.decision||'—'}}<small v-if="isException(last(row))">{{progress(last(row)).status}}</small></template>
+       <template v-else>{{currentReport(row)?.decision||'—'}}<small v-if="isException(currentReport(row))">{{progress(currentReport(row)).status}}</small></template>
      </template>
     </ElTableColumn>
     <ElTableColumn label="来料日期" prop="date" width="120" sortable/>

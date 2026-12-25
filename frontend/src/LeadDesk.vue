@@ -4,7 +4,7 @@ import {ElAutocomplete,ElDatePicker,ElButton,ElSelect,ElOption,ElRadioButton,ElR
 import {ElDialog,mayDiscard} from './iqcDialog'
 import {ChatLineSquare,Tickets,Histogram,ArrowRight,Plus} from '@element-plus/icons-vue'
 import {leadKey,operators,buckets,bucket,taskMatches,shortName,statusText,waitText} from './lead'
-import {accounts} from './disposition'
+import {accounts,currentReport} from './disposition'
 import {ownerOf,last,canWork,teamKey,pendingLabel,statusOf,workMatches} from './iqc'
 import {sameBatch} from './iqcStorage'
 import {complaintKey} from './complaints'
@@ -78,7 +78,7 @@ async function confirm(){
 
 function enter(b){
  const own=canWork(b,'leader')
- emit('inspect',b,own&&b.draft?'':own&&statusOf(b)==='待复检'?'@recheck':last(b)?.id)
+ emit('inspect',b,own&&b.draft?'':own&&statusOf(b)==='待复检'?'@recheck':currentReport(b)?.id)
 }
 </script>
 <template>
@@ -120,7 +120,7 @@ function enter(b){
     </div>
     <ElTable :data="tasks" size="small" ref="taskTable" row-key="id" @selection-change="picked=$event" :max-height="420" empty-text="当前条件下无匹配批次，请调整筛选">
      <ElTableColumn v-if="filters.state==='待贴标'" type="selection" width="40" :selectable="b=>canWork(b,'leader')&&!!pendingLabel(b)"/>
-     <ElTableColumn label="批次号" prop="id" min-width="144" fixed sortable><template #default="{row}"><ElButton v-if="last(row)" text size="small" class="lot-button" @click="emit('inspect',row,last(row).id)">{{row.id}}</ElButton><b v-else>{{row.id}}</b></template></ElTableColumn>
+     <ElTableColumn label="批次号" prop="id" min-width="144" fixed sortable><template #default="{row}"><ElButton v-if="last(row)" text size="small" class="lot-button" @click="emit('inspect',row,currentReport(row).id)">{{row.id}}</ElButton><b v-else>{{row.id}}</b></template></ElTableColumn>
      <ElTableColumn label="料号" prop="code" min-width="124" sortable/>
      <ElTableColumn label="品名" prop="name" min-width="86" sortable/>
      <ElTableColumn label="供应商" prop="supplier" min-width="118" sortable/>

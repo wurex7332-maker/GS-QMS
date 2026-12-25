@@ -1,4 +1,4 @@
-import {accounts,isIqc,applyAction,isException,progress} from './disposition.js'
+import {accounts,isIqc,applyAction,isException,progress,currentReport} from './disposition.js'
 import {readingMode,gaugeReading,modes} from './iqcReading.js'
 import {classifyPoint} from './matchPoints.mjs'
 import {newSorting,sortingSummary} from './iqcSorting.js'
@@ -27,15 +27,15 @@ export const pending = '待工程判定'
 export const last = batch => batch.records.at(-1)
 // 同一批只从最近一次有效处置派生复检，草稿和历史轮次不重复派单。
 export function recheckCause(batch){
-  const state=progress(last(batch))
+  const state=progress(currentReport(batch))
   return state.marked&&['加工','挑选'].includes(state.result)?state.result:''
 }
 // 只有当前有效结果对应的最终贴标才完成本批，加工、挑选贴标仅触发复检。
 export function inspectionClosed(batch){
-  return progress(last(batch)).marked&&!recheckCause(batch)
+  return progress(currentReport(batch)).marked&&!recheckCause(batch)
 }
 export function canRevokeRecheck(batch,actor){
-  const previous=last(batch),draft=batch.draft?.record
+  const previous=currentReport(batch),draft=batch.draft?.record
   return !!(isIqc(actor)&&batch.owner===actor&&previous?.decision==='合格'&&
     !progress(previous).marked&&!recheckCause(batch)&&draft?.recheck&&
     !draft.recheck.cause&&draft.recheck.from===previous.id&&
@@ -49,15 +49,61 @@ export function stageRevoke(batches,id,expected,actor,time){
   if(!expected||JSON.stringify(batch.draft)!==JSON.stringify(expected))
     throw Error('草稿已变化，请重新核对')
   const {draft,...rest}=batch
-  const source=last(batch).id
+  const source=currentReport(batch).id
   const event={actor,time,type:'撤销自选复检',detail:source+' · 草稿保存于 '+draft.savedAt+' · 恢复待贴合格标'}
   const next={...rest,activity:[...(batch.activity||[]),event],
     revokedRechecks:[...(batch.revokedRechecks||[]),{source,actor,time,draft:clone(draft)}]}
   if(pendingLabel(next)?.label!=='合格标')throw Error('原待贴标任务已变化，请重新核对')
   return batches.map(b=>b===batch?next:b)
 }
+export function stageDisposition(batch,reportId,actor,input,time){
+  const index=batch.records.findIndex(r=>r.id===reportId)
+  if(index<0||input.type==='label')throw Error('请核对处置报告与操作')
+  const current=currentReport(batch)
+  if((reportId!==current?.id&&actor!=='manager')||(isIqc(actor)&&!canWork(batch,actor))){
+    throw Error('请核对当前有效报告与经办人')
+  }
+  const records=batch.records.slice()
+  records[index]=applyAction(records[index],actor,input,time)
+  const next={...batch,records}
+  const decision=records[index].actions.at(-1)
+  return decision.review&&decision.effective?applyReview(next,reportId,decision):next
+}
+
+function applyReview(batch,reportId,decision){
+  const next={...batch,currentReportId:reportId}
+  const {actor,time}=decision
+  if(batch.draft){
+    const {draft}=batch
+    const source=draft.record.recheck?.from||last(batch).id
+    const detail=source+' · 草稿保存于 '+draft.savedAt+' · '+reportId+' 改判为'+decision.effective
+    next.activity=[...(batch.activity||[]),{actor,time,type:'改判终止复检',detail}]
+    next.revokedRechecks=[...(batch.revokedRechecks||[]),{
+      source,actor,time,draft:clone(draft),reason:'改判',reportId,decisionId:decision.id
+    }]
+    delete next.draft
+  }
+  return next
+}
+// 旧版未记录跨轮改判的来源。仅在复检明确关联的决定已被经理批准替换时恢复，
+// 不按时间猜测先后，不在读取时写回本机。
+export function recoverReview(batch){
+  if(batch.currentReportId)return batch
+  let link=(batch.draft?.record||last(batch))?.recheck
+  for(let i=batch.records.length-1;link&&i>=0;i--){
+    const source=batch.records[i]
+    if(source.id!==link.from)continue
+    const {decision}=progress(source)
+    if(decision?.type==='approve'&&link.decisionId!=null){
+      return decision.id!==link.decisionId?applyReview(batch,source.id,decision):batch
+    }
+    link=source.recheck
+  }
+  return batch
+}
+
 export function pendingLabel(batch){
-  const record=last(batch)
+  const record=currentReport(batch)
   if(!record||batch.draft)return null
   const {label,marked,decision}=progress(record)
   if(!label||marked)return null
@@ -75,14 +121,16 @@ export function stageLabels(batches,targets,actor,time,note=''){
     if(!current||['reportId','decisionId','label'].some(k=>current[k]!==selected[k]))
       throw Error('待贴标状态已变化，请重新核对批次')
     pending.delete(batch.id)
-    const record=applyAction(last(batch),actor,{type:'label',note},time)
-    return {...batch,records:[...batch.records.slice(0,-1),record]}
+    const records=batch.records.slice()
+    const index=records.findIndex(r=>r.id===current.reportId)
+    records[index]=applyAction(records[index],actor,{type:'label',note},time)
+    return {...batch,records}
   })
   if(pending.size)throw Error('未找到所选批次，请重新核对')
   return next
 }
 export function statusOf(batch){
-  const r=last(batch)
+  const r=currentReport(batch)
   if(inspectionClosed(batch))return '已贴标'
   if(batch.draft)return '草稿'
   if(!r)return '未检'
@@ -95,13 +143,13 @@ export function statusOf(batch){
 }
 export const finalOf = report => report?.engineering?.result || report?.decision
 export const tone = value => ({ 合格: 'success', 不合格: 'danger', 未检: 'info', 草稿: 'warning', 待复检:'warning', [pending]: 'warning' })[value] || 'primary'
-export const inspectionAction = batch => inspectionClosed(batch)?'查看记录':batch.draft ? '继续检验' : recheckCause(batch)?'开始复检': !last(batch) ? '开始检验' : isException(last(batch))?'查看处置':'查看记录'
+export const inspectionAction = batch => inspectionClosed(batch)?'查看记录':batch.draft ? '继续检验' : recheckCause(batch)?'开始复检': !last(batch) ? '开始检验' : isException(currentReport(batch))?'查看处置':'查看记录'
 export const inspectionTabs = ['全部','未检','草稿','待处置','待签核','采购复核中','待贴标','待复检','已贴标','已检']
 export const workTabs=inspectionTabs.filter(t=>!['已贴标','已检'].includes(t))
 export function workMatches(batch,tab){
   const status=statusOf(batch)
   if(!workTabs.includes(status))return false
-  if(tab==='采购复核中')return !batch.draft&&!!progress(last(batch)).application
+  if(tab==='采购复核中')return !batch.draft&&!!progress(currentReport(batch)).application
   return tab==='全部'||tab===status
 }
 export const labelOf = i => i ? '复检 ' + i : '初检'
@@ -154,6 +202,7 @@ export function stageInspection(batches,active,record,asDraft,actor='iqc'){
   }
   if(inspectionClosed(batch))throw Error('本批检验已完成，仅可查阅')
   if(!canWork(batch,actor))throw Error('请先接手该批次')
+  checkRecheckSource(batch,record)
   if(!batch.records.length&&!batch.draft&&active.templateVersion!=null){
     batch.templateVersion=active.templateVersion
     batch.standardPoints=clone(active.standardPoints)
@@ -183,6 +232,7 @@ export function stageInspection(batches,active,record,asDraft,actor='iqc'){
     batch.draft={record:clone(record),savedAt:stamp(),revision:crypto.randomUUID()}
   }else{
     batch.records.push(clone(record))
+    delete batch.currentReportId
     delete batch.draft
   }
   return next
@@ -272,12 +322,22 @@ export function submissionIssue(batch,record){
     return {field:'note',message:'尺寸超差判合格，必须填写原因'}
   return null
 }
+function checkRecheckSource(batch,record){
+  const source=currentReport(batch)
+  const link=record.recheck
+  if(!source)return
+  // 决定编号仅在一份报告内唯一，保存草稿和正式提交都要核对来源。
+  if((link?.from&&link.from!==source.id)||link?.decisionId!==progress(source).decision?.id||
+    (link?.cause||'')!==recheckCause(batch)){
+    throw Error('上轮处置已变更，请重新核对')
+  }
+}
 export function prepareSubmission(batch,draft,time,actor){
   if(inspectionClosed(batch))throw Error('本批检验已完成，仅可查阅')
   const record=clone(draft)
   if(record.id!==batch.id+'-'+(batch.records.length+1))throw Error('检验记录已更新，请核对当前批次')
   if(!canWork(batch,actor))throw Error('请使用本批经办人的 IQC 账号提交')
-  if(record.recheck&&record.recheck.decisionId!==progress(last(batch)).decision?.id)throw Error('上轮处置已变更，请重新核对')
+  checkRecheckSource(batch,record)
   const issue=submissionIssue(batch,record)
   if(issue)throw Error('请补全检验记录 · '+issue.message)
   if(record.visual?.special){
@@ -292,7 +352,7 @@ export function prepareSubmission(batch,draft,time,actor){
   return applyAction(record,actor,{type:plan.type,result:plan.result,note:plan.note},time)
 }
 export function createReport(batch) {
-  const prev = last(batch)
+  const prev = currentReport(batch)
   const cause=recheckCause(batch)
   const appendOnly=!!prev
   const points=prev?[]:clone(batch.seed??[])

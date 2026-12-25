@@ -4,6 +4,7 @@ import {ElButton,ElInput,ElTable,ElTableColumn,ElRadioGroup,ElRadioButton,ElSele
 import {ArrowLeft,Search} from '@element-plus/icons-vue'
 import {last,statusOf,tone,workMatches,inspectionClosed} from './iqc'
 
+import {effectiveResult} from './disposition'
 import Report from './Report.vue'
 const props=defineProps({batches:Array,context:Object})
 const emit=defineEmits(['detail','desk'])
@@ -33,8 +34,7 @@ function back(){
 }
 const rows=computed(()=>props.batches.filter(b=>b.records.length&&(!props.context||b.code===props.context.code&&b.id!==props.context.id)).map(batch=>{
  const r=last(batch),first=batch.records[0]
- const decisions=batch.records.flatMap(r=>r.actions||[]).filter(e=>e.effective)
- const effective=decisions.at(-1)?.effective||''
+ const effective=effectiveResult(batch)
  const signed=batch.records.flatMap(r=>{
    const events=r.actions||[]
    const dual=events.some(e=>e.type==='sign'&&e.effective==='特采')

@@ -1,6 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {demoBatches,last,stageInspection,createReport,pendingLabel,stageLabels,statusOf,inspectionClosed,workMatches,workTabs} from '../src/iqc.js'
+import {readBatchSnapshot} from '../src/iqcStorage.js'
+import {batchConclusion} from '../src/iqcRounds.js'
+import {demoBatches,last,prepareSubmission,stageDisposition,stageInspection,createReport,pendingLabel,stageLabels,statusOf,inspectionClosed,workMatches,workTabs} from '../src/iqc.js'
 import {accounts,applyAction,progress,tasksFor} from '../src/disposition.js'
 import {statistics,dateRange} from '../src/iqcMetrics.js'
 import {bucket,taskMatches} from '../src/lead.js'
@@ -91,6 +93,92 @@ test('加工或挑选贴标后待复检，复检合格再贴合格标',()=>{
 })
 
 const completions=b=>statistics([b],[],dateRange('全部')).closed
+
+const review=(batch,type,result)=>stageDisposition(batch,batch.records[0].id,'manager',{type,result},time)
+
+for(const cause of ['加工','挑选']){
+  test('IQC-T17 '+cause+'跨轮改判废止旧贴标资格，驳回保持原完成状态',()=>{
+    const [waiting]=confirm([act(self(cause),'buyer','apply')])
+    const [passed]=stageInspection([waiting],waiting,{...createReport(waiting),decision:'合格',time},false)
+    const target=pendingLabel(passed)
+    const [done]=confirm([passed])
+    assert.equal(inspectionClosed(review(done,'reject')),true)
+    for(const b of [passed,done]){
+      const changed=review(b,'approve','退货')
+      assert.equal(statusOf(changed),'待贴标')
+      assert.equal(completions(changed).length,0)
+      assert.equal(bucket(changed),'待贴标')
+      assert.deepEqual(tasksFor([changed],'iqc').map(t=>t.task),['贴标 · 不合格标'])
+      assert.throws(()=>stageLabels([changed],[target],'iqc',time))
+      assert.deepEqual(changed.records[1],b.records[1])
+      assert.equal(pendingLabel(changed).reportId,b.records[0].id)
+      const [final]=stageLabels([changed],[pendingLabel(changed)],'iqc','2026-12-24 15:10:00')
+      assert.deepEqual(completions(final).map(x=>[x.r.id,x.time]),[[b.records[0].id,'2026-12-24 15:10:00']])
+      assert.deepEqual(final.records[1],b.records[1])
+    }
+  })
+
+  test('IQC-T17 '+cause+'改判归档原草稿，禁止旧草稿恢复或提交，驳回保留在办草稿',()=>{
+    const [waiting]=confirm([act(self(cause),'buyer','apply')])
+    const old={...createReport(waiting),note:'保留测量输入'}
+    const [saved]=stageInspection([waiting],waiting,old,true)
+    assert.deepEqual(review(saved,'reject').draft,saved.draft)
+    assert.throws(()=>stageDisposition(saved,saved.records[0].id,'iqc',{type:'approve',result:'退货'},time))
+    const changed=review(saved,'approve','退货')
+    assert.equal(changed.draft,undefined)
+    const snapshot=changed.revokedRechecks.at(-1)
+    assert.deepEqual(snapshot.draft,saved.draft)
+    assert.deepEqual([snapshot.actor,snapshot.source,snapshot.time],['manager',waiting.records[0].id,time])
+    assert.equal(pendingLabel(changed).label,'不合格标')
+    for(const draft of [true,false])assert.throws(()=>stageInspection([changed],saved,old,draft),/处置已变更/)
+    assert.throws(()=>prepareSubmission(changed,old,time,'iqc'),/处置已变更/)
+    assert.equal(completions(confirm([changed])[0]).length,1)
+  })
+}
+
+test('IQC-T17 读取旧版改判批次不回写，拒绝失效操作和损坏的报告引用',()=>{
+  const [waiting]=confirm([act(self('加工'),'buyer','apply')])
+  const r={...createReport(waiting),decision:'合格',time}
+  const [draft]=stageInspection([waiting],waiting,r,true)
+  const [done]=confirm(stageInspection([waiting],waiting,r,false))
+  for(const b of [draft,done]){
+    const legacy=structuredClone(b)
+    legacy.records[0]=applyAction(legacy.records[0],'manager',{type:'approve',result:'退货'},time)
+    const raw=JSON.stringify([legacy])
+    const [loaded]=readBatchSnapshot({getItem:()=>raw}).rows
+    assert.equal(statusOf(loaded),'待贴标')
+    assert.equal(pendingLabel(loaded).label,'不合格标')
+    if(b.draft)assert.deepEqual(loaded.revokedRechecks[0].draft,b.draft)
+    const [saved]=confirm([loaded])
+    const [reloaded]=readBatchSnapshot({getItem:()=>JSON.stringify([saved])}).rows
+    assert.deepEqual(reloaded,saved)
+    assert.equal(completions(reloaded).length,1)
+  }
+  const [failed]=stageInspection([waiting],waiting,{...r,decision:'不合格'},false)
+  const changed=review(failed,'approve','退货')
+  assert.throws(()=>stageDisposition(changed,r.id,'iqc',{type:'self',result:'加工'},time))
+  assert.throws(()=>stageDisposition(changed,r.id,'buyer',{type:'apply',note:'旧报告'},time))
+  assert.throws(()=>readBatchSnapshot({getItem:()=>JSON.stringify([{...changed,currentReportId:'丢失'}])}),/格式错误/)
+})
+
+test('IQC-T17 改判再次要求挑选时，按新决定复检并追加，保留中间轮次',()=>{
+  const [waiting]=confirm([act(self('加工'),'buyer','apply')])
+  const [failed]=stageInspection([waiting],waiting,{...createReport(waiting),decision:'不合格',time},false)
+  const [done]=confirm([act(failed,'iqc','self','退货')])
+  const changed=review(done,'approve','挑选')
+  assert.equal(batchConclusion(changed).result,'挑选')
+  const [again]=confirm([changed])
+  assert.equal(statusOf(again),'待复检')
+  const next=createReport(again)
+  assert.equal(next.recheck.from,waiting.records[0].id)
+  assert.equal(next.recheck.cause,'挑选')
+  const [passed]=stageInspection([again],again,{...next,decision:'合格',time},false)
+  assert.equal(passed.records.length,3)
+  assert.deepEqual(passed.records[1],done.records[1])
+  assert.equal(batchConclusion(passed).result,'挑选')
+  assert.equal(pendingLabel(passed).label,'合格标')
+  assert.equal(completions(confirm([passed])[0]).length,1)
+})
 
 for(const cause of ['加工','挑选']){
   test('IQC-T17 '+cause+'贴标及复检提交均不完成，只有最终贴标计一次',()=>{

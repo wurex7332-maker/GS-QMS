@@ -1,5 +1,5 @@
-import {accounts,isIqc,progress} from './disposition.js'
-import {ownerOf,workMatches,last,inspectionClosed} from './iqc.js'
+import {accounts,isIqc,progress,currentReport} from './disposition.js'
+import {ownerOf,workMatches,inspectionClosed} from './iqc.js'
 import {operators} from './lead.js'
 
 export const calendarKey='gs-qms.iqc.demo.workdays.v1'
@@ -99,7 +99,7 @@ export function statistics(batches,cases,dates,person='all',now=Date.now()){
   if(inRange(b.date,dates)&&mine(owner))m.arrival.push(entry)
   if(inRange(b.createdAt,dates)&&mine(b.createdBy))m.started.push({...entry,person:b.createdBy})
   if(workMatches(b,'全部')&&mine(owner)){
-    m.pending.push({...entry,r:last(b)})
+    m.pending.push({...entry,r:currentReport(b)})
     if(clock.kind==='soon'||clock.kind==='overdue')m[clock.kind].push(entry)
   }
   const who=first?inspectorId(first):owner
@@ -129,7 +129,7 @@ export function statistics(batches,cases,dates,person='all',now=Date.now()){
     if(linked.some(c=>!c.assessment||c.assessment==='待确认'))m.review.push(row)
   }
   if(inspectionClosed(b)){
-    const r=last(b),flow=progress(r)
+    const r=currentReport(b),flow=progress(r)
     const label=flow.history.findLast(e=>e.type==='label'&&e.decisionId===(flow.decision?.id??r.id))
     if(label&&mine(label.actor)&&inRange(label.time,dates))m.closed.push({b,r,person:label.actor,time:label.time,clock})
   }

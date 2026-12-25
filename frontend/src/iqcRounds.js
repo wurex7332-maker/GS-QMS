@@ -1,5 +1,5 @@
 import {clone} from './iqc.js'
-import {progress} from './disposition.js'
+import {progress,currentReport,effectiveResult} from './disposition.js'
 
 // 以本批检验点 ID 分组。同名或同图纸点号可以是不同测量项目。
 export function groupedPoints(records){
@@ -30,8 +30,8 @@ export function fullRows(history,current){
 }
 export function batchConclusion(batch){
   const first=batch.records[0],latest=batch.records.at(-1)
-  const flow=progress(latest)
-  const result=batch.records.flatMap(r=>r.actions||[]).findLast(e=>e.effective)?.effective
+  const flow=progress(currentReport(batch))
+  const result=effectiveResult(batch)
   return {first:first?.decision,latest:latest?.decision,result:result||'—',
     label:flow.label?(flow.marked?'已贴':flow.label.startsWith('待')?'待贴标 · ':'待贴')+flow.label:'尚无生效标签',
     pending:batch.records.some(r=>progress(r).application)}

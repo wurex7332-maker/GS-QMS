@@ -1,5 +1,5 @@
-import {accounts,isIqc,progress} from './disposition.js'
-import {auditTrail,ownerOf,statusOf,workMatches,last,summary} from './iqc.js'
+import {accounts,isIqc,progress,currentReport} from './disposition.js'
+import {auditTrail,ownerOf,statusOf,workMatches,summary} from './iqc.js'
 export const leadKey=Symbol('iqc-lead')
 export const operators=Object.keys(accounts).filter(isIqc)
 export const buckets=['已完成','检验中','处置中','待复检','待贴标']
@@ -26,12 +26,12 @@ export function taskMatches(batch,state){
  return stage===state||statusOf(batch)===state
 }
 export function statusText(b){
- if(bucket(b)==='已完成')return '已完成 · '+(progress(last(b)).label||last(b)?.decision||'已检')
+ if(bucket(b)==='已完成')return '已完成 · '+(progress(currentReport(b)).label||currentReport(b)?.decision||'已检')
  if(b.draft){
    const s=summary(b.draft.record.points)
    return b.draft.record.type+'草稿 · '+(s.count-s.missing)+' / '+s.count
  }
- const s=progress(last(b))
+ const s=progress(currentReport(b))
  const status=statusOf(b)
  if(status==='待复检')return s.result+'后复检'
  if(status==='待贴标')return s.label
