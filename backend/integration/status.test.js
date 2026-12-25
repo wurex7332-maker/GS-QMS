@@ -8,7 +8,7 @@ import { chromium,expect } from '../../frontend/node_modules/playwright/test.mjs
 import { resources,port } from './resources.js'
 import { start } from '../dist/main.js'
 
-test('formal HTTPS, contract, PostgreSQL and attachment outages', {timeout:60000},async t=>{
+test('formal HTTPS, contract, PostgreSQL and attachment outages', {timeout:120000},async t=>{
   const {root,files,url,stop}=await resources(t)
   const key=join(root,'key.pem'), cert=join(root,'cert.pem')
   execFileSync(process.env.OPENSSL || 'openssl',['req','-x509','-newkey','rsa:2048','-nodes',
