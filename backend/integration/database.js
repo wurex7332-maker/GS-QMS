@@ -20,7 +20,7 @@ export async function database(t){
   }
   await verifyAdmin(admin)
   const roles=new Map()
-  for(const role of ['qms_migrate','qms_run']){
+  for(const role of ['qms_migrate','qms_run','qms_audit_writer','qms_audit_reader']){
     const password=randomUUID()
     await admin.query("create role "+role+" login password '"+password+"'")
     roles.set(role,password)

@@ -2,6 +2,7 @@ import { hash,randomUUID } from 'node:crypto'
 import type { Client } from 'pg'
 import { z } from 'zod'
 import { transaction } from './data.ts'
+import { classification, record } from './audit.ts'
 
 const reference=z.strictObject({operation:z.string().regex(/^[a-z][a-z0-9_]{0,62}$/),
   key:z.string().regex(/^[0-9a-f-]{36}\.[0-9a-f-]{36}$/)})
@@ -12,6 +13,7 @@ type Action=z.infer<typeof action>
 type Ref=z.infer<typeof reference>
 type Receipt={state:'done'|'void',expired:boolean,digest:string,result:unknown,target:string|null}
 export type Context={
+  audit:Client,
   person:string,epoch:string,requestId:string,ttlSeconds:number,
   authorize:(client:Client,mode:Mode,operation:string,target:string|null)=>Promise<boolean>
 }
@@ -40,6 +42,21 @@ export function validateVersion(input:Action,row:{version:number,related:number,
 // The caller supplies authenticated identity and the external recovery generation.
 // Single-object fixture. Order: logical request, authorization, object version.
 export async function operate(db:Client,ctx:Context,mode:Mode,input:unknown){
+  if(db===ctx.audit) throw Error('需要独立审计连接')
+  await record(ctx.audit,ctx,mode,'started')
+  let response
+  try {
+    response=await execute(db,ctx,mode,input)
+  } catch(error) {
+    await record(ctx.audit,ctx,mode,classification(error))
+    throw error
+  }
+  // A logging failure after commit must not be reported as a business rollback.
+  await record(ctx.audit,ctx,mode,'success',response.state==='done'?response.factId:null)
+  return response
+}
+
+async function execute(db:Client,ctx:Context,mode:Mode,input:unknown){
   z.enum(['submit','lookup','void']).parse(mode)
   const person=z.uuid().parse(ctx.person).toLowerCase()
   const epoch=z.uuid().parse(ctx.epoch)
@@ -66,7 +83,7 @@ export async function operate(db:Client,ctx:Context,mode:Mode,input:unknown){
     }
     const state=decide(epoch,ref,row,digest)
     if(state==='done') return result.parse(row.result)
-    if(state==='void'||mode==='lookup') return {state}
+    if(state==='void'||mode==='lookup') return {state} as const
     if(!command){
       await client.query(`insert into operation_receipt(person,operation,request_key,state)
         values($1,$2,$3,'void')`,tuple)
@@ -79,8 +96,16 @@ export async function operate(db:Client,ctx:Context,mode:Mode,input:unknown){
     await client.query('update object_version set version=$2 where id=$1',[target,receipt.version])
     await client.query('insert into operation_fact(fact_id,target,version,value) values($1,$2,$3,$4)',
       [receipt.factId,target,receipt.version,command.value])
-    await client.query('insert into operation_event(event_id,request_id,fact_id,target,version) values($1,$2,$3,$4,$5)',
-      [randomUUID(),requestId,receipt.factId,target,receipt.version])
+    const tail=await client.query('select event_id,event_no from operation_event where target=$1 order by event_no desc limit 1',[target])
+    let previous=tail.rows[0]?.event_id??null
+    let sequence=tail.rows[0]?.event_no??0
+    for(const kind of ['fact','version']){
+      const eventId=randomUUID()
+      await client.query(`insert into operation_event(event_id,request_id,fact_id,target,version,kind,event_no,previous_id)
+        values($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [eventId,requestId,receipt.factId,target,receipt.version,kind,++sequence,previous])
+      previous=eventId
+    }
     await client.query(`insert into operation_receipt(person,operation,request_key,state,target,digest,result_ref,result,expires_at)
       values($1,$2,$3,'done',$4,$5,$6,$7,clock_timestamp()+make_interval(secs=>$8))`,
       [...tuple,target,digest,receipt.factId,receipt,ttl])
