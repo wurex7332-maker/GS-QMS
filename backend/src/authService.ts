@@ -75,15 +75,19 @@ export function authService(pool:Pool,audit:Pool,epoch:string):AuthProvider{
       const operation=cmd?.action??kind
       if(kind!=='login') await identify(ctx,info)
       await log(ctx,operation,info,'started')
+      let data
       try{
-        const data=await execute(kind,ctx,input,info,cmd)
-        await log(ctx,operation,info,'success')
-        return data
+        data=await execute(kind,ctx,input,info,cmd)
       }catch(error){
         const status=(error as {authStatus?:number}).authStatus
         await log(ctx,operation,info,status&&status<500?'denied':'fault')
         throw error
       }
+      // The transaction already committed, including its durable success marker.
+      // Never discard a newly issued credential or misclassify this as a rollback.
+      try{await log(ctx,operation,info,'success')}
+      catch{console.error('独立审计结果待核对',ctx.id)}
+      return data
     }
   }
 
@@ -109,40 +113,51 @@ export function authService(pool:Pool,audit:Pool,epoch:string):AuthProvider{
     const password=kind==='password'?authApi.password.input.parse(input).password:undefined
     const secret=password?await protect(password):undefined
     const db=await pool.connect()
+    async function apply(){
+      if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
+      // Serialize short administrative changes to avoid opposite-order peer locks.
+      if(cmd) await lockRequest(db,['auth','administration'])
+      // Login replaces the cookie's previous session. Wait for that session's
+      // admitted work; queued requests must read it again after this lock.
+      if(ctx.cookie) await lockRequest(db,['auth_session',digest(ctx.cookie)])
+      if(credentials){
+        const result=await login(db,ctx,epoch,credentials.phone,verified)
+        attempts.delete(credentials.phone)
+        info.actor=result.data.person
+        info.operator=result.data.account
+        return result
+      }
+      const actor=await current(db,ctx,epoch,kind)
+      if(kind==='session') return {data:actor}
+      if(kind==='logout'){
+        await db.query('delete from auth_session where digest=$1',[digest(ctx.cookie)])
+        return {data:{done:true},cookie:null}
+      }
+      if(kind==='password' && secret && password){
+        if(!actor.restricted) deny(403)
+        const old=(await db.query('select secret from auth_account where id=$1',[actor.account])).rows[0]
+        if(await matches(password,old.secret)) deny(400)
+        const changed=await db.query(`update auth_account set secret=$1,consumed=false,valid_until=null,
+          version=version+1 where id=$2 and consumed and valid_until>clock_timestamp()`,[secret,actor.account])
+        if(!changed.rowCount) deny(401)
+        await db.query('delete from auth_session where account=$1',[actor.account])
+        return {data:{done:true},cookie:null}
+      }
+      if(!actor.duty) deny(403)
+      if(kind==='accounts') return {data:await roster(db)}
+      if(!key) deny(400)
+      const data=await management(db,actor,ctx.id,key,kind==='cancel',cmd,issued)
+      if('account' in data) info.account=data.account
+      return {data:authApi[kind].output.parse(data)}
+    }
     try{
       return await transaction(db,async()=>{
-        if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
-        // Serialize short administrative changes to avoid opposite-order peer locks.
-        if(cmd) await lockRequest(db,['auth','administration'])
-        if(credentials){
-          const result=await login(db,ctx,epoch,credentials.phone,verified)
-          attempts.delete(credentials.phone)
-          info.actor=result.data.person
-          info.operator=result.data.account
-          return result
-        }
-        const actor=await current(db,ctx,epoch,kind)
-        if(kind==='session') return {data:actor}
-        if(kind==='logout'){
-          await db.query('delete from auth_session where digest=$1',[digest(ctx.cookie)])
-          return {data:{done:true},cookie:null}
-        }
-        if(kind==='password' && secret && password){
-          if(!actor.restricted) deny(403)
-          const old=(await db.query('select secret from auth_account where id=$1',[actor.account])).rows[0]
-          if(await matches(password,old.secret)) deny(400)
-          const changed=await db.query(`update auth_account set secret=$1,consumed=false,valid_until=null,
-            version=version+1 where id=$2 and consumed and valid_until>clock_timestamp()`,[secret,actor.account])
-          if(!changed.rowCount) deny(401)
-          await db.query('delete from auth_session where account=$1',[actor.account])
-          return {data:{done:true},cookie:null}
-        }
-        if(!actor.duty) deny(403)
-        if(kind==='accounts') return {data:await roster(db)}
-        if(!key) deny(400)
-        const data=await management(db,actor,ctx.id,key,kind==='cancel',cmd,issued)
-        if('account' in data) info.account=data.account
-        return {data:authApi[kind].output.parse(data)}
+        const result=await apply()
+        authApi[kind].output.parse(result.data)
+        if(key) await current(db,ctx,epoch,kind)
+        await db.query(`insert into auth_commit(request_id,actor,operator_account,operation)
+          values($1,$2,$3,$4)`,[ctx.id,info.actor,info.operator,cmd?.action??kind])
+        return result
       })
     }finally{db.release()}
   }

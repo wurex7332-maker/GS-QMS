@@ -24,6 +24,8 @@ export async function fixture(cleanups){
   for(const [i,id] of [a,b,user,quality,hr].entries()){
     await query("insert into directory_person values($1,'TEST',$2,$3,$4)",[id,'000'+i,'测试'+i,batch])
   }
+  await query("insert into directory_department values('TEST','测试组',null)")
+  await query("insert into directory_membership(org,person_id,path,original_name,batch_id) select org,person_id,'测试组',name,batch_id from directory_person")
   const peerPassword=randomUUID()
   const primary='10000000001',backup='10000000002',phone='10000000003'
   for(const [person,number,duty] of [[a,primary,'primary'],[b,backup,'backup']]){

@@ -1,13 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {service} from '../dist/service.js'
 import {fixture} from './authSession.js'
 import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
 
 test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{timeout:120000},async t=>{
   const cleanups=[]
   t.after(async()=>{for(const cleanup of cleanups) await cleanup()})
-  const {db,query,b,user,quality,hr,pw,peerPassword,epoch,primary,backup,phone,address,origin,app}=await fixture(cleanups)
+  const {db,query,a,b,user,quality,hr,pw,peerPassword,epoch,primary,backup,phone,address,origin,app}=await fixture(cleanups)
   async function call(path,payload,actor={},expected=200){
     const res=await app.inject({url:'/api/v1/auth/'+path,method:payload?'POST':'GET',payload,
       headers:{origin,host:'127.0.0.1:'+address,'x-qms-client':'web',...actor}})
@@ -38,7 +39,12 @@ test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{ti
   const manage=(action,version,fields,by=admin,status=200)=>call('manage',{...target,action,version,key:keyOf(),...fields},by,status)
   await manage('enable',1,approved,peer,403)
   await manage('enable',1,{...approved,cover:'absent'},peer)
+  await query("alter table auth_attempt add constraint fail_success check(outcome<>'success') not valid")
   const once=await login(phone,first.temporary)
+  await query('alter table auth_attempt drop constraint fail_success')
+  assert.equal((await query(`select count(*)::int as n from auth_commit c
+    where c.operation='login' and c.actor=$1 and not exists
+    (select 1 from auth_attempt a where a.request_id=c.request_id and a.outcome in ('fault','success'))`,[user])).rows[0].n,1)
   await login(phone,first.temporary,401)
   await call('accounts',{},once,403)
   const fresh=randomUUID()
@@ -52,13 +58,13 @@ test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{ti
   await manage('changePhone',3,{basis:'callback',phone:next})
   for(const h of old) await call('session',undefined,h,401)
   await login(phone,fresh,401)
-  const before=await login(next,fresh)
+  const before=await login(next,fresh),second=await login(next,fresh)
   await query("alter table auth_change add constraint auth_fault check(false) not valid")
   await manage('disable',4,{basis:'departure',confirmedBy:hr,effectiveAt:approved.effectiveAt},admin,500)
   assert.equal((await call('session',undefined,before)).person,user)
   await query('alter table auth_change drop constraint auth_fault')
   const reset=await manage('reset',4,{basis:'inPerson'})
-  await call('session',undefined,before,401)
+  for(const cookie of [before,second]) await call('session',undefined,cookie,401)
   await login(next,fresh,401)
   await query("update auth_account set valid_until=now()-interval '1 hour' where person=$1",[user])
   await login(next,reset.temporary,401)
@@ -81,6 +87,8 @@ test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{ti
     await call('receipt',{key:create.key},h,401)
     await call('manage',create,h,401)
   }
+  await reimport(db,b,epoch,a)
+  assert.deepEqual((await query('select enabled,duty from auth_account where person=$1',[b])).rows,[{enabled:false,duty:null}])
   await login(backup,peerPassword,401)
   await call('manage',{...stop,action:'reset',version:2,key:keyOf(),basis:'callback'},admin)
   await login(backup,peerPassword,401)
@@ -96,7 +104,8 @@ test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{ti
     assert.ok(!JSON.stringify([audit,events]).includes(sensitive))
   const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
   cleanups.unshift(()=>browser.close())
-  const p=await browser.newPage({ignoreHTTPSErrors:true})
+  const context=await browser.newContext({ignoreHTTPSErrors:true})
+  const p=await context.newPage()
   p.setDefaultTimeout(10000)
   await p.goto(origin+'/#/auth')
   if(process.env.AUTH_CAPTURE) await p.screenshot({path:'tmp/login.png'})
@@ -122,7 +131,12 @@ test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{ti
   await click('确认启用')
   await expect(row2).toContainText('已启用')
   await p.reload()
+  const sibling=await context.newPage()
+  await sibling.goto(origin+'/#/auth')
+  await expect(sibling.getByText('组织人员',{exact:true})).toBeVisible()
   await p.getByRole('button',{name:'退出登录'}).click()
+  await expect(sibling.getByPlaceholder('请输入手机号')).toBeVisible()
+  await expect(sibling.getByText('测试2',{exact:true})).toHaveCount(0)
   await expect(p.getByPlaceholder('请输入手机号')).toHaveValue('')
   await expect(p.getByText('测试2',{exact:true})).toHaveCount(0)
   await p.getByPlaceholder('请输入手机号').fill(next)
@@ -138,4 +152,67 @@ test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{ti
   await click('登录')
   await expect(p.getByText('当前账号没有账号管理权限。')).toBeVisible()
   await expect(p.getByText('测试3',{exact:true})).toHaveCount(0)
+})
+
+async function reimport(db,person,epoch,admin){
+  const audit=await db.connect(db.target,'qms_audit_writer')
+  const directory=service(async()=>{},undefined,{
+    acquire:async()=>({db:db.run,audit,release(){}}),
+    identify:()=>({person:admin,epoch}),authorize:async()=>true
+  })
+  try{
+    const rows=[{org:'TEST',external:'0001',name:'测试1',path:'测试组'},
+      {org:'TEST',external:'0009',name:'测试9',path:'测试组'}]
+    const submit=async(path,payload)=>(await directory.inject({
+      url:'/api/v1/directory/imports/'+path,method:'POST',payload})).json()
+    const preview=await submit('preview',{rows})
+    assert.equal(preview.rows[0].status,'duplicate')
+    const result=await submit('confirm',{operation:'directory_import',key:epoch+'.'+randomUUID(),
+      previewId:preview.previewId,rows,lines:[3]})
+    assert.equal(result.added,1)
+    assert.equal((await db.run.query("select person_id from directory_person where external_id='0001'")).rows[0].person_id,person)
+  }finally{await directory.close()}
+}
+
+test('AUTH-02 replacing a browser session is serialized with delayed account writes',{timeout:60000},async t=>{
+  const cleanups=[]
+  t.after(async()=>{for(const cleanup of cleanups) await cleanup()})
+  const {db,query,a,user,quality,pw,peerPassword,epoch,primary,backup,phone,address,origin,app}=await fixture(cleanups)
+  const post=(path,payload,headers={})=>app.inject({method:'POST',url:'/api/v1/auth/'+path,payload,
+    headers:{origin,host:'127.0.0.1:'+address,'x-qms-client':'web',...headers}})
+  const admin=async()=>{
+    const res=await post('login',{phone:primary,password:pw})
+    return {cookie:res.headers['set-cookie'].split(';')[0],'x-qms-csrf':res.json().csrf}
+  }
+  const first=await admin()
+  const create=await post('manage',{person:user,account:null,action:'create',version:0,
+    key:epoch+'.'+randomUUID(),phone,basis:'quality',confirmedBy:quality,effectiveAt:new Date().toISOString()},first)
+  const action={person:user,account:create.json().account,action:'changePhone',version:1,
+    key:epoch+'.'+randomUUID(),basis:'callback',phone:'10000000007'}
+  const waiting=async type=>(await db.admin.query("select count(*)::int as n from pg_locks where locktype=$1 and not granted",[type])).rows[0].n>0
+  const switchToBackup=h=>post('login',{phone:backup,password:peerPassword},h)
+  await query('begin')
+  await query('select id from auth_account where person=$1 for update',[user])
+  const work=post('manage',action,first)
+  let switched,finished=false
+  try{
+    await expect.poll(()=>waiting('transactionid')).toBe(true)
+    switched=switchToBackup(first).then(r=>{finished=true;return r})
+    await expect.poll(async()=>finished||await waiting('advisory')).toBe(true)
+    assert.equal(finished,false,'switch must wait for the original operation')
+  }finally{await query('rollback')}
+  assert.equal((await work).statusCode,200)
+  assert.equal((await switched).statusCode,200)
+  assert.equal((await post('manage',action,first)).statusCode,401)
+  const later=await admin()
+  const queued={...action,key:epoch+'.'+randomUUID(),phone,version:2}
+  await query('begin')
+  await query('select pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([a,'account',queued.key])])
+  const slow=post('manage',queued,later)
+  try{
+    await expect.poll(()=>waiting('advisory')).toBe(true)
+    assert.equal((await switchToBackup(later)).statusCode,200)
+  }finally{await query('rollback')}
+  assert.equal((await slow).statusCode,401)
+  assert.equal((await query('select version from auth_account where person=$1',[user])).rows[0].version,2)
 })
