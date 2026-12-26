@@ -24,6 +24,10 @@ export async function prepare(t){
     {keys:['supplier:B'],relations:{[other]:{qe:['linked']}}})
   await object({progress:'测试项目 A · 进行中'},{area:'projects',keys:['project:A'],
     relations:{[user]:{qe:['own']},[other]:{qe:['own']}}})
+  if(process.env.STAT_PAGES==='1'){
+    for(let i=0;i<20;i++)await object({progress:'分页样例 '+String(i+1).padStart(2,'0'),result:'合格'},
+      {relations:{[user]:{iqc:['own']}}})
+  }
   return {...x,qePhone,qe}
 }
 

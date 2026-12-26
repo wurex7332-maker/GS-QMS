@@ -28,6 +28,20 @@ export function segment<T>(rows:T[],page:number,size:number){
   return rows.slice(offset,offset+size)
 }
 
+// Read just the requested interval of a row-major pair set, retaining duplicates.
+export function differencePage(left:number[],right:number[],page:number,size:number){
+  const total=left.length*right.length,start=(page-1)*size
+  if(![page,size,total,start].every(Number.isSafeInteger)||page<1||size<1||
+    (page!==1&&start>=total)) deny(409)
+  const result:number[]=[]
+  for(let i=start;i<Math.min(total,start+size);i++){
+    const a=left[Math.floor(i/right.length)],b=right[i%right.length]
+    if(![a,b,a-b].every(Number.isSafeInteger))deny(400)
+    result.push(a-b)
+  }
+  return result
+}
+
 // R06: frequencies per bounded block; counts only, never construct the Cartesian product.
 export function frequencyTotals(left:number[],right:number[],block:number){
   if(!Number.isSafeInteger(block)||block<1||!Number.isSafeInteger(left.length*right.length)||
