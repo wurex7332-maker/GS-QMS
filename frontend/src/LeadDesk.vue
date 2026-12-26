@@ -1,5 +1,7 @@
 <script setup>
+import {loginKey} from './auth/business'
 import {computed,ref,inject,watch,onUnmounted} from 'vue'
+const auth=inject(loginKey,null)
 import {ElAutocomplete,ElDatePicker,ElButton,ElSelect,ElOption,ElRadioButton,ElRadioGroup,ElTable,ElTableColumn,ElInput,ElTag,ElIcon} from 'element-plus'
 import {ElDialog,mayDiscard} from './iqcDialog'
 import {ChatLineSquare,Tickets,Histogram,ArrowRight,Plus} from '@element-plus/icons-vue'
@@ -86,7 +88,7 @@ function enter(b){
  <WorkMetrics :batches="batches">
   <ElButton @click="logs=true">转交履历</ElButton>
   <ElButton type="primary" :icon="Plus" @click="emit('start')">开始来料检验</ElButton>
-  <ElButton @click="emit('go','reports')">历史报告查询</ElButton>
+  <ElButton v-if="!auth||auth.binding.keys.has('reports')" @click="emit('go','reports')">历史报告查询</ElButton>
  </WorkMetrics>
  <div class="live-strip">
   <ElButton class="arrival" size="small" @click="openList('来料')">来料 {{rows.length}} 批 · {{filters.range}}</ElButton>
@@ -147,7 +149,7 @@ function enter(b){
   </div>
   <aside>
    <section class="card"><div class="bar"><h2>管理快捷入口</h2></div>
-    <ElButton v-for="[label,hint,icon,run] in shortcuts" :key="label" class="shortcut" text @click="run()"><ElIcon class="task-icon" :class="'task-'+icon.name" aria-hidden="true"><component :is="icon"/></ElIcon><span><b>{{label}}</b><small>{{hint}}</small></span><ElIcon><ArrowRight/></ElIcon></ElButton>
+    <ElButton v-for="[label,hint,icon,run] in (!auth||auth.binding.iqcBoard?shortcuts:shortcuts.slice(0,2))" :key="label" class="shortcut" text @click="run()"><ElIcon class="task-icon" :class="'task-'+icon.name" aria-hidden="true"><component :is="icon"/></ElIcon><span><b>{{label}}</b><small>{{hint}}</small></span><ElIcon><ArrowRight/></ElIcon></ElButton>
    </section>
    <section class="card"><div class="bar"><h2>管理提醒</h2></div>
     <div class="bar"><span>客诉待确认<small>等待核对检验归属</small></span><div class="spacer"/><ElButton size="small" @click="show('待确认')">{{awaiting.length}} 条待确认</ElButton></div>

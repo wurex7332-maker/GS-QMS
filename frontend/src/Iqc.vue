@@ -1,5 +1,7 @@
 <script setup>
-import { nextTick, reactive, computed, ref, watch, defineAsyncComponent, onUnmounted, provide } from 'vue'
+import { nextTick, reactive, computed, ref, watch, defineAsyncComponent, onUnmounted, provide, inject } from 'vue'
+import {relatedBatch} from './auth/grants'
+import {loginKey} from './auth/business'
 import {ElButton,ElConfigProvider,ElMessage,ElTag} from 'element-plus'
 import {ElDialog,ElMessageBox} from './iqcDialog'
 import { RefreshLeft, ArrowLeft } from '@element-plus/icons-vue'
@@ -20,7 +22,8 @@ import AppFrame from './AppFrame.vue'
 import {hrefFor, isIncomingBoard, isQeView, rememberBoardSource, routeView} from './quality/iqcMenus'
 import {demoUser} from './qe/demoIdentity'
 
-const actor=ref('iqc')
+const auth=inject(loginKey,null)
+const actor=ref(auth?auth.binding.actor:'iqc')
 provide(actorKey,actor)
 const complaints=ref(readComplaints())
 const complaintFilter=ref('')
@@ -74,9 +77,12 @@ import HistoryReports from './HistoryPanel.vue'
 const QualityBoard = defineAsyncComponent(()=>import('./quality/QualityBoard.vue'))
 const QeShell = defineAsyncComponent(()=>import('./qe/QeShell.vue'))
 function boardRoute() {
+  if(auth&&!auth.binding.allowed(location.hash)){
+    history.replaceState(null,'',auth.binding.hash)
+  }
   const view=routeView(location.hash)
   // 已切回普通 QE 时，旧的主管看板历史不能变成 IQC 办理入口。
-  if(isIncomingBoard(view) && history.state?.qeBoardSource && demoUser.value!=='品质主管'){
+  if(!auth&&isIncomingBoard(view) && history.state?.qeBoardSource && demoUser.value!=='品质主管'){
     history.replaceState(null,'',hrefFor('desk'))
     return '#/qe'
   }
@@ -93,6 +99,7 @@ const navView=computed(()=>isQeView(board.value)||fromSupervisor.value?board.val
 const qeShell=ref()
 const quality=ref()
 async function navigate(view){
+  if(auth&&!auth.binding.keys.has(view))return ElMessage.warning('当前账号未获此项授权')
   if(templateFailure.value&&['standards','complaints'].includes(view))return ElMessage.warning('请先恢复本机 IQC 数据')
   if(view==='complaints'&&actor.value==='leader'){openComplaints();return}
   if(view==='standards'&&isIqc(actor.value)){templateMode.value='standards';return}
@@ -108,6 +115,12 @@ async function navigate(view){
   else go(view)
 }
 function go(view){
+  if(auth&&view==='workbench')view=auth.binding.home
+  if(view==='workbench'&&inlineReview.value){
+    if(report.value)syncRoute()
+    return
+  }
+  if(auth&&!auth.binding.keys.has(view))return ElMessage.warning('当前账号未获此项授权')
   const href=hrefFor(fromSupervisor.value && supervisor.value && view==='workbench'?'desk':view)
   if(href) location.hash=href.slice(1)
 }
@@ -166,7 +179,15 @@ const saving=ref(false)
 const selected=ref('')
 const incoming=ref(null)
 const fromDesk=ref(false)
+const scopedBatches=computed(()=>{
+  if(!auth)return batches.value
+  const key=board.value==='reports'?'reports':'ledger'
+  return batches.value.filter(b=>auth.binding.visibleBatch(key,b)||
+    auth.binding.guest&&relatedBatch(b,actor.value))
+})
 const active=computed(()=>incoming.value || batches.value.find(b=>b.id===selected.value))
+// 仅授予复核时，从待办原位打开关联报告，不开放来料台账路由。
+const inlineReview=computed(()=>board.value==='workbench'&&active.value&&auth?.binding.can('review')&&!auth.binding.keys.has('ledger'))
 
 function reloadBatches(){
   try {
@@ -191,6 +212,7 @@ onUnmounted(()=>window.removeEventListener('storage',onStorage))
 const targetReport=ref('')
 const readCompleted=ref(false)
 function beginInspection(batch){
+  if(auth&&!auth.binding.keys.has('ledger')&&!(auth.binding.can('review')&&relatedBatch(batch,'manager')))return false
   if(!reloadTemplates())return false
   const opened=startClock(startBatch(batch,templates.value.find(t=>t.code===batch.code)),actor.value,clockText(),calendar.value)
   selected.value=batch.id
@@ -206,7 +228,7 @@ function inspect(batch,reportId=''){
   targetReport.value=reportId
   readCompleted.value=actor.value==='leader'&&!!last(batch)&&!workMatches(batch,'全部')
   fromDesk.value=true
-  go('ledger')
+  if(!auth||auth.binding.keys.has('ledger'))go('ledger')
 }
 function openFromLedger(batch,id=''){
   if(!beginInspection(batch))return
@@ -243,6 +265,7 @@ function clearSelection(){
 }
 const report = ref()
 async function persist(data,editingId){
+  if(auth&&!auth.binding.inspect&&!auth.binding.guest){ElMessage.warning('当前账号没有办理权限');return false}
   if(saving.value)return false
   if(templateFailure.value){ElMessage.error('本机 IQC 配置读取失败，请先恢复后再保存');return false}
   if(batchProblem.value||!snapshot.value){ElMessage.warning(batchProblem.value||'请先读取本机批次');return false}
@@ -255,7 +278,7 @@ async function persist(data,editingId){
   try {
     // 在获得锁后重新核对快照，避免两页同时通过检查后相互覆盖。
     return await navigator.locks.request(key,()=>{
-      if(actor.value!==operator||batchProblem.value||!reloadTemplates()||
+      if((auth&&!auth.binding?.inspect&&!auth.binding?.guest)||actor.value!==operator||batchProblem.value||!reloadTemplates()||
         (editingId&&active.value?.id!==editingId))return false
       snapshot.value=writeBatchSnapshot(localStorage,base,data,editingId)
       return true
@@ -305,6 +328,8 @@ async function markLabels(targets,note=''){
   }catch(err){ElMessage.warning(err.message)}
 }
 async function handleAction(reportId,input){
+  if(auth&&actor.value==='manager'&&(!auth.binding.can('review')||!active.value?.records.some(r=>r.id===reportId&&progress(r).application)))
+    return ElMessage.warning('仅可复核当前有效的采购特别申请')
   if(isIqc(actor.value)&&!canWork(active.value,actor.value))return ElMessage.warning('请先从团队工作接手')
   if(input.type==='label'){
     const target=pendingLabel(active.value)
@@ -360,36 +385,36 @@ async function reset() {
       </div>
       <KeepAlive>
         <QeShell ref="qeShell" v-if="isQeView(board)" :path="board"/>
-        <QualityBoard ref="quality" :supervisor="supervisor" v-else-if="snapshot&&calendar&&board&&board!=='reports'" :view="board" :batches="batches" @inspect="inspect" @go="go"/>
+        <QualityBoard ref="quality" :supervisor="supervisor" v-else-if="snapshot&&calendar&&board&&board!=='reports'&&!inlineReview" :view="board" :batches="scopedBatches" @inspect="inspect" @go="go"/>
       </KeepAlive>
-      <div v-if="snapshot&&(!templateFailure||active)&&(!board||board==='reports')" class="iqc-surface">
+      <div v-if="snapshot&&(!templateFailure||active)&&(!board||board==='reports'||inlineReview)" class="iqc-surface">
         <main class="container">
           <div v-if="(board==='reports'&&!historyOpen)||(!board&&!active)" class="screen-heading">
             <div class="back-line"><ElButton size="small" :icon="ArrowLeft" @click="go('workbench')">返回 IQC 工作台</ElButton>
-            <ElButton v-if="board==='reports'&&!archiveSource" size="small" :icon="ArrowLeft" @click="go('ledger')">返回来料台账</ElButton></div>
+            <ElButton v-if="board==='reports'&&!archiveSource&&(!auth||auth.binding.keys.has('ledger'))" size="small" :icon="ArrowLeft" @click="go('ledger')">返回来料台账</ElButton></div>
             <div class="page-title"><h1>{{board==='reports'?'历史报告查询':'来料检验台账'}}</h1>
               <ElTag type="info">{{board==='reports'?'只读查询':'未完成业务'}}</ElTag>
               <div class="actions">
-                <ElButton v-if="board==='reports'&&archiveSource" @click="go('ledger')">来料检验台账</ElButton>
+                <ElButton v-if="board==='reports'&&archiveSource&&(!auth||auth.binding.keys.has('ledger'))" @click="go('ledger')">来料检验台账</ElButton>
                 <InspectionActor/>
-                <ElButton v-if="!board&&isIqc(actor)" :icon="RefreshLeft" type="danger" plain @click="reset">重置演示</ElButton>
+                <ElButton v-if="!auth&&!board&&isIqc(actor)" :icon="RefreshLeft" type="danger" plain @click="reset">重置演示</ElButton>
               </div>
             </div>
           </div>
           <div v-if="archive&&!historyOpen" class="back-line">组长工作台筛选 · 已完成 {{archive.length}} 批 <ElButton size="small" @click="archive=null">查看全部报告</ElButton></div>
-          <HistoryReports v-if="board==='reports'" :batches="archive?batches.filter(b=>archive.includes(b.id)):batches" @detail="v=>historyOpen=v" @desk="go('workbench')"/>
-          <PendingTable v-show="!board&&!active" class="ledger" :batches="batches" @go="go" @inspect="openFromLedger"/>
-          <template v-if="!board&&active">
+          <HistoryReports v-if="board==='reports'" :batches="archive?scopedBatches.filter(b=>archive.includes(b.id)):scopedBatches" @detail="v=>historyOpen=v" @desk="go('workbench')"/>
+          <PendingTable v-show="!board&&!active" class="ledger" :batches="scopedBatches" @go="go" @inspect="openFromLedger"/>
+          <template v-if="(!board&&active)||inlineReview">
             <div class="back-line">
               <ElButton size="small" :icon="ArrowLeft" @click="go('workbench')">返回 IQC 工作台</ElButton>
               <ElButton v-if="!fromDesk" size="small" :icon="ArrowLeft" @click="back">返回来料台账</ElButton>
             </div>
-            <Report :read-only="readCompleted" ref="report" :key="active.id" :batch="active" :batches="batches" :target="targetReport" @act="handleAction" @save="save" @save-draft="saveDraft" @revoke="revokeRecheck"/>
+            <Report :read-only="readCompleted||!!(auth&&!auth.binding.inspect&&(!auth.binding.guest||!relatedBatch(active,actor)))" ref="report" :key="active.id" :batch="active" :batches="scopedBatches" :target="targetReport" @act="handleAction" @save="save" @save-draft="saveDraft" @revoke="revokeRecheck"/>
           </template>
         </main>
       </div>
       <TemplateManager v-if="isIqc(actor)&&templateMode" />
-      <ComplaintRecords v-if="complaintOpen" :initial-state="complaintFilter" :only-ids="complaintIds" :batches="batches" @close="complaintOpen=false"/>
+      <ComplaintRecords v-if="complaintOpen" :initial-state="complaintFilter" :only-ids="complaintIds" :batches="scopedBatches" @close="complaintOpen=false"/>
       <ElDialog v-if="buyerOpen" :model-value="true" title="采购特别申请 · 选择异常批次" @close="buyerOpen=false">
         <div v-for="batch in batches.filter(b=>!b.reviewUnclear&&isException(currentReport(b)))" :key="batch.id">
           <ElButton text @click="buyerOpen=false;board?inspect(batch,currentReport(batch).id):openFromLedger(batch,currentReport(batch).id)">{{batch.id}}　{{batch.name}}　{{progress(currentReport(batch)).status}}</ElButton>

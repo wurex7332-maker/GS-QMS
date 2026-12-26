@@ -16,6 +16,9 @@ import Records from './Records.vue'
 import Picker from './PointPicker.vue'
 import {actorKey,accounts} from '../disposition'
 import InspectionActor from '../InspectionActor.vue'
+import Identity from '../auth/Identity.vue'
+import {loginKey} from '../auth/business'
+const auth=inject(loginKey,null)
 import IqcWorkbench from './IqcWorkbench.vue'
 import {pageMenus as menus} from './iqcMenus'
 import './quality.css'
@@ -175,14 +178,15 @@ function pick(k){
     </div>
     <div class="title" :class="{'desk-titlebar':view==='workbench'}">
       <div class="row">
-        <div><div class="crumb">GS QMS　/　{{view==='workbench'?'来料检验':'IQC 来料品质'}}</div><h1>{{view==='workbench'?(deskActor==='leader'?'我的工作台 · IQC 组长':'我的工作台 · IQC'):view==='C'?point.name+'实测值分布':menus.find(m=>m.id===view)?.title}}</h1></div>
+        <div><div class="crumb">GS QMS　/　{{view==='workbench'?'来料检验':'IQC 来料品质'}}</div><h1>{{view==='workbench'?(auth?.binding.guest?'我的工作台 · '+auth.person.job:deskActor==='leader'?'我的工作台 · IQC 组长':'我的工作台 · IQC'):view==='C'?point.name+'实测值分布':menus.find(m=>m.id===view)?.title}}</h1></div>
         <ElTag type="info">模拟数据</ElTag>
       </div>
       <div v-if="view==='workbench'" class="row">
         <InspectionActor desk/>
       </div>
-      <div v-else class="row"><ElButton v-if="view==='A'" :icon="Operation" @click="settings=true">评分设置</ElButton><span v-else class="mut cutoff">{{view==='D'?'配合样本截至 '+period[1]:'模拟数据 · 2026 年'}}</span><ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
-        <div class="identity"><div class="badge">{{boardUser.split(' · ').at(-1)[0]}}</div>{{boardUser}}</div>
+      <div v-else class="row"><ElButton v-if="view==='A'&&!auth" :icon="Operation" @click="settings=true">评分设置</ElButton><span v-else class="mut cutoff">{{view==='D'?'配合样本截至 '+period[1]:'模拟数据 · 2026 年'}}</span><ElButton :icon="InfoFilled" @click="rules=true">统计口径</ElButton>
+        <Identity v-if="auth"/>
+        <div v-else class="identity"><div class="badge">{{boardUser.split(' · ').at(-1)[0]}}</div>{{boardUser}}</div>
       </div>
     </div>
     <KeepAlive><IqcWorkbench v-if="view==='workbench'" :batches="batches" :weights="weights" :scope="overview" @go="go" @inspect="(batch,id)=>emit('inspect',batch,id)"/></KeepAlive>

@@ -1,5 +1,7 @@
 <script setup>
-import {computed,ref} from 'vue'
+import {computed,ref,inject} from 'vue'
+import {loginKey} from '../auth/business'
+const auth=inject(loginKey,null)
 import {ElButton,ElImage,ElTag} from 'element-plus'
 import ProgressEntry from './ProgressEntry.vue'
 import {allowed,issueNumber,eventLabel} from './model.js'
@@ -47,7 +49,7 @@ const history=computed(()=>{
         <b>最新进展</b><span>{{progress.detail}}</span><small>{{progress.author}} · {{progress.date}}</small>
       </article>
     </div>
-    <ProgressEntry :notes="notes" ref="progressInput" :disabled="disabled" v-if="!readonly&&!latest.voided&&latest.state!=='已结案'&&allowed(project,user).qe" :issue="latest" :user="user" :project="project"/>
+    <ProgressEntry :notes="notes" ref="progressInput" :disabled="disabled" v-if="(!auth||auth.binding.can('follow',project))&&!readonly&&!latest.voided&&latest.state!=='已结案'&&allowed(project,user).qe" :issue="latest" :user="user" :project="project"/>
     <details :key="latest.id" class="qe-logs">
       <summary>全部操作记录（{{history.length}}）　{{history[0].event.detail}}</summary>
       <div v-for="({event:e,photos,no,label},n) in history" :key="n" class="log">

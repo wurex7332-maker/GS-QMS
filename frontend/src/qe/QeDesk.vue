@@ -9,6 +9,10 @@ import 'element-plus/es/components/checkbox/style/css'
 import {atStage,tally,ratio} from '../quality/projects'
 import {db,commit} from './store'
 import {demoUser as user,rememberDemoUser} from './demoIdentity'
+import {inject} from 'vue'
+import {loginKey} from '../auth/business'
+import Identity from '../auth/Identity.vue'
+const auth=inject(loginKey,null)
 import {seed,roleOf,allowed,testers,engineers,copy,follow,fuzzyMatch,current,today,voidIssue,categories,issueNumber,matchesIssue} from './model'
 import {nextProjectCode,projectName,projectLabel,projectOptions,phasePlan,applyPlan} from './model'
 import LedgerGrid from './LedgerGrid.vue'
@@ -30,13 +34,22 @@ const props=defineProps({path:{type:String,required:true}})
 const trialLabel=import.meta.env.DEV&&location.port==='5176'?'QE 试改版':''
 const titlePrefix=trialLabel?trialLabel+' · ':''
 const people=[...testers,'品质主管',...engineers]
-if(!people.includes(user.value))user.value='林悦'
+if(!auth&&!people.includes(user.value))user.value='林悦'
 const view=ref('工作台'),code=ref('RX'),scope=ref(queues[0])
-const visible=computed(()=>db.projects.filter(p=>roleOf(p,user.value)))
+const permit=(key,x)=>!auth||auth.binding.can(key,x)
+const scoped=key=>db.projects.filter(x=>auth?permit(key,x):roleOf(x,user.value))
+const issueProjects=computed(()=>scoped('issues'))
+const verifyProjects=computed(()=>scoped('verify'))
+const cards=computed(()=>scoped('projects'))
+const visible=computed(()=>view.value==='问题台账'?issueProjects.value:view.value==='验证清单'?verifyProjects.value:
+  view.value==='我的项目'?cards.value:[...new Set([...cards.value,...issueProjects.value,...verifyProjects.value])])
 const p=computed(()=>visible.value.find(x=>x.code===code.value)||visible.value[0])
-const access=computed(()=>p.value?allowed(p.value,user.value):{})
-const mine=computed(()=>visible.value.map(x=>atStage(x)))
-const totals=computed(()=>tally(mine.value.flatMap(s=>s.list)))
+const access=computed(()=>{
+  const a=p.value?allowed(p.value,user.value):{}
+  return !auth?a:{...a,lead:a.lead&&permit('manage',p.value),manager:a.manager&&permit('manage',p.value),qe:a.qe&&permit('follow',p.value)}
+})
+const mine=computed(()=>cards.value.map(x=>atStage(x)))
+const totals=computed(()=>tally(issueProjects.value.flatMap(x=>atStage(x).list)))
 const priority=computed(()=>[...totals.value.pending].sort((a,b)=>a.grade.localeCompare(b.grade)||due(a).localeCompare(due(b))))
 const projectOf=i=>db.projects.find(x=>x.code===i.project)
 const day=ref(today())
@@ -45,7 +58,7 @@ const timer=setInterval(refreshDay,15000)
 window.addEventListener('focus',refreshDay)
 onUnmounted(()=>{clearInterval(timer);window.removeEventListener('focus',refreshDay)})
 const vGroup=i=>verificationGroup(i,projectOf(i),day.value)
-const checks=computed(()=>totals.value.list.filter(i=>vGroup(i)))
+const checks=computed(()=>verifyProjects.value.flatMap(x=>atStage(x).list).filter(i=>vGroup(i)))
 const ready=computed(()=>checks.value.filter(i=>vGroup(i)===queues[0]))
 const closing=computed(()=>checks.value.filter(i=>vGroup(i)===queues[3]))
 const focusTasks=ref('')
@@ -106,7 +119,7 @@ function goBack(){
 }
 let pendingScope
 function navigate(v,c){
-  const target=c||p.value?.code
+  const target=c||(v==='问题台账'&&!issueProjects.value.includes(p.value)?issueProjects.value[0]?.code:p.value?.code)
   const path=v==='问题台账'&&target?routes[v]+'/'+target:routes[v]
   if(location.hash!==path)location.hash=path
 }
@@ -114,9 +127,9 @@ function changePage(path){
   const target=path.split('/')[3]?.toUpperCase()
   const next=Object.keys(routes).find(k=>routes[k]===path.split('/').slice(0,3).join('/'))
   if(!next)return
-  if(next==='问题台账'&&(!p.value||(target&&!visible.value.some(x=>x.code===target)))){
+  if(next==='问题台账'&&(!issueProjects.value.length||(target&&!issueProjects.value.some(x=>x.code===target)))){
     ElMessage.warning('当前模拟身份下查不到这个项目，请从我的项目选择')
-    navigate('我的项目')
+    navigate(permit('projects')?'我的项目':'工作台')
     return
   }
   if(lastPath&&lastPath!==path&&!backState){
@@ -244,7 +257,7 @@ function reset(){
 const showProject=ref(false),project=ref({}),newProject=ref(false)
 function suggestions(key){
   return (query,done)=>{
-    const options=projectOptions(db.projects,key,db.customGroups)
+    const options=projectOptions(auth?visible.value:db.projects,key,auth?[]:db.customGroups)
     const text=query.trim().toLowerCase()
     const matches=options.includes(query)?options:options.filter(v=>v.toLowerCase().includes(text))
     done(matches.map(value=>({value})))
@@ -438,7 +451,7 @@ const similar=computed(()=>{
   const t=form.value?.title.trim().toLowerCase()
   if(!t||t.length<2)return []
   const parts=[...new Set(Array.from({length:t.length-1},(_,i)=>t.slice(i,i+2)))]
-  return db.projects.flatMap(x=>x.issues.filter(i=>!i.voided).map(i=>({i,code:x.code,n:parts.filter(a=>i.title.toLowerCase().includes(a)).length})))
+  return (auth?issueProjects.value:db.projects).flatMap(x=>x.issues.filter(i=>!i.voided).map(i=>({i,code:x.code,n:parts.filter(a=>i.title.toLowerCase().includes(a)).length})))
     .filter(x=>x.n>=Math.max(1,parts.length*.35)).sort((a,b)=>Number(b.code===p.value.code)-Number(a.code===p.value.code)||b.n-a.n).slice(0,4)
 })
 function instead(i){
@@ -471,8 +484,9 @@ defineExpose({navigate,reset})
     </template>
     <span v-else class="qsub">{{visible.length}} 个项目　·　{{today()}}</span>
     <div class="qright qflex">
-      <small>模拟身份</small>
-      <ElSelect :disabled="!!inlineDraft" :model-value="user" @change="changeUser" aria-label="切换演示身份" style="width:153px" filterable>
+      <Identity v-if="auth"/>
+      <small v-else>模拟身份</small>
+      <ElSelect v-if="!auth" :disabled="!!inlineDraft" :model-value="user" @change="changeUser" aria-label="切换演示身份" style="width:153px" filterable>
         <ElOption v-for="name in people" :key="name" :value="name" :label="testers.includes(name)?'QE · '+name:engineers.includes(name)?'工程 · '+name:name"/>
       </ElSelect>
     </div>
@@ -480,28 +494,28 @@ defineExpose({navigate,reset})
   <main>
   <template v-if="['工作台','我的项目'].includes(view)">
     <div v-if="view==='工作台'" class="qstats">
-      <button v-for="[name,n,ic,color] in stats" :key="name" :style="{'--accent':color}" @click="openStat(name)">
+      <button v-for="[name,n,ic,color] in stats.filter(([n])=>permit(n==='我的项目'?'projects':queues.includes(n)?'verify':'issues'))" :key="name" :style="{'--accent':color}" @click="openStat(name)">
         <ElIcon><component :is="ic"/></ElIcon><span>{{name}}<b>{{n}}</b></span><ElIcon><ArrowRight/></ElIcon>
       </button>
     </div>
-    <div class="qlabel qflex"><h2>我的项目</h2><small>{{visible.filter(x=>x.lead===user).length}} 个主负责　·　{{visible.filter(x=>x.assist.includes(user)).length}} 个协助</small>
+    <div v-if="permit('projects')" class="qlabel qflex"><h2>我的项目</h2><small>{{cards.filter(x=>x.lead===user).length}} 个主负责　·　{{cards.filter(x=>x.assist.includes(user)).length}} 个协助</small>
       <div class="qright qflex">
-        <ElButton v-if="view==='工作台'" link type="primary" @click="navigate('我的项目')">全部项目 {{visible.length}} ›</ElButton>
-        <ElButton v-if="!engineers.includes(user)" type="primary" :icon="Plus" @click="manage()">建立项目</ElButton>
+        <ElButton v-if="view==='工作台'&&(!auth||auth.binding.keys.has('projects'))" link type="primary" @click="navigate('我的项目')">全部项目 {{cards.length}} ›</ElButton>
+        <ElButton v-if="!engineers.includes(user)&&permit('create')" type="primary" :icon="Plus" @click="manage()">建立项目</ElButton>
       </div>
     </div>
-    <div class="qcards">
+    <div v-if="permit('projects')" class="qcards">
       <div v-for="(lane,n) in lanes(mine)" :key="lane.name" class="qe-lane" :style="{'--accent':colors[n%4]}">
         <div class="lane-label"><b>{{lane.name}}</b><span>{{lane.items.length}} 个项目</span></div>
         <div class="qe-lane-body" :class="{compact:view==='工作台'}">
         <small v-if="!lane.items.length" class="lane-empty">暂无项目</small>
       <section v-for="s in lane.items" :key="s.key" :style="{'--accent':colors[n%4]}">
-        <div class="qflex"><h2 :title="projectLabel(s.project)"><i></i>{{projectLabel(s.project)}}</h2><ElTag size="small">{{s.project.phases[s.stage]}}</ElTag><small class="qright">{{roleOf(s.project,user)}}</small></div>
+        <div class="qflex"><h2 :title="projectLabel(s.project)"><i></i>{{projectLabel(s.project)}}</h2><ElTag size="small">{{s.project.phases[s.stage]}}</ElTag><small class="qright">{{roleOf(s.project,user)||'授权查阅'}}</small></div>
         <div class="qflex"><small>{{s.project.group}}　{{s.project.engineer}}<span v-if="s.project.targets?.[s.stage]" class="qtarget">本阶段目标 {{s.project.targets[s.stage]}}</span></small><span class="qright">待验证　<b>{{s.verify.length}}</b></span></div>
         <div class="qflex"><span>已结案　{{s.closed.length}} / {{s.list.length}}</span><strong class="qright">{{ratio(s.closed.length,s.list.length)}}</strong></div>
         <div class="qtrack"><div :style="{width:s.list.length?ratio(s.closed.length,s.list.length):'0'}"></div></div>
         <div class="qflex qfoot">未结案 {{s.pending.length}}　<span :class="{bad:s.urgent.length}">A 级未结 {{s.urgent.length}}</span>
-        <ElButton class="qright" type="primary" size="small" @click="navigate('问题台账',s.project.code)">进入台账 ›</ElButton></div>
+        <ElButton v-if="permit('issues',s.project)" class="qright" type="primary" size="small" @click="navigate('问题台账',s.project.code)">进入台账 ›</ElButton></div>
       </section>
         </div>
       </div>
@@ -510,7 +524,7 @@ defineExpose({navigate,reset})
   <VerificationQueue ref="queueRef" v-if="view==='验证清单'" :projects="visible" :items="checks" :user="user" :day="day"
     v-model:tab="scope" v-model:query="query" v-model:filters="lookup" v-model:extra="extraFilters" @inspect="inspect"/>
   <div v-if="view==='工作台'" class="qwork">
-    <section>
+    <section v-if="!auth||auth.binding.keys.has('issues')">
       <div v-if="view==='工作台'" class="qflex qstrip"><h2>{{focusTasks||'优先跟进'}}</h2><small>按等级、预计完成日期排序</small>
         <ElButton class="qright" type="primary" link @click="openStat(focusTasks||'未结案')">{{focusTasks?'收起列表':'全部未结问题（'+totals.pending.length+'） ›'}}</ElButton>
       </div>
@@ -523,11 +537,11 @@ defineExpose({navigate,reset})
         <ElTableColumn label="负责人" prop="owner" width="83"/>
         <ElTableColumn label="预计完成" width="86"><template #default="{row}">{{due(row).slice(-5)}}</template></ElTableColumn>
         <ElTableColumn label="操作" width="112" fixed="right"><template #default="{row}">
-          <ElButton class="qe-row-action" size="small" :type="allowed(projectOf(row),user).qe?'primary':'default'" @click="inspect(row)">{{!allowed(projectOf(row),user).qe?'查看详情':row.event.status==='待结案'?'核对结案':'处理问题'}}</ElButton>
+          <ElButton class="qe-row-action" size="small" :type="allowed(projectOf(row),user).qe?'primary':'default'" @click="inspect(row)">{{!allowed(projectOf(row),user).qe||!permit('follow',projectOf(row))&&!permit('close',projectOf(row))?'查看详情':row.event.status==='待结案'&&permit('close',projectOf(row))?'核对结案':'处理问题'}}</ElButton>
         </template></ElTableColumn>
       </ElTable>
     </section>
-    <section v-if="view==='工作台'">
+    <section v-if="view==='工作台'&&(!auth||auth.binding.keys.has('verify'))">
       <div class="qflex qstrip"><h2>验证安排</h2><ElButton link type="primary" class="qright" @click="navigate('验证清单')">验证清单 ›</ElButton></div>
       <button class="qcheck" v-for="i in [...ready,...closing,...checks.filter(x=>![queues[0],queues[3]].includes(vGroup(x)))].slice(0,4)" :key="i.id" @click="inspect(i)">
         <b>{{vGroup(i)}}</b><span>{{i.id}}　{{i.title}}<small>{{task(i)}}</small></span><ElIcon><ArrowRight/></ElIcon>
@@ -554,8 +568,8 @@ defineExpose({navigate,reset})
       <ElButton v-if="query||status!=='全部问题'||chips.length||Object.values(lookup).some(Boolean)" link type="primary" @click="clear">清空筛选</ElButton>
       <small v-else>点击列名，勾选已有值或输入关键词</small>
       <div class="qright qflex qfiletools">
-        <LedgerFiles ref="fileRef" :project="p" :rows="ordered" :columns="activeColumns" :user="user" :editable="access.qe" @imported="clear"/>
-        <ElButton :icon="Setting" @click="configure">栏位设置</ElButton>
+        <LedgerFiles ref="fileRef" :project="p" :rows="ordered" :columns="activeColumns" :user="user" :editable="permit('register',p)&&allowed(p,user).qe" :can-export="permit('exportLedger',p)" @imported="clear"/>
+        <ElButton v-if="!auth||access.qe||access.manager" :icon="Setting" @click="configure">栏位设置</ElButton>
       </div>
     </div>
     <div v-if="extraFilters" class="qflex qstrip qfilters" :inert="!!inlineDraft">
@@ -594,11 +608,12 @@ defineExpose({navigate,reset})
       </div>
     </div>
     <div v-if="!inlineDraft" class="qstrip qflex">
-      <template v-if="access.qe"><ElButton type="primary" :icon="Plus" @click="create()">新增一行</ElButton><ElSwitch v-model="continuous" active-text="连续新增"/></template>
+      <template v-if="permit('register',p)&&allowed(p,user).qe"><ElButton type="primary" :icon="Plus" @click="create()">新增一行</ElButton><ElSwitch v-model="continuous" active-text="连续新增"/></template>
       <small>{{filteredCount}} 个问题 · {{ordered.length}} 条发生记录</small>
-      <small class="qright">{{roleOf(p,user)}}　·　点击描述编辑，右侧 ＋ 记录再次发生，左右滚动查看更多字段</small>
+      <small v-if="auth&&!access.qe" class="qright">授权查阅 · 问题记录仅查看</small>
+      <small v-else class="qright">{{roleOf(p,user)}}　·　点击描述编辑，右侧 ＋ 记录再次发生，左右滚动查看更多字段</small>
     </div>
-    <div class="qstrip qflex" v-for="d in inlineDraft?[]:drafts" :key="d.draftId"><ElTag type="info">草稿</ElTag>{{d.title||'未命名问题'}}<ElButton link type="primary" @click="create('',d)">继续填写</ElButton><ElButton plain size="small" type="danger" @click="deleteDraft(d.draftId)">删除草稿</ElButton></div>
+    <div class="qstrip qflex" v-for="d in inlineDraft||!permit('register',p)?[]:drafts" :key="d.draftId"><ElTag type="info">草稿</ElTag>{{d.title||'未命名问题'}}<ElButton link type="primary" @click="create('',d)">继续填写</ElButton><ElButton plain size="small" type="danger" @click="deleteDraft(d.draftId)">删除草稿</ElButton></div>
   </section>
   <div class="qflex qstrip qe-notes" v-if="notes.size&&!inlineDraft&&!drill">
     <small>以下进展尚未记录，点击编号可继续填写</small>

@@ -17,7 +17,9 @@ onUnmounted(()=>clearInterval(timer))
 watch(()=>props.batches,()=>now.value=Date.now())
 const clockOf=b=>timing(b,now.value)
 const table=ref(),picked=ref([]),target=ref(null)
-const iqc=computed(()=>isIqc(actor.value))
+import {loginKey} from './auth/business'
+const auth=inject(loginKey,null)
+const iqc=computed(()=>isIqc(actor.value)&&(!auth||auth.binding.inspect))
 const openRows=computed(()=>props.batches.filter(b=>workMatches(b,'全部')))
 const mine=computed(()=>openRows.value.filter(b=>canWork(b,actor.value)))
 const visible=computed(()=>iqc.value&&scope.value==='mine'?mine.value:openRows.value)
@@ -75,7 +77,7 @@ const responsible=b=>accounts[ownerOf(b)]?.split(' · ')[1]||'共同待检'
     </ElRadioGroup>
     <span class="flex"></span>
     <ElButton v-if="compact" size="small" :icon="Document" @click="emit('go','ledger')">来料检验台账</ElButton>
-    <ElButton size="small" :icon="Tickets" @click="emit('go','reports')">历史报告查询</ElButton>
+    <ElButton v-if="!auth||auth.binding.keys.has('reports')" size="small" :icon="Tickets" @click="emit('go','reports')">历史报告查询</ElButton>
   </div>
   <div class="rowx filterbar">
     <ElRadioGroup v-model="status" aria-label="待办状态" size="small">

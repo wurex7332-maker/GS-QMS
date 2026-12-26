@@ -1,5 +1,7 @@
 <script setup>
-import {computed,ref} from 'vue'
+import {computed,ref,inject} from 'vue'
+import {loginKey} from '../auth/business'
+const auth=inject(loginKey,null)
 import {ElTable,ElTableColumn,ElTag,ElInput,ElSelect,ElOption,ElButton,ElImage,ElDropdown,ElDropdownMenu,ElDropdownItem,ElIcon} from 'element-plus'
 import {Search,Filter,ArrowDown} from '@element-plus/icons-vue'
 import 'element-plus/es/components/dropdown/style/css'
@@ -23,7 +25,7 @@ const all=computed(()=>props.items.map(i=>{
   return {i,p,group,id:i.id,title:i.title,name:projectLabel(p),phase:p.phases[p.stage],stage:p.phases[i.check??p.stage],
     verifier:i.assignedVerifier||a?.recordedVerifier||a?.verifier||a?.reportedVerifier||'待指定',
     plan:a?.plan||'—',actual:completion(a).actual||'—',owner:a?.owner||i.owner||'—',
-    editable:allowed(p,props.user).qe,hasFuture:p.stage+1<p.phases.length}
+    editable:(!auth||auth.binding.can('close',p))&&allowed(p,props.user).qe,hasFuture:p.stage+1<p.phases.length}
 }).filter(Boolean))
 const fields=computed(()=>[['qe','项目 QE',props.projects.flatMap(p=>[p.lead,...p.assist])],
   ['owner','改善负责人'],['verifier','验证人'],['stage','验证阶段'],['grade','等级',['A','B','C']]]
