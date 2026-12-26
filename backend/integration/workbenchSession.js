@@ -27,6 +27,16 @@ export async function prepare(t){
   return {...x,qePhone,qe}
 }
 
+// Shared by the interactive desk and the controlled-download browser test.
+export async function signIn(p,origin,number,password,name){
+  await p.goto(origin+'/#/auth')
+  await p.getByPlaceholder('请输入手机号').fill(number)
+  await p.getByPlaceholder('请输入密码').fill(password)
+  await p.getByRole('button',{name:'登录',exact:true}).click()
+  await expect(p.locator('header.desk-bar')).toContainText(name)
+  await expect(p.getByRole('heading',{name:'我的工作台'})).toBeVisible()
+}
+
 if(import.meta.main){
   let cleanup
   try{
@@ -43,12 +53,7 @@ if(import.meta.main){
       const p=await ctx.newPage()
       closed.push(once(p,'close'))
       p.setDefaultTimeout(15000)
-      await p.goto(origin+'/#/auth')
-      await p.getByPlaceholder('请输入手机号').fill(number)
-      await p.getByPlaceholder('请输入密码').fill(password)
-      await p.getByRole('button',{name:'登录',exact:true}).click()
-      await expect(p.locator('header')).toContainText(name)
-      await expect(p.getByRole('heading',{name:'我的工作台'})).toBeVisible()
+      await signIn(p,origin,number,password,name)
       if(number!==primary) await expect(p.getByRole('button',{name:'我的项目',exact:true})).toBeVisible()
       await p.bringToFront()
     }

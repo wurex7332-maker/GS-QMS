@@ -11,7 +11,7 @@ export default defineConfig({
         for(const id of Object.keys(chunk.modules)){
           const path=id.replaceAll('\\','/')
           if(path.includes('/node_modules/') || path.includes('/frontend/formal/') ||
-             path.endsWith('/backend/src/contract.ts') || path.endsWith('/backend/src/authContract.ts') || path.endsWith('/backend/src/permission.ts') || path.startsWith('\0')) continue
+             path.endsWith('/backend/src/contract.ts') || path.endsWith('/backend/src/authContract.ts') || path.endsWith('/backend/src/permission.ts') || path.endsWith('/backend/src/fileContract.ts') || path.startsWith('\0')) continue
           const component=path.split('?')[0]
           if(path.endsWith('/frontend/public/gs.svg?inline')||component.endsWith('/frontend/src/AppFrameLayout.vue')||
              component.endsWith('/frontend/src/quality/IqcNavigation.vue')) continue

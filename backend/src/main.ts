@@ -35,7 +35,7 @@ export async function start(env:NodeJS.ProcessEnv){
   const app=service(async()=>{
     await pool.query('SELECT 1')
     await verifyStorage(c.QMS_ATTACHMENTS)
-  },tls,undefined,writer&&c.QMS_EPOCH?authService(pool,writer,c.QMS_EPOCH):undefined)
+  },tls,undefined,writer&&c.QMS_EPOCH?authService(pool,writer,c.QMS_EPOCH,c.QMS_ATTACHMENTS):undefined)
   if(writer) app.addHook('onClose',async()=>writer.end())
   app.addHook('onClose',async()=>pool.end())
   for(const {name,data,type} of files){
