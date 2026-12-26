@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { failure, paths, query, statuses } from './contract.ts'
+import { directoryApi } from './directory.ts'
+import { directoryHandler, type DirectoryAccess } from './directoryService.ts'
 
 const settings = z.strictObject({
   QMS_ENV:z.enum(['test','development','acceptance','production']),
@@ -22,7 +24,7 @@ export function config(env: NodeJS.ProcessEnv) {
   return result.data
 }
 
-export function service(check:()=>Promise<void>, tls?:{key:Buffer,cert:Buffer}) {
+export function service(check:()=>Promise<void>, tls?:{key:Buffer,cert:Buffer}, directory?:DirectoryAccess) {
   const app = Fastify({https:tls ?? null,requestIdHeader:false,genReqId:()=>randomUUID(),exposeHeadRoutes:false})
   app.addHook('onRequest', async (_req, reply)=> {reply.header('cache-control','no-store')})
   app.setErrorHandler((err, req, reply)=>{
@@ -47,6 +49,10 @@ export function service(check:()=>Promise<void>, tls?:{key:Buffer,cert:Buffer}) 
       }
       return statuses[kind].parse({status:kind})
     })
+  }
+  const handler=directoryHandler(directory)
+  for(const route of Object.values(directoryApi)){
+    app.route({method:route.method,url:route.path,handler})
   }
   return app
 }

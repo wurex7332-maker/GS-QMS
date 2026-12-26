@@ -16,6 +16,9 @@ export function pendingAction(storage:Storage,person:string){
   }
   return {
     read,
+    rejected(ref:Ref){
+      if(read()?.key===ref.key) storage.removeItem(slot)
+    },
     async send<T extends Result>(operation:string,epoch:string,payload:object,post:(action:Ref & object)=>Promise<T>){
       if(read()) throw Error('已有待查请求')
       const ref={operation,key:epoch+'.'+crypto.randomUUID()}

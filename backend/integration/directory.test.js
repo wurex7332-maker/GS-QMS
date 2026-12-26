@@ -1,0 +1,188 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { isolatedDirectory,connectBrowser } from './directorySession.js'
+import { service } from '../dist/service.js'
+import { withApp } from '../../frontend/integration/app.js'
+import { expect } from '../../frontend/node_modules/playwright/test.mjs'
+import * as XLSX from '../../frontend/node_modules/@e965/xlsx/xlsx.mjs'
+const entry=(external,name,path='品质部/来料检验组')=>({org:'ORG-DEMO',external,name,path})
+const first=[entry('0001','员工甲'),entry('0002','员工乙','工程部/项目组')]
+const next=[entry('0003','员工丙'),first[0],entry('0004','员工丁','品质部//检验组')]
+
+async function fixture(t){
+  const {db,actor,directory}=await isolatedDirectory(t)
+  const app=service(async()=>{},undefined,directory)
+  t.after(()=>app.close())
+  const call=async(path,payload,expected=200)=>{
+    const r=await app.inject({url:'/api/v1/directory/'+path,method:payload?'POST':'GET',payload})
+    const out=r.json()
+    if(Array.isArray(expected)) assert.ok(expected.includes(r.statusCode),JSON.stringify(out))
+    else assert.equal(r.statusCode,expected,JSON.stringify(out))
+    return out
+  }
+  const preview=async rows=>(await call('imports/preview',{rows})).previewId
+  const command=async(rows,lines)=>({operation:'directory_import',key:actor.epoch+'.'+randomUUID(),rows,lines,previewId:await preview(rows)})
+  const confirm=(body,code)=>call('imports/confirm',body,code)
+  return {db,actor,call,command,confirm,directory,app}
+}
+
+test('AUTH-01 independent connections, preview integrity, permissions, rollback and history',async t=>{
+  const {db,actor,call,command,confirm,directory}=await fixture(t)
+  const list=async()=> (await call('persons')).people
+  const invalid=[first[0],entry('0013','甲'.repeat(129))]
+  const check=await call('imports/preview',{rows:invalid})
+  assert.equal(check.rows[0].status,'new')
+  assert.equal(check.rows[1].line,3)
+  assert.match(check.rows[1].reason,/姓名.*128/)
+  await confirm(await command(invalid,[2,3]),409)
+  const initial=await command(first,[2,3])
+  assert.deepEqual(await list(),[])
+  const [one,two]=await Promise.all([confirm(initial),confirm(initial)])
+  assert.deepEqual(one,two)
+  assert.equal(one.added,2)
+  const original=await list()
+  assert.equal(original.length,2)
+  const cmd=await command(next,[2])
+  await confirm({...cmd,rows:first},409)
+  await confirm({...cmd,lines:[2,4]},409)
+  await confirm({...cmd,role:'manager'},400)
+  const who=actor.person
+  actor.person=randomUUID()
+  await confirm(cmd,409)
+  actor.person=who
+  actor.allowed=false
+  await confirm(cmd,403)
+  await call('imports/preview',{rows:next},403)
+  actor.allowed=true
+  const fault=await command(next,[2])
+  await db.owner.query('alter table directory_membership add constraint simulated_fault check(false) not valid')
+  await confirm(fault,500)
+  await db.owner.query('alter table directory_membership drop constraint simulated_fault')
+  assert.deepEqual(await list(),original)
+  assert.equal((await db.owner.query('select * from directory_import')).rowCount,1)
+  const concurrent={...cmd,key:actor.epoch+'.'+randomUUID()}
+  const race=await Promise.all([cmd,concurrent].map(body=>confirm(body,[200,409])))
+  assert.equal(race.filter(r=>r.added===1).length,1)
+  assert.equal(race.filter(r=>r.code==='CONFLICT').length,1)
+  const saved=race.findIndex(r=>r.state==='done')
+  const winner=[cmd,concurrent][saved]
+  await confirm({...winner,lines:[3]},409)
+  await confirm(await command(next,[2]),409)
+  const lookup={operation:winner.operation,key:winner.key}
+  assert.deepEqual(await call('imports/lookup',lookup),race[saved])
+  assert.deepEqual(await call('imports/void',lookup),race[saved])
+  const originalPolicy=directory.authorize
+  directory.authorize=async(_db,_actor,purpose,batchId)=>
+    !(purpose==='lookup' && batchId===race[saved].batchId)
+  for(const path of ['lookup','confirm','void']){
+    const blocked=await call('imports/'+path,path==='confirm'?winner:lookup,403)
+    assert.equal(blocked.code,'FORBIDDEN')
+    assert.ok(!('batchId' in blocked))
+  }
+  assert.equal((await list()).length,3)
+  assert.equal((await db.owner.query('select * from directory_import')).rowCount,2)
+  directory.authorize=originalPolicy
+  const lost=await command([entry('0010','未送达')],[2])
+  const ref={operation:lost.operation,key:lost.key}
+  assert.equal((await call('imports/lookup',ref)).state,'unknown')
+  assert.equal((await call('imports/void',ref)).state,'void')
+  await confirm(lost,409)
+  actor.allowed=false
+  await call('imports/lookup',lookup,403)
+  await call('imports/void',lookup,403)
+  await confirm(winner,403)
+  actor.allowed=true
+  assert.equal((await list()).length,3)
+  const person=original.find(r=>r.external==='0001').personId
+  await db.owner.query("update directory_person set inactive=true,name='新名' where person_id=$1",[person])
+  await confirm(await command(first,[2]),409)
+  const historic=await db.owner.query('select original_name,path from directory_membership where person_id=$1',[person])
+  assert.deepEqual(historic.rows,[{original_name:'员工甲',path:first[0].path}])
+  const changes=await db.owner.query('select * from directory_import')
+  assert.equal(changes.rowCount,2)
+  assert.equal(changes.rows.find(r=>r.batch_id===race[saved].batchId).actor,who)
+  const audit=await db.owner.query('select * from request_audit')
+  assert.doesNotMatch(JSON.stringify(audit.rows),/员工|品质部|ORG-DEMO/)
+  for(const state of ['success','denied','fault']) assert.ok(audit.rows.some(r=>r.outcome===state))
+  assert.deepEqual((await db.owner.query('select count(*)::int as n from directory_membership')).rows,[{n:3}])
+  const dual=[entry('0011','员工乙'),entry('0011','员工乙','工程部/项目组')]
+  const result=await confirm(await command(dual,[2,3]))
+  assert.equal(result.added,1)
+  assert.equal(result.relations,2)
+  const same=(await list()).filter(p=>p.name==='员工乙')
+  assert.equal(new Set(same.map(p=>p.personId)).size,2)
+  assert.equal(same.filter(p=>p.external==='0011').length,2)
+})
+
+function workbook(rows){
+  const sheet=XLSX.utils.aoa_to_sheet([['来源组织标识','来源人员标识','姓名','部门路径'],
+    ...rows.map(r=>[r.org,r.external,r.name,r.path])])
+  const wb=XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb,sheet,'人员名单')
+  return {name:'人员名单.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer:XLSX.write(wb,{type:'buffer',bookType:'xlsx'})}
+}
+
+test('AUTH-01 UI-T04 Excel preview, cancel, save, reload and recover lost reply',async t=>{
+  const {db,directory}=await isolatedDirectory(t)
+  const count=async()=> (await db.owner.query('select * from directory_person')).rowCount
+  let lose=false
+  await withApp(async({page,url})=>{
+    const p=await page.context().newPage()
+    p.setDefaultTimeout(12000)
+    const close=await connectBrowser(p,url,db,directory,()=>{const result=lose; lose=false; return result})
+    try{
+      const btn=name=>p.getByRole('button',{name,exact:true})
+      const dialog=p.getByRole('dialog',{name:'导入人员名单'})
+      const open=async()=>{await btn('导入名单').click();await expect(dialog).toBeVisible()}
+      const load=async rows=>{
+        await dialog.locator('input[type=file]').setInputFiles(workbook(rows))
+        await expect(dialog).toContainText('拟新增')
+      }
+      await p.goto(url+'?auth=1#/auth')
+      await btn('模拟管理员').click()
+      await btn('登录').click()
+      await btn('组织人员').click()
+      await open()
+      await load(first)
+      assert.equal(await count(),0)
+      await dialog.getByRole('button',{name:'确认保存'}).click()
+      await expect(dialog).toContainText('已新增 2 人')
+      await load(next)
+      for(const text of ['拟新增 1','重复 1','异常 1','部门路径缺级']) await expect(dialog).toContainText(text)
+      await expect(dialog.getByLabel('保存第3行')).toBeDisabled()
+      await expect(dialog.getByLabel('保存第4行')).toBeDisabled()
+      await dialog.getByLabel('保存第2行').uncheck()
+      await expect(dialog.getByRole('button',{name:'确认保存'})).toBeDisabled()
+      await dialog.getByRole('button',{name:'取消'}).click()
+      await expect(dialog).toBeHidden()
+      assert.equal(await count(),2)
+      await open()
+      await load(next)
+      lose=true
+      await dialog.getByRole('button',{name:'确认保存'}).click()
+      await expect(dialog).toContainText('结果待核对')
+      await p.reload()
+      await open()
+      await dialog.getByRole('button',{name:'查询保存结果'}).click()
+      await expect(dialog).toContainText('已新增 1 人')
+      await expect(dialog).toContainText('员工丙')
+      await expect(dialog).toContainText('员工乙')
+      await expect(dialog).not.toContainText('员工丁')
+      await load(next)
+      await expect(dialog).toContainText('拟新增 0')
+      await expect(dialog.getByRole('button',{name:'确认保存'})).toBeDisabled()
+      await dialog.getByRole('button',{name:'取消'}).click()
+      assert.equal(await count(),3)
+      await open()
+      await load([entry('0010','未送达')])
+      await p.route('**/api/v1/directory/imports/confirm',r=>r.abort('failed'),{times:1})
+      await dialog.getByRole('button',{name:'确认保存'}).click()
+      await dialog.getByRole('button',{name:'查询保存结果'}).click()
+      await dialog.getByRole('button',{name:'作废未提交请求'}).click()
+      await expect(dialog).toContainText('原请求未提交，已作废')
+      assert.equal(await count(),3)
+    }finally{await close()}
+  },{mainPreview:process.env.AUTH_MAIN==='1'})
+})

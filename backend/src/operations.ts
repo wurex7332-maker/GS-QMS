@@ -41,6 +41,10 @@ export function validateVersion(input:Action,row:{version:number,related:number,
 
 // The caller supplies authenticated identity and the external recovery generation.
 // Single-object fixture. Order: logical request, authorization, object version.
+export async function lockRequest(client:Client,tuple:string[]){
+  await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify(tuple)])
+}
+
 export async function operate(db:Client,ctx:Context,mode:Mode,input:unknown){
   if(db===ctx.audit) throw Error('需要独立审计连接')
   await record(ctx.audit,ctx,mode,'started')
@@ -73,7 +77,7 @@ async function execute(db:Client,ctx:Context,mode:Mode,input:unknown){
   const tuple=[person,ref.operation,ref.key]
   const digest=command?fingerprint(command):undefined
   const response=await transaction(db,async client=>{
-    await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify(tuple)])
+    await lockRequest(client,tuple)
     const stored=await client.query<Receipt>(`select state,target,result,digest,
       expires_at<=clock_timestamp() as expired from operation_receipt
       where person=$1 and operation=$2 and request_key=$3`,tuple)
