@@ -17,10 +17,10 @@ let saved='',confirming=false
 function dirty(){return !!draft.value && fingerprint()!==saved}
 async function canLeave(){
   if(busy.value||confirming)return false
-  if(!dirty()||waiting.value)return true
+  if(!dirty())return true
   confirming=true
   try{
-    await ElMessageBox.confirm('尚有未保存的角色配置，放弃后无法恢复。','离开角色编辑',{
+    await ElMessageBox.confirm(waiting.value?'授权结果待核对。离开会丢失草稿，重新进入后只能按请求编号核对结果。':'尚有未保存的角色配置，放弃后无法恢复。','离开角色编辑',{
       confirmButtonText:'放弃修改',cancelButtonText:'继续编辑',closeOnClickModal:false})
     return true
   }catch{return false}finally{confirming=false}

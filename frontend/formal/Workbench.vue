@@ -75,7 +75,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       <ElButton :disabled="busy" @click="exit">退出登录</ElButton>
     </header>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
-    <slot v-if="view==='admin' && actor.duty"/>
+    <div v-if="view==='admin' && actor.duty" :inert="loading"><slot/></div>
     <section v-else class="desk">
       <p v-if="error" role="alert">{{error}}</p>
       <div class="desk-bar">
