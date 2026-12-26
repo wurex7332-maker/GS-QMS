@@ -41,27 +41,48 @@ function condition(r){
     pe:'本人在用措施',iqc:'本人职责，跨岗关联只读',qe:'项目职责，跨岗关联只读'}
   return (role[r.profile]||'按本人职责及部门允许字段')+(r.until?' · 截至 '+new Date(r.until).toLocaleString():'')
 }
+const snapshot=shallowRef(),detail=shallowRef(),showDetail=ref(false)
 let serial=0,timer
-async function load(next=view.value,open=false){
+function invalidate(message){
+  serial++;clearTimeout(timer)
+  problem.value=message;view.value='home';loading.value=false
+  data.value=snapshot.value=detail.value=undefined;rows.value=[];show.value=showDetail.value=false
+}
+async function drill(id){
+  const n=++serial
+  loading.value=true
+  try{
+    const result=await props.call('snapshotRead',{snapshotId:snapshot.value.snapshotId,mode:'detail',id})
+    if(n!==serial)return
+    detail.value=result.rows[0]
+    showDetail.value=true
+  }catch(e){if(n===serial)invalidate(e.message)}
+  finally{if(n===serial)loading.value=false}
+}
+async function load(next=view.value,open=false,keepPage=0){
   if(props.locked && next!=='admin')return
   if(view.value==='admin'&&next!=='admin'&&!await props.canLeave())return
   const n=++serial
   loading.value=true;problem.value='';clearTimeout(timer)
-  rows.value=[];data.value=undefined;show.value=false
+  const previous=snapshot.value
+  rows.value=[];data.value=detail.value=snapshot.value=undefined;show.value=showDetail.value=false
   try{
     const d=await props.call('workbench')
     if(n!==serial)return
     if(!(next==='admin'&&props.actor.duty)&&next!=='home'&&!d.menu.includes(next)) next='home'
-    const list=next==='home'||next==='admin'?[]:(await props.call('records',{area:next})).rows
+    const result=next==='home'||next==='admin'?null:
+      previous && next===previous.filter.area && (open||keepPage)
+        ?await props.call('snapshotRead',{snapshotId:previous.snapshotId,mode:'page',page:keepPage||previous.page})
+        :await props.call('snapshotOpen',{area:next,order:'progress',size:20})
     if(n!==serial)return
-    data.value=d;view.value=next;rows.value=list;show.value=open
-    const expires=Math.min(...d.rights.filter(r=>r.until).map(r=>Date.parse(r.until)))
-    if(next!=='admin'&&Number.isFinite(expires))timer=setTimeout(()=>load(),Math.min(2147483647,Math.max(1000,expires-Date.now())))
+    data.value=d;view.value=next;snapshot.value=result;rows.value=result?.rows??[];show.value=open
+    const expires=Math.min(result?Date.parse(result.expires):Infinity,...d.rights.filter(r=>r.until).map(r=>Date.parse(r.until)))
+    if(next!=='admin'&&Number.isFinite(expires))timer=setTimeout(()=>result?invalidate('查询已到期，请整体刷新'):load(),Math.min(2147483647,Math.max(1000,expires-Date.now())))
   }catch(e){
     if(n===serial){problem.value=e.message;if(view.value!=='admin')view.value='home'}
   }finally{if(n===serial)loading.value=false}
 }
-function focused(){if(view.value!=='admin'&&!loading.value)load(view.value,show.value)}
+function focused(){if(view.value!=='admin'&&!loading.value)load(view.value,show.value,snapshot.value?.page)}
 onMounted(()=>{load();window.addEventListener('focus',focused)})
 onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus',focused)})
 </script>
@@ -99,11 +120,29 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
         <ElEmpty v-else description="暂无已指派事项" :image-size="76"/>
         <p v-if="!actor.duty&&!data.menu.length">当前账号没有账号管理权限。</p>
       </template>
-      <ElTable v-else-if="data" :data="rows" empty-text="当前范围内暂无可查看的记录" max-height="65vh">
-        <ElTableColumn type="index" label="序号" width="68"/>
+      <template v-else-if="data&&snapshot">
+      <div class="summary">
+        <span>数据截至 {{new Date(snapshot.cutoff).toLocaleString()}} · 共 {{snapshot.total}} 条</span>
+        <span v-for="g in snapshot.groups" :key="g.value">{{g.value??'无结论'}} {{g.count}}</span>
+      </div>
+      <ElTable :data="rows" empty-text="当前范围内暂无可查看的记录" max-height="65vh">
+        <ElTableColumn type="index" :index="(snapshot.page-1)*snapshot.filter.size+1" label="序号" width="68"/>
         <ElTableColumn v-for="k in columns" :key="k" :label="labels[k]" :prop="'fields.'+k" min-width="138"/>
+        <ElTableColumn width="90" label="详情"><template #default="{row}"><ElButton size="small" :disabled="loading" @click="drill(row.id)">下钻</ElButton></template></ElTableColumn>
       </ElTable>
+      <div class="summary" v-if="snapshot.total>snapshot.filter.size">
+        <ElButton :disabled="snapshot.page===1||loading" @click="load(view,false,snapshot.page-1)">上一页</ElButton>
+        第 {{snapshot.page}} 页
+        <ElButton :disabled="snapshot.page*snapshot.filter.size>=snapshot.total||loading" @click="load(view,false,snapshot.page+1)">下一页</ElButton>
+      </div>
+      </template>
     </section>
+    <ElDrawer v-model="showDetail" title="快照明细" destroy-on-close>
+      <template v-if="detail&&snapshot">
+        <p>第 {{detail.version}} 版 · {{new Date(snapshot.cutoff).toLocaleString()}}</p>
+        <p v-for="(v,k) in detail.fields" :key="k"><b>{{labels[k]}}</b>　{{v}}</p>
+      </template>
+    </ElDrawer>
     <ElDrawer v-model="show" title="我的权限" size="min(900px,94vw)" destroy-on-close>
       <h2>{{actor.name}}　<ElTag>仅查看</ElTag></h2>
       <ElTable :data="data?.rights||[]" border empty-text="当前没有生效的业务权限">
@@ -119,6 +158,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
 </template>
 <style scoped>
 .desk{max-width:none;margin:20px;padding:22px}
+.summary{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:16px 0;overflow-wrap:anywhere}
 .desk-bar,.links{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .desk-bar :is(h1,strong){margin-right:auto}
 .desk-bar .el-button,.links .el-button{margin-left:0}

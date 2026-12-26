@@ -1,3 +1,4 @@
+import {snapshotApi} from './snapshotContract.ts'
 import { fileApi } from './fileContract.ts'
 import { permissionApi } from './permission.ts'
 import { z } from 'zod'
@@ -28,7 +29,7 @@ export const authError=z.strictObject({code:z.enum(['INVALID_REQUEST','UNAUTHORI
   'UNAVAILABLE','INTERNAL_ERROR','LIMIT']),message:z.string(),requestId:z.uuid()})
 const lookup=z.union([result,z.strictObject({unknown:z.literal(true)}),z.strictObject({void:z.literal(true)})])
 export const authApi={
-  ...permissionApi,...fileApi,
+  ...permissionApi,...fileApi,...snapshotApi,
   login:{method:'POST',input:z.strictObject({phone,password}),output:session},
   session:{method:'GET',input:empty,output:session},
   logout:{method:'POST',input:empty,output:done},

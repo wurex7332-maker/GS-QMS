@@ -53,7 +53,9 @@ export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
           if(!entered && (kind==='manage'||kind==='saveRole')){
             try{await provider?.rejected?.(ctx,req.body,kind)}catch{status=503}
           }
-          const [code,message]=errors[status]??errors[500]
+          const [code,standard]=errors[status]??errors[500]
+          const message=kind==='snapshotRead'&&(status===403||status===409)
+            ?'查询已失效或无权读取，请整体刷新':standard
           return reply.code(status).send(authError.parse({code,message,requestId:req.id}))
         }
       }
