@@ -27,7 +27,7 @@ export function context(req:FastifyRequest):Context{
 export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
   for(const kind of Object.keys(authApi) as Kind[]){
     const route=authApi[kind]
-    app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit:kind==='saveRole'?512*1024:4096,
+    app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit:kind==='fileStage'?1400000:kind==='saveRole'?512*1024:4096,
       async onError(req){
         if(kind==='manage'||kind==='saveRole') await provider?.rejected?.(context(req),null,kind)
       },
