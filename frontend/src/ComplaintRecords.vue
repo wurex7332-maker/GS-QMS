@@ -14,7 +14,9 @@ import {clone,stamp} from './iqc'
 const props=defineProps({batches:Array,context:Object,initialState:String,onlyIds:Array})
 const emit=defineEmits(['close'])
 const {complaints}=inject(complaintKey),actor=inject(actorKey)
-const maintain=computed(()=>!props.context&&!props.onlyIds&&actor.value==='leader')
+import {loginKey} from './auth/business'
+const auth=inject(loginKey,null)
+const maintain=computed(()=>!props.context&&!props.onlyIds&&actor.value==='leader'&&(!auth||auth.binding?.lead))
 const query=ref(''),state=ref(props.initialState||''),current=ref(''),form=ref(null),picker=ref(),replaceAt=ref(-1),busy=ref(false)
 const rows=computed(()=>complaints.value.filter(e=>(!props.onlyIds||props.onlyIds.includes(e.id))&&(!props.context||e.code===props.context.code)&&
   (!state.value||e.state===state.value||state.value==='待确认'&&(e.assessment||'待确认')==='待确认')&&[e.customer,e.id,e.code,e.lot,e.issue].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
@@ -67,7 +69,7 @@ async function upload(e){
  finally{busy.value=false}
 }
 function save(){
- if(!maintain.value||busy.value)return
+ if(!maintain.value||busy.value||auth&&!auth.recheck('team'))return
  try{
    if(JSON.stringify(readComplaints())!==JSON.stringify(complaints.value))return ElMessage.warning('其他标签页已更新客诉，请刷新后重试')
    const next=saveComplaint(complaints.value,form.value,actor.value,clockText(),props.batches)

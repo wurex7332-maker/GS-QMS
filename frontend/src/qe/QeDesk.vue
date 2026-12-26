@@ -13,6 +13,15 @@ import {inject} from 'vue'
 import {loginKey} from '../auth/business'
 import Identity from '../auth/Identity.vue'
 const auth=inject(loginKey,null)
+// 独立服务弹窗可能比原工作台存活更久，确认后须重新核对原操作和项目。
+let disposed=false
+onUnmounted(()=>{disposed=true})
+function confirmAccess(key,project){
+  if(!auth)return true
+  if(!disposed&&project&&p.value?.code===project.code&&auth.recheck(key,project))return true
+  ElMessage.warning('授权已变更，请刷新后核对')
+  return false
+}
 import {seed,roleOf,allowed,testers,engineers,copy,follow,fuzzyMatch,current,today,voidIssue,categories,issueNumber,matchesIssue} from './model'
 import {nextProjectCode,projectName,projectLabel,projectOptions,phasePlan,applyPlan} from './model'
 import LedgerGrid from './LedgerGrid.vue'
@@ -334,6 +343,7 @@ function saveProject(){
 async function advance(){
   const x=p.value
   try{await ElMessageBox.confirm('当前还有 '+atStage(x).pending.length+' 个未结问题，可继续跟进。进入 '+x.phases[x.stage+1]+' 后，保留 '+x.phases[x.stage]+' 的问题记录与结案结果。','进入下一阶段',{customClass:'qe-movable',confirmButtonText:'确认进入下一阶段',cancelButtonText:'取消'})}catch{return}
+  if(!confirmAccess('manage',x))return
   if(commit(d=>{const y=d.projects.find(a=>a.code===x.code);y.dates[y.stage]=today();y.stage++})){clear();ElMessage.success('已进入 '+x.phases[x.stage+1]+' 阶段')}
 }
 
@@ -363,7 +373,10 @@ function drop(n){
 }
 function resize(w,old,c){
   const column=columns.value.find(a=>a[0]===c.columnKey)
-  if(column){column[2]=Math.max(70,w);commit(d=>{d.columns=copy(columns.value)})}
+  if(!column)return
+  column[2]=Math.max(70,w)
+  if(auth&&!auth.recheck('follow',p.value)&&!auth.recheck('manage',p.value))return
+  commit(d=>{d.columns=copy(columns.value)})
 }
 const groups=computed(()=>p.value?.issues.map(i=>occurrenceRows(i,p.value))||[])
 const all=computed(()=>groups.value.map(g=>g.at(-1)))
@@ -413,8 +426,10 @@ async function voidRow(i){
     ElMessage.warning('请先记录或放弃该问题的未保存进展')
     return resumeNote(notes.get(i.id).serial)
   }
+  const original=p.value
   let reason
   try{reason=(await ElMessageBox.prompt('原记录及历史将保留。演示暂从当前阶段起排除该问题。','作废问题 '+issueNumber(i),{customClass:'qe-movable',confirmButtonType:'danger',inputPlaceholder:'填写作废原因',inputPattern:/\S/,inputErrorMessage:'请填写作废原因',confirmButtonText:'确认作废',cancelButtonText:'取消'})).value}catch{return}
+  if(!confirmAccess('follow',original))return
   if(commit(d=>{const x=d.projects.find(a=>a.code===p.value.code);voidIssue(x,x.issues.find(a=>a.id===i.id),user.value,reason)}))ElMessage.success('已作废，可在「已作废」中回查')
 }
 
@@ -460,8 +475,10 @@ function instead(i){
   }
 }
 async function deleteDraft(id){
+  const original=p.value
   const title=drafts.value.find(a=>a.draftId===id)?.title||'未命名问题'
   if(!await confirmRemoval('删除「'+title+'」后无法恢复，已登记的问题不受影响。','删除草稿？','删除草稿'))return
+  if(!confirmAccess('register',original))return
   if(commit(d=>{d.drafts=d.drafts.filter(a=>a.draftId!==id)}))ElMessage.success('草稿已删除')
 }
 defineExpose({navigate,reset})

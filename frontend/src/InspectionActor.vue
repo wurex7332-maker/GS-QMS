@@ -15,7 +15,7 @@ async function switchActor(id){
 <template>
   <div class="inspection-actor">
     <ElButton v-if="actor==='leader'&&(!auth||auth.binding.lead)&&!inReport&&!desk" type="primary" @click="tools.show()">客户投诉维护</ElButton>
-    <ElButton v-if="actor==='buyer'&&!inReport" type="primary" @click="tools.buyer()">采购特别申请</ElButton>
+    <ElButton v-if="actor==='buyer'&&!inReport&&(!auth||auth.binding?.can('apply'))" type="primary" @click="tools.buyer()">采购特别申请</ElButton>
     <Identity v-if="auth"/>
     <small v-else>演示账号</small>
     <ElSelect v-if="!auth" :model-value="actor" @change="switchActor" aria-label="切换演示账号" style="width:184px">

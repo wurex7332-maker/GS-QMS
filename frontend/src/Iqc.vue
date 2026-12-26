@@ -35,7 +35,11 @@ function openComplaints(state='',ids=null){
  complaintFilter.value=['跟进中','待确认'].includes(state)?state:''
  complaintOpen.value=true
 }
-provide(complaintKey,{complaints,show:openComplaints,buyer:()=>buyerOpen.value=true})
+const mayApply=computed(()=>actor.value==='buyer'&&(!auth||auth.binding?.can('apply')))
+function showBuyer(){
+ if(mayApply.value&&(!auth||auth.recheck('apply')))buyerOpen.value=true
+}
+provide(complaintKey,{complaints,show:openComplaints,buyer:showBuyer})
 const templateMode=ref('')
 const historyOpen=ref(false)
 const archiveSource=ref('')
@@ -69,6 +73,7 @@ reloadTemplates()
 const templates=computed(()=>catalog(versions.value))
 provide(leadKey,{reloadTemplates,templateMode,transfer,versions,templates,calendar,templateFailure,filters,archive,addExamples})
 function addExamples(rows){
+ if(auth&&!auth.recheck('team'))return false
  if(actor.value!=='leader'||!rows.length||rows.some(row=>batches.value.some(b=>b.id.toLowerCase()===row.id.toLowerCase())))return false
  return persist([...rows,...batches.value])
 }
@@ -185,6 +190,14 @@ const scopedBatches=computed(()=>{
   return batches.value.filter(b=>auth.binding.visibleBatch(key,b)||
     auth.binding.guest&&relatedBatch(b,actor.value))
 })
+const applicationBatches=computed(()=>mayApply.value?scopedBatches.value.filter(b=>!b.reviewUnclear&&isException(currentReport(b))):[])
+function openApplication(id){
+  buyerOpen.value=false
+  const batch=applicationBatches.value.find(b=>b.id===id)
+  if(!batch||auth&&!auth.recheck('apply'))return ElMessage.warning('当前没有该批次的申请权限')
+  if(board.value)inspect(batch,currentReport(batch).id)
+  else openFromLedger(batch,currentReport(batch).id)
+}
 const active=computed(()=>incoming.value || batches.value.find(b=>b.id===selected.value))
 // 仅授予复核时，从待办原位打开关联报告，不开放来料台账路由。
 const inlineReview=computed(()=>board.value==='workbench'&&active.value&&auth?.binding.can('review')&&!auth.binding.keys.has('ledger'))
@@ -212,6 +225,7 @@ onUnmounted(()=>window.removeEventListener('storage',onStorage))
 const targetReport=ref('')
 const readCompleted=ref(false)
 function beginInspection(batch){
+  if(auth&&!auth.binding.inspect&&!scopedBatches.value.some(b=>b.id===batch.id))return false
   if(auth&&!auth.binding.keys.has('ledger')&&!(auth.binding.can('review')&&relatedBatch(batch,'manager')))return false
   if(!reloadTemplates())return false
   const opened=startClock(startBatch(batch,templates.value.find(t=>t.code===batch.code)),actor.value,clockText(),calendar.value)
@@ -237,6 +251,7 @@ function openFromLedger(batch,id=''){
   targetReport.value=id
 }
 async function transfer(batch,to,reason){
+  if(auth&&!auth.recheck('team'))return false
   try{
     const current=batches.value.find(b=>b.id===batch.id)
     if(current!==batch)throw Error('当前记录已变化，请重新核对')
@@ -328,6 +343,8 @@ async function markLabels(targets,note=''){
   }catch(err){ElMessage.warning(err.message)}
 }
 async function handleAction(reportId,input){
+  if(auth&&actor.value==='buyer'&&(!auth.recheck('apply')||!applicationBatches.value.some(b=>b.id===active.value?.id)))
+    return ElMessage.warning('当前没有该批次的申请权限')
   if(auth&&actor.value==='manager'&&(!auth.binding.can('review')||!active.value?.records.some(r=>r.id===reportId&&progress(r).application)))
     return ElMessage.warning('仅可复核当前有效的采购特别申请')
   if(isIqc(actor.value)&&!canWork(active.value,actor.value))return ElMessage.warning('请先从团队工作接手')
@@ -415,9 +432,9 @@ async function reset() {
       </div>
       <TemplateManager v-if="isIqc(actor)&&templateMode" />
       <ComplaintRecords v-if="complaintOpen" :initial-state="complaintFilter" :only-ids="complaintIds" :batches="scopedBatches" @close="complaintOpen=false"/>
-      <ElDialog v-if="buyerOpen" :model-value="true" title="采购特别申请 · 选择异常批次" @close="buyerOpen=false">
-        <div v-for="batch in batches.filter(b=>!b.reviewUnclear&&isException(currentReport(b)))" :key="batch.id">
-          <ElButton text @click="buyerOpen=false;board?inspect(batch,currentReport(batch).id):openFromLedger(batch,currentReport(batch).id)">{{batch.id}}　{{batch.name}}　{{progress(currentReport(batch)).status}}</ElButton>
+      <ElDialog v-if="buyerOpen&&mayApply" :model-value="true" title="采购特别申请 · 选择异常批次" @close="buyerOpen=false">
+        <div v-for="batch in applicationBatches" :key="batch.id">
+          <ElButton text @click="openApplication(batch.id)">{{batch.id}}　{{batch.name}}　{{progress(currentReport(batch)).status}}</ElButton>
         </div>
       </ElDialog>
     </AppFrame>

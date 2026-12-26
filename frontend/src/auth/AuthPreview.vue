@@ -30,12 +30,17 @@ const person=computed(()=>currentPerson(db.value,session.value))
 const managing=computed(()=>person.value?.id===admin.id)
 const binding=computed(()=>person.value&&!managing.value?business(db.value,person.value,signing):null)
 const rights=computed(()=>access(db.value,person.value,projectData.projects))
+function latestBinding(){
+  const latest=read()
+  const who=currentPerson(latest,session.value)
+  if(!who||who.id!==person.value?.id||latest.version!==db.value.version)throw Error('授权已变更，请刷新后核对')
+  return business(latest,who,signing)
+}
 const auth=reactive({person,binding,show,
-  currentGrants:()=>{
-    const latest=read()
-    const who=currentPerson(latest,session.value)
-    if(!who||who.id!==person.value?.id||latest.version!==db.value.version)throw Error('授权已变更，请刷新后核对')
-    return business(latest,who).pe
+  currentGrants:()=>latestBinding().pe,
+  recheck:(key,project)=>{
+    try{return latestBinding().can?.(key,project)===true}
+    catch{return false}
   },
   exit:()=>location.replace('/?auth=logout#/auth'),
   switchSeat:()=>location.replace(binding.value.sign?'/?auth=1#/qe':'/?auth=1&seat=sign#/iqc/workbench')
