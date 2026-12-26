@@ -44,3 +44,17 @@ test('D1 cross-post read, scope, dual signatures and autonomous IQC',async()=>{
   assert.equal(project(other,[grant('leader',['view'])],obj,'view'),null)
   assert.equal(project(other,[grant('manager',['view'],['project:B'])],obj,'view'),null)
 })
+
+test('AUTH-03 D1 1A：同维度可任选，不同限定维度须同时命中，职责仍须满足',async t=>{
+  const {project}=await import('../src/permission.ts')
+  const grants=[grant('qe',['view'],['project:A','project:B','supplier:C'])]
+  for(const [code,supplier,duty,expected] of [
+    ['A','C',true,true],['B','C',true,true],['A','D',true,false],
+    ['X','C',true,false],['X','D',true,false],['A','C',false,false]
+  ]){
+    await t.test(`项目 ${code}、供应商 ${supplier}、${duty?'有':'无'}职责`,()=>{
+      const record={...obj,keys:['project:'+code,'supplier:'+supplier],relations:duty?obj.relations:{}}
+      assert.equal(project(person,grants,record,'view')!==null,expected)
+    })
+  }
+})

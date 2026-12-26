@@ -61,6 +61,17 @@ export function supports(profile:Role['profile'],area:Area,op:Op){
   return true
 }
 
+// 仅核对本角色明确限定的维度。未限定供应商时，不影响按项目和职责查阅。
+function matchesScope(limit:string[],keys:string[]){
+  if(!limit.length)return true
+  const matched=new Map<string,boolean>()
+  for(const key of limit){
+    const dimension=key.slice(0,key.indexOf(':'))
+    matched.set(dimension,matched.get(dimension)||keys.includes(key))
+  }
+  return [...matched.values()].every(Boolean)
+}
+
 // Facts and responsibility edges are supplied by the owning service, never by the request.
 export function project(person:string,grants:Grant[],f:Facts,operation:Op){
   const out:z.infer<typeof fields>={}
@@ -71,7 +82,7 @@ export function project(person:string,grants:Grant[],f:Facts,operation:Op){
     const rel=f.relations[person]?.[profile]??[]
     const feature=features.find(x=>x.area===f.area)
     if(!feature?.ops.includes('view') || !feature.ops.includes(operation)) continue
-    if(limit.length && !limit.some(k=>f.keys.includes(k))) continue
+    if(!matchesScope(limit,f.keys)) continue
     const technical=profile==='engineering'||profile==='design'
     const outside=technical||['purchase','production','plan','warehouse'].includes(profile)
     const manager=profile==='manager'
