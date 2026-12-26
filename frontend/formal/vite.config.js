@@ -1,8 +1,9 @@
+import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 export default defineConfig({
   publicDir:false,
   envDir:false,
-  plugins:[{
+  plugins:[vue(),{
     name:'formal-imports',
     generateBundle(_,bundle){
       for(const chunk of Object.values(bundle)){
@@ -10,7 +11,7 @@ export default defineConfig({
         for(const id of Object.keys(chunk.modules)){
           const path=id.replaceAll('\\','/')
           if(path.includes('/node_modules/') || path.includes('/frontend/formal/') ||
-             path.endsWith('/backend/src/contract.ts') || path.startsWith('\0')) continue
+             path.endsWith('/backend/src/contract.ts') || path.endsWith('/backend/src/authContract.ts') || path.startsWith('\0')) continue
           this.error('正式入口不允许引入 '+path)
         }
         if(/QA-IQC-01|GS-1001|模拟身份|\/demos\/|localStorage|sessionStorage/.test(chunk.code))

@@ -1,0 +1,149 @@
+import { hash,randomUUID } from 'node:crypto'
+import type { Client,Pool } from 'pg'
+import { z } from 'zod'
+import { authApi,type Kind,type Session,type Command } from './authContract.ts'
+import { deny,type AuthProvider,type Context } from './authRoutes.ts'
+import { issue,management,roster } from './accountStore.ts'
+import { canLogin,matches,protect } from './accountPolicy.ts'
+import { transaction } from './data.ts'
+import { lockRequest } from './operations.ts'
+
+const digest=(token?:string)=>hash('sha256',token??'')
+const uuid=(value:unknown)=>z.uuid().safeParse(value).data??null
+const sessionSql=`select a.person,a.id as account,d.name,s.csrf,s.epoch,s.restricted,
+  case when not s.restricted then a.duty end as duty from auth_session s
+  join auth_account a on a.id=s.account join directory_person d on a.person=d.person_id
+  where s.digest=$1 and s.epoch=$2 and a.enabled and s.expires>clock_timestamp()
+    and s.restricted=(a.valid_until is not null)`
+
+// Acquire inside the write transaction, after any queue or logical request lock.
+// Re-read after locking so a waited-on logout/disable can never pass on a stale snapshot.
+export async function current(db:Client,ctx:Context,epoch:string,kind:Kind){
+  const values=[digest(ctx.cookie),epoch]
+  const lock=await db.query(sessionSql+' for update of a',values)
+  if(!lock.rowCount) deny(401)
+  const actor=(await db.query<Session>(sessionSql,values)).rows[0]
+  if(!actor) deny(401)
+  if(kind!=='session' && ctx.csrf!==actor.csrf) deny(403)
+  if(actor.restricted && !['session','logout','password'].includes(kind)) deny(403)
+  return actor
+}
+async function login(db:Client,ctx:Context,epoch:string,phone:string,verified:string){
+  const row=(await db.query(`select id,secret,enabled,consumed,valid_until from auth_account
+    where phone=$1 for update`,[phone])).rows[0]
+  if(!row || row.secret!==verified || !canLogin({...row,until:row.valid_until?.getTime()??null})) deny(401)
+  const cookie=randomUUID()
+  if(row.valid_until) await db.query('update auth_account set consumed=true where id=$1',[row.id])
+  await db.query('delete from auth_session where digest=$1 or expires<=clock_timestamp()',[digest(ctx.cookie)])
+  await db.query(`insert into auth_session(digest,account,epoch,restricted,expires)
+    values($1,$2,$3,$4,coalesce($5::timestamptz,clock_timestamp()+interval '8 hours'))`,
+    [digest(cookie),row.id,epoch,!!row.valid_until,row.valid_until])
+  return {data:await current(db,{...ctx,cookie},epoch,'session'),cookie}
+}
+
+type Attempt={actor?:string,operator?:string,person?:string|null,account?:string|null,reason?:string,confirmedBy?:string}
+function metadata(input:unknown):Attempt{
+  const parsed=authApi.manage.input.safeParse(input)
+  if(!parsed.success){
+    const candidate=input as Partial<Command>|null
+    return {person:uuid(candidate?.person),account:uuid(candidate?.account)}
+  }
+  const {person,account,basis,cover}=parsed.data
+  return {person:uuid(person),account:uuid(account),confirmedBy:parsed.data.confirmedBy,reason:[basis,cover].filter(Boolean).join('/')}
+}
+export function authService(pool:Pool,audit:Pool,epoch:string):AuthProvider{
+  const attempts=new Map<string,{n:number,end:number}>()
+  async function log(ctx:Context,operation:string,info:Attempt,outcome:string){
+    await audit.query(`insert into auth_attempt(request_id,operation,actor,operator_account,
+      person,account,reason,outcome,confirmed_by) values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [ctx.id,operation,info.actor,info.operator,info.person,info.account,info.reason,outcome,info.confirmedBy])
+  }
+  async function identify(ctx:Context,info:Attempt){
+    if(!ctx.cookie) return
+    const row=(await pool.query(sessionSql,[digest(ctx.cookie),epoch])).rows[0]
+    if(row) Object.assign(info,{actor:row.person,operator:row.account})
+  }
+  return {
+    async rejected(ctx,input){
+      const info=metadata(input)
+      await identify(ctx,info)
+      await log(ctx,'manage',info,'denied')
+    },
+    async run(kind,ctx,input){
+      const cmd=kind==='manage'?authApi.manage.input.parse(input):undefined
+      const info:Attempt=metadata(cmd)
+      const operation=cmd?.action??kind
+      if(kind!=='login') await identify(ctx,info)
+      await log(ctx,operation,info,'started')
+      try{
+        const data=await execute(kind,ctx,input,info,cmd)
+        await log(ctx,operation,info,'success')
+        return data
+      }catch(error){
+        const status=(error as {authStatus?:number}).authStatus
+        await log(ctx,operation,info,status&&status<500?'denied':'fault')
+        throw error
+      }
+    }
+  }
+
+  async function execute(kind:Kind,ctx:Context,input:unknown,info:Attempt,cmd?:Command){
+    const credentials=kind==='login'?authApi.login.input.parse(input):undefined
+    let verified=''
+    if(credentials){
+      const {phone,password}=credentials
+      const now=Date.now()
+      for(const [k,v] of attempts) if(v.end<=now) attempts.delete(k)
+      const counter=attempts.get(phone)??{n:0,end:now+60000}
+      if(counter.n>=10 || attempts.size>=5000) deny(429)
+      counter.n++
+      attempts.set(phone,counter)
+      const row=(await pool.query('select secret from auth_account where phone=$1',[phone])).rows[0]
+      if(!await matches(password,row?.secret??'')) deny(401)
+      verified=row.secret
+    }
+    const key=cmd?.key??(kind==='receipt'||kind==='cancel'?authApi.receipt.input.parse(input).key:undefined)
+    if(!credentials && !info.actor) deny(401)
+    // Keep password derivation outside the lock; every action rechecks under lock below.
+    const issued=cmd && (cmd.action==='create'||cmd.action==='reset')?await issue():undefined
+    const password=kind==='password'?authApi.password.input.parse(input).password:undefined
+    const secret=password?await protect(password):undefined
+    const db=await pool.connect()
+    try{
+      return await transaction(db,async()=>{
+        if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
+        // Serialize short administrative changes to avoid opposite-order peer locks.
+        if(cmd) await lockRequest(db,['auth','administration'])
+        if(credentials){
+          const result=await login(db,ctx,epoch,credentials.phone,verified)
+          attempts.delete(credentials.phone)
+          info.actor=result.data.person
+          info.operator=result.data.account
+          return result
+        }
+        const actor=await current(db,ctx,epoch,kind)
+        if(kind==='session') return {data:actor}
+        if(kind==='logout'){
+          await db.query('delete from auth_session where digest=$1',[digest(ctx.cookie)])
+          return {data:{done:true},cookie:null}
+        }
+        if(kind==='password' && secret && password){
+          if(!actor.restricted) deny(403)
+          const old=(await db.query('select secret from auth_account where id=$1',[actor.account])).rows[0]
+          if(await matches(password,old.secret)) deny(400)
+          const changed=await db.query(`update auth_account set secret=$1,consumed=false,valid_until=null,
+            version=version+1 where id=$2 and consumed and valid_until>clock_timestamp()`,[secret,actor.account])
+          if(!changed.rowCount) deny(401)
+          await db.query('delete from auth_session where account=$1',[actor.account])
+          return {data:{done:true},cookie:null}
+        }
+        if(!actor.duty) deny(403)
+        if(kind==='accounts') return {data:await roster(db)}
+        if(!key) deny(400)
+        const data=await management(db,actor,ctx.id,key,kind==='cancel',cmd,issued)
+        if('account' in data) info.account=data.account
+        return {data:authApi[kind].output.parse(data)}
+      })
+    }finally{db.release()}
+  }
+}

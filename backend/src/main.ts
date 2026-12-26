@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { publicFiles } from './publish.ts'
+import { authService } from './authService.ts'
 import { config,service } from './service.ts'
 
 async function verifyStorage(directory:string) {
@@ -28,10 +29,14 @@ export async function start(env:NodeJS.ProcessEnv){
   const tls={key:await readFile(c.QMS_KEY),cert:await readFile(c.QMS_CERT)}
   const pool=new pg.Pool({connectionString:c.QMS_DATABASE,connectionTimeoutMillis:2500,query_timeout:2500})
   pool.on('error',()=>console.error('数据库连接中断'))
+  const writer=c.QMS_AUDIT_DATABASE?new pg.Pool({connectionString:c.QMS_AUDIT_DATABASE,
+    connectionTimeoutMillis:2500,query_timeout:2500}):undefined
+  writer?.on('error',()=>console.error('审计连接中断'))
   const app=service(async()=>{
     await pool.query('SELECT 1')
     await verifyStorage(c.QMS_ATTACHMENTS)
-  },tls)
+  },tls,undefined,writer&&c.QMS_EPOCH?authService(pool,writer,c.QMS_EPOCH):undefined)
+  if(writer) app.addHook('onClose',async()=>writer.end())
   app.addHook('onClose',async()=>pool.end())
   for(const {name,data,type} of files){
     app.get(name==='index.html'?'/':'/'+name,async (_req,reply)=>

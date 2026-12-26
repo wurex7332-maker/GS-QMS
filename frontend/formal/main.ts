@@ -6,7 +6,14 @@ import 'element-plus/theme-chalk/el-input.css'
 import './style.css'
 import { paths,statuses,failure } from '../../backend/src/contract.ts'
 
-createApp({
+import Login from './Login.vue'
+const auth=()=>location.hash==='#/auth'
+const active=auth()
+window.addEventListener('hashchange',()=>{if(active!==auth()) location.reload()})
+if(active){
+  document.title='内网登录 · GS 品质管理系统'
+  createApp(Login).mount('#app')
+}else createApp({
   setup(){
     const filter=ref('')
     const busy=ref(false)
@@ -35,7 +42,7 @@ createApp({
     }
     onMounted(check)
     return ()=>[
-      h('header','GS 品质管理系统'),
+      h('header',['GS 品质管理系统',h('a',{href:'#/auth',class:'signin-link'},'账号登录')]),
       h('section',[
         h('h1','服务状态'),
         h('p',{role:'status'},result.value),

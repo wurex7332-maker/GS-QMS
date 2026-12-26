@@ -1,0 +1,141 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {fixture} from './authSession.js'
+import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
+
+test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{timeout:120000},async t=>{
+  const cleanups=[]
+  t.after(async()=>{for(const cleanup of cleanups) await cleanup()})
+  const {db,query,b,user,quality,hr,pw,peerPassword,epoch,primary,backup,phone,address,origin,app}=await fixture(cleanups)
+  async function call(path,payload,actor={},expected=200){
+    const res=await app.inject({url:'/api/v1/auth/'+path,method:payload?'POST':'GET',payload,
+      headers:{origin,host:'127.0.0.1:'+address,'x-qms-client':'web',...actor}})
+    assert.equal(res.statusCode,expected,path+' '+(res.statusCode!==200?res.body:'unexpected success'))
+    const data=res.json()
+    if(path==='login'&&expected===200) return {cookie:res.headers['set-cookie'].split(';')[0],'x-qms-csrf':data.csrf}
+    return data
+  }
+  const login=(phone,password,status)=>call('login',{phone,password},{},status)
+  const admin=await login(primary,pw),peer=await login(backup,peerPassword)
+  const keyOf=()=>epoch+'.'+randomUUID()
+  const approved={basis:'quality',confirmedBy:quality,effectiveAt:new Date().toISOString()}
+  const create={person:user,account:null,version:0,action:'create',phone,key:keyOf(),...approved}
+  await call('manage',{...create,confirmedBy:hr},admin,403)
+  await call('manage',create,{...admin,'x-qms-csrf':randomUUID()},403)
+  await call('manage',{...create,role:'admin'},admin,400)
+  const missing=keyOf()
+  assert.equal((await call('receipt',{key:missing},admin)).unknown,true)
+  await call('cancel',{key:missing},admin)
+  await call('manage',{...create,key:missing},admin,409)
+  const first=await call('manage',create,admin)
+  assert.ok(first.temporary)
+  assert.equal((await call('manage',create,admin)).temporary,undefined)
+  assert.equal((await call('receipt',{key:create.key},admin)).requestId,first.requestId)
+  await call('manage',{...create,phone:'10000000005'},admin,409)
+  await login(phone,first.temporary,401)
+  const target={person:user,account:first.account}
+  const manage=(action,version,fields,by=admin,status=200)=>call('manage',{...target,action,version,key:keyOf(),...fields},by,status)
+  await manage('enable',1,approved,peer,403)
+  await manage('enable',1,{...approved,cover:'absent'},peer)
+  const once=await login(phone,first.temporary)
+  await login(phone,first.temporary,401)
+  await call('accounts',{},once,403)
+  const fresh=randomUUID()
+  await call('password',{password:fresh},once)
+  await call('session',undefined,once,401)
+  const old=[await login(phone,fresh),await login(phone,fresh)]
+  await call('accounts',{},old[0],403)
+  await manage('changePhone',3,{basis:'callback',phone:primary},admin,409)
+  assert.equal((await call('session',undefined,old[0])).person,user)
+  const next='10000000004'
+  await manage('changePhone',3,{basis:'callback',phone:next})
+  for(const h of old) await call('session',undefined,h,401)
+  await login(phone,fresh,401)
+  const before=await login(next,fresh)
+  await query("alter table auth_change add constraint auth_fault check(false) not valid")
+  await manage('disable',4,{basis:'departure',confirmedBy:hr,effectiveAt:approved.effectiveAt},admin,500)
+  assert.equal((await call('session',undefined,before)).person,user)
+  await query('alter table auth_change drop constraint auth_fault')
+  const reset=await manage('reset',4,{basis:'inPerson'})
+  await call('session',undefined,before,401)
+  await login(next,fresh,401)
+  await query("update auth_account set valid_until=now()-interval '1 hour' where person=$1",[user])
+  await login(next,reset.temporary,401)
+  const other=await login(backup,peerPassword)
+  const row=(await call('accounts',{},admin)).rows.find(r=>r.person===b)
+  const stop={person:b,account:row.account,version:row.version,action:'disable',key:keyOf(),basis:'risk'}
+  // Hold only the peer's request key. Revoke the session while the request is queued.
+  const queued={...target,key:keyOf(),version:5,action:'disable',basis:'risk',cover:'risk'}
+  await query('begin')
+  await query('select pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([b,'account',queued.key])])
+  const waiting=call('manage',queued,peer,401)
+  try{
+    await expect.poll(async()=>Number((await db.admin.query(
+      "select count(*) from pg_locks where locktype='advisory' and not granted")).rows[0].count)).toBeGreaterThan(0)
+    await call('manage',stop,admin)
+  }finally{await query('rollback')}
+  await waiting
+  await manage('disable',5,{basis:'departure',confirmedBy:hr,effectiveAt:approved.effectiveAt})
+  for(const h of [peer,other]){
+    await call('receipt',{key:create.key},h,401)
+    await call('manage',create,h,401)
+  }
+  await login(backup,peerPassword,401)
+  await call('manage',{...stop,action:'reset',version:2,key:keyOf(),basis:'callback'},admin)
+  await login(backup,peerPassword,401)
+  await call('manage',{...stop,action:'enable',version:3,key:keyOf(),...approved},admin)
+  await call('session',undefined,peer,401)
+  assert.deepEqual((await query('select enabled,duty from auth_account where person=$1',[b])).rows,[{enabled:true,duty:null}])
+  const audit=(await query('select * from auth_attempt')).rows
+  for(const state of ['success','denied','fault']) assert.ok(audit.some(r=>r.outcome===state))
+  const events=(await query('select * from auth_change')).rows
+  assert.equal(events.filter(r=>r.action==='create').length,1)
+  assert.ok(events.some(r=>r.actor===b && r.cover==='absent' && r.confirmed_by===quality))
+  for(const sensitive of [first.temporary,pw,phone,primary,fresh,admin.cookie.split('=')[1]])
+    assert.ok(!JSON.stringify([audit,events]).includes(sensitive))
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  cleanups.unshift(()=>browser.close())
+  const p=await browser.newPage({ignoreHTTPSErrors:true})
+  p.setDefaultTimeout(10000)
+  await p.goto(origin+'/#/auth')
+  if(process.env.AUTH_CAPTURE) await p.screenshot({path:'tmp/login.png'})
+  await p.getByPlaceholder('请输入手机号').fill(primary)
+  await p.getByPlaceholder('请输入密码').fill(pw)
+  await p.getByRole('button',{name:'登录',exact:true}).click()
+  await expect(p.getByText('组织人员',{exact:true})).toBeVisible()
+  await expect(p.getByText('测试2',{exact:true}).first()).toBeVisible()
+  if(process.env.AUTH_CAPTURE) await p.screenshot({path:'tmp/roster.png'})
+  const row2=p.getByRole('row').filter({hasText:'测试2'})
+  const click=name=>p.getByRole('button',{name,exact:true}).click()
+  await row2.getByRole('button',{name:'重置密码'}).click()
+  await p.getByText('请选择办理依据',{exact:true}).click()
+  await p.getByRole('option',{name:'已当面核实本人'}).click()
+  await click('确认重置密码')
+  const temp=await p.locator('code').innerText()
+  assert.ok(temp.length>=24)
+  await click('已交付')
+  await row2.getByRole('button',{name:'启用'}).click()
+  await p.getByText('请选择确认人',{exact:true}).click()
+  await p.getByRole('option',{name:'测试3'}).click()
+  await p.locator('input[type=datetime-local]').fill('2025-01-02T10:00')
+  await click('确认启用')
+  await expect(row2).toContainText('已启用')
+  await p.reload()
+  await p.getByRole('button',{name:'退出登录'}).click()
+  await expect(p.getByPlaceholder('请输入手机号')).toHaveValue('')
+  await expect(p.getByText('测试2',{exact:true})).toHaveCount(0)
+  await p.getByPlaceholder('请输入手机号').fill(next)
+  await p.getByPlaceholder('请输入密码').fill(temp)
+  await click('登录')
+  await expect(p.getByText('设置新密码',{exact:true})).toBeVisible()
+  const newPassword=randomUUID()
+  for(const field of await p.locator('input[type=password]').all()) await field.fill(newPassword)
+  await click('保存新密码')
+  await expect(p.getByText('密码已更新，请重新登录')).toBeVisible()
+  await p.getByPlaceholder('请输入手机号').fill(next)
+  await p.getByPlaceholder('请输入密码').fill(newPassword)
+  await click('登录')
+  await expect(p.getByText('当前账号没有账号管理权限。')).toBeVisible()
+  await expect(p.getByText('测试3',{exact:true})).toHaveCount(0)
+})
