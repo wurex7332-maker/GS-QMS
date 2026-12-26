@@ -75,7 +75,7 @@ provide(leadKey,{reloadTemplates,templateMode,transfer,versions,templates,calend
 function addExamples(rows){
  if(auth&&!auth.recheck('team'))return false
  if(actor.value!=='leader'||!rows.length||rows.some(row=>batches.value.some(b=>b.id.toLowerCase()===row.id.toLowerCase())))return false
- return persist([...rows,...batches.value])
+ return persist([...rows,...batches.value],null,'team',rows)
 }
 provide(teamKey,{handoff,markLabels})
 import HistoryReports from './HistoryPanel.vue'
@@ -225,7 +225,9 @@ onUnmounted(()=>window.removeEventListener('storage',onStorage))
 const targetReport=ref('')
 const readCompleted=ref(false)
 function beginInspection(batch){
-  if(auth&&!auth.binding.inspect&&!scopedBatches.value.some(b=>b.id===batch.id))return false
+  if(auth&&!auth.binding.visibleBatch('inspect',batch)){
+    if(!last(batch)||!scopedBatches.value.some(b=>b.id===batch.id))return false
+  }
   if(auth&&!auth.binding.keys.has('ledger')&&!(auth.binding.can('review')&&relatedBatch(batch,'manager')))return false
   if(!reloadTemplates())return false
   const opened=startClock(startBatch(batch,templates.value.find(t=>t.code===batch.code)),actor.value,clockText(),calendar.value)
@@ -256,17 +258,18 @@ async function transfer(batch,to,reason){
     const current=batches.value.find(b=>b.id===batch.id)
     if(current!==batch)throw Error('当前记录已变化，请重新核对')
     const updated=assign(current,to,reason,actor.value,new Date().toLocaleString('sv-SE'))
-    if(!await persist(batches.value.map(b=>b.id===updated.id?updated:b)))return
+    if(!await persist(batches.value.map(b=>b.id===updated.id?updated:b),null,'team',[current]))return
     ElMessage.success(batch.id+' 已转交给 '+accounts[to])
     return true
   }catch(error){ElMessage.warning(error.message)}
 }
 async function handoff(batch){
+  if(auth&&!auth.recheckBatches('inspect',[batch]))return false
   try{
     const current=batches.value.find(b=>b.id===batch.id)
     if(current!==batch)throw Error('任务已更新，请重新选择')
     const updated=takeOver(current,actor.value,new Date().toLocaleString('sv-SE'))
-    if(!await persist(batches.value.map(b=>b.id===updated.id?updated:b)))return
+    if(!await persist(batches.value.map(b=>b.id===updated.id?updated:b),null,'inspect',[current]))return
     ElMessage.success('已由 '+accounts[actor.value]+' 接手，原记录已保留')
     return updated
   }catch(error){ElMessage.warning(error.message)}
@@ -279,8 +282,15 @@ function clearSelection(){
   reloadBatches()
 }
 const report = ref()
-async function persist(data,editingId){
-  if(auth&&!auth.binding.inspect&&!auth.binding.guest){ElMessage.warning('当前账号没有办理权限');return false}
+async function persist(data,editingId,action='inspect',targets=[active.value]){
+  // 对变更前的每一批重新检查办理权，取锁后再次确认。不能借另一角色的查看范围办理。
+  const permitted=()=>!auth||(
+    auth.binding?.actor===actor.value&&(
+      action==='inspect'||action==='team'
+        ? targets.every(Boolean)&&auth.recheckBatches(action,targets)
+        : auth.binding.guest&&auth.recheck(action)&&targets.every(b=>b&&relatedBatch(b,actor.value))
+    ))
+  if(!permitted()){ElMessage.warning('当前账号没有办理权限');return false}
   if(saving.value)return false
   if(templateFailure.value){ElMessage.error('本机 IQC 配置读取失败，请先恢复后再保存');return false}
   if(batchProblem.value||!snapshot.value){ElMessage.warning(batchProblem.value||'请先读取本机批次');return false}
@@ -293,7 +303,7 @@ async function persist(data,editingId){
   try {
     // 在获得锁后重新核对快照，避免两页同时通过检查后相互覆盖。
     return await navigator.locks.request(key,()=>{
-      if((auth&&!auth.binding?.inspect&&!auth.binding?.guest)||actor.value!==operator||batchProblem.value||!reloadTemplates()||
+      if(!permitted()||actor.value!==operator||batchProblem.value||!reloadTemplates()||
         (editingId&&active.value?.id!==editingId))return false
       snapshot.value=writeBatchSnapshot(localStorage,base,data,editingId)
       return true
@@ -339,7 +349,8 @@ async function markLabels(targets,note=''){
   try{
     const next=stageLabels(batches.value,targets,actor.value,new Date().toLocaleString('sv-SE'),note)
     const waiting=next.filter(b=>targets.some(t=>t.id===b.id)&&recheckCause(b)).length
-    if(await persist(next))ElMessage.success('已确认 '+targets.length+' 批贴标'+(waiting?'，其中 '+waiting+' 批待复检，等实物返回后开始':'，可在台账回查'))
+    const originals=targets.map(t=>batches.value.find(b=>b.id===t.id))
+    if(await persist(next,null,'inspect',originals))ElMessage.success('已确认 '+targets.length+' 批贴标'+(waiting?'，其中 '+waiting+' 批待复检，等实物返回后开始':'，可在台账回查'))
   }catch(err){ElMessage.warning(err.message)}
 }
 async function handleAction(reportId,input){
@@ -358,7 +369,8 @@ async function handleAction(reportId,input){
     batch=stageDisposition(active.value,reportId,actor.value,input,new Date().toLocaleString('sv-SE'))
   }catch(err){return ElMessage.warning(err.message)}
   const next=batches.value.map(b=>b.id===batch.id?batch:b)
-  if(!await persist(next,active.value.id))return
+  const permission=isIqc(actor.value)?'inspect':actor.value==='manager'?'review':actor.value==='buyer'?'apply':'sign'
+  if(!await persist(next,active.value.id,permission))return
   if(actor.value==='manager'){
     const task=tasksFor(batches.value,'manager').find(t=>t.ready)
     if(!task)return ElMessage.success('复核已保存，暂无下一张可正常审核的待办')
@@ -426,7 +438,7 @@ async function reset() {
               <ElButton size="small" :icon="ArrowLeft" @click="go('workbench')">返回 IQC 工作台</ElButton>
               <ElButton v-if="!fromDesk" size="small" :icon="ArrowLeft" @click="back">返回来料台账</ElButton>
             </div>
-            <Report :read-only="readCompleted||!!(auth&&!auth.binding.inspect&&(!auth.binding.guest||!relatedBatch(active,actor)))" ref="report" :key="active.id" :batch="active" :batches="scopedBatches" :target="targetReport" @act="handleAction" @save="save" @save-draft="saveDraft" @revoke="revokeRecheck"/>
+            <Report :read-only="readCompleted||!!(auth&&!auth.binding.visibleBatch('inspect',active)&&(!auth.binding.guest||!relatedBatch(active,actor)))" ref="report" :key="active.id" :batch="active" :batches="scopedBatches" :target="targetReport" @act="handleAction" @save="save" @save-draft="saveDraft" @revoke="revokeRecheck"/>
           </template>
         </main>
       </div>

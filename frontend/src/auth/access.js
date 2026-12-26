@@ -36,15 +36,19 @@ export function access(db,person,projects=examples){
     ['apply','采购特别申请','来料异常报告','提交特别申请','按异常单据申请，不得代替经理复核'],
     ['review','品质经理复核','采购特别申请及关联报告','逐单复核、按条件改判','提前结案须说明原因和处置结果，不得代签工程或 QE 意见']
   ]
-  for(const [key,...row] of guest)if(can(key))rights.push(feature(...row,source(key)))
-  if(iq('inspect'))rights.push(feature('检验模板','共用模板','维护检验模板','按原检验模板校验规则',source('inspect')))
+  for(const [key,...row] of guest)if(key==='team'?visibleBatch('team',null):can(key))rights.push(feature(...row,source(key)))
+  const unrestricted=visibleBatch('inspect',null)
+  if(unrestricted)rights.push(feature('检验模板','共用模板','维护检验模板','按原检验模板校验规则',source('inspect')))
   const own=b=>Boolean(person.actor)&&ownerOf(b)===person.actor
   const record=b=>item('IQC',b.id,b.name,statusOf(b),own(b)?'本人经办':'共同待检',b.code+' · '+b.supplier+' · '+b.qty+' 件')
   if(iq('ledger')){
     pages.ledger=batches.filter(b=>workMatches(b,'全部')&&visibleBatch('ledger',b)).map(record)
-    if(iq('inspect'))tasks.push(...batches.filter(b=>own(b)&&workMatches(b,'全部')).map(record))
-    const view=company('ledger')?'全公司未完成来料批次':sources('ledger').some(e=>e.id==='manager')?'采购申请关联批次':iq('inspect')?'个人与团队来料批次':'本人批次、共同待检'
-    rights.push(feature('来料台账',view,iq('inspect')?'录入、处置、贴标':'仅查看',iq('inspect')?'按批次归属及当前状态处理':'查看不授予检验或处置权限',source('ledger')))
+    tasks.push(...batches.filter(b=>own(b)&&workMatches(b,'全部')&&visibleBatch('inspect',b)).map(record))
+    for(const entry of sources('ledger')){
+      const edit=sources('inspect').includes(entry)
+      const view=entry.id==='manager'?(entry.scope.incoming?'仅采购申请关联批次':'全公司未完成来料批次'):edit?'个人与团队来料批次':'本人批次、共同待检'
+      rights.push(feature('来料台账',view,edit?'录入、处置、贴标':'仅查看',edit?'按批次归属及当前状态处理':'查看不授予检验或处置权限',entry.source))
+    }
   }
   if(iq('reports')){
     pages.reports=batches.filter(b=>visibleBatch('reports',b)&&b.records.length).map(record)

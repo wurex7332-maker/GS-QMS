@@ -46,14 +46,16 @@ export function grants(db,p){
   const source=(key,project)=>sources(key,project).map(e=>e.source).join('、')
   const company=key=>sources(key).some(e=>e.id==='manager'&&
     (projectReads.includes(key)?!e.scope.projects:e.scope.incoming!=='applications'))
+  // 对某一实际批次，只合并各角色独立计算的结果。无批次时仅判断不限批次的能力。
   function visibleBatch(key,batch){
     return sources(key).some(e=>{
-      if(e.id==='manager')return e.scope.incoming!=='applications'||relatedBatch(batch,'manager')
-      return key==='reports'||permits(e,'inspect')||canWork(batch,p.actor)
+      if(e.id==='manager')return e.scope.incoming!=='applications'||!!batch&&relatedBatch(batch,'manager')
+      return key==='reports'||permits(e,'inspect')||!!batch&&canWork(batch,p.actor)
     })
   }
   function effective(key,projects){
     if(!can(key))return false
+    if(key==='team')return visibleBatch('team',null)
     return ![...projectReads,'manage','exportLedger','register','follow','close'].includes(key)||
       projects.some(x=>can(key,x))
   }

@@ -38,8 +38,17 @@ function latestBinding(){
 }
 const auth=reactive({person,binding,show,
   currentGrants:()=>latestBinding().pe,
+  recheckBatches:(action,batches)=>{
+    try{
+      const link=latestBinding()
+      return batches.length>0&&batches.every(batch=>link.visibleBatch(action,batch))
+    }catch{return false}
+  },
   recheck:(key,project)=>{
-    try{return latestBinding().can?.(key,project)===true}
+    try{
+      const link=latestBinding()
+      return key==='team'?link.lead===true:link.can?.(key,project)===true
+    }
     catch{return false}
   },
   exit:()=>location.replace('/?auth=logout#/auth'),

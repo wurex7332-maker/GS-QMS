@@ -16,7 +16,7 @@ export function business(db,p,signing=false){
   }
   const {can,visibleBatch}=grants(db,p)
   const role=originalRole(p)
-  const lead=can('team')
+  const lead=visibleBatch('team',null)
   const canSign=p.actor==='qe'&&can('sign')
   const qe=['projects','issues','verify'].some(k=>can(k))
   const sign=canSign&&(signing||!qe)
@@ -27,7 +27,7 @@ export function business(db,p,signing=false){
   const project=!sign&&qe
   const iqcBoard=can('iqcBoard')
   const qeBoard=can('qeBoard')
-  const inspect=can('inspect')
+  const inspect=visibleBatch('inspect',null)
   const keys=new Set()
   if(guest||iqc){
     keys.add('workbench')

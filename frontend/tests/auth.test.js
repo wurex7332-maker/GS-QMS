@@ -267,3 +267,23 @@ test('UI-T04-G 旧授权按角色与功能分别取范围，覆盖兼岗、改�
   assert.deepEqual(reset.pages.projects.map(t=>t.target),['RX'])
   assert.equal(reset.pages.verify,undefined)
 })
+
+test('UI-T04 逐批授权：兼岗不得拼接查看和办理，整组目标逐批复核',()=>{
+  const db=initial(),who=currentPerson(db,actor(db,'chenmin'))
+  db.users.P01.roles=['iqc','manager']
+  db.roles.iqc=['ledger']
+  db.roles.manager=['ledger','inspect']
+  db.scopes.manager={...recommended(),incoming:'applications'}
+  const link=business(db,who)
+  const open={id:'A',records:[]}
+  const linked={id:'B',records:[{actions:[{type:'apply'}]}]}
+  const permitted=b=>link.visibleBatch('inspect',b)
+  assert.ok(link.visibleBatch('ledger',open))
+  assert.ok(!link.inspect&&!permitted(open))
+  assert.ok(permitted(linked))
+  assert.equal([linked,open].every(permitted),false)
+  assert.equal(permitted({...open,owner:'iqc2'}),false)
+  assert.equal(access(db,who).tasks.length,0)
+  db.scopes.manager=recommended()
+  assert.equal(business(db,who).visibleBatch('inspect',open),true)
+})
