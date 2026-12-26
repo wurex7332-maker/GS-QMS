@@ -6,6 +6,7 @@ import 'element-plus/theme-chalk/el-option.css'
 import 'element-plus/theme-chalk/el-popper.css'
 import 'element-plus/theme-chalk/el-scrollbar.css'
 import 'element-plus/theme-chalk/el-tag.css'
+import Workbench from './Workbench.vue'
 import Permissions from './Permissions.vue'
 import { useAccount } from './account'
 const {call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
@@ -39,10 +40,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       <p v-else>忘记密码或更换手机号，请联系系统管理员核实办理。</p>
     </form>
   </div>
-  <template v-else>
-    <header class="bar"><strong>GS 品质管理系统</strong><span>{{ actor.name }}　{{ actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':'' }}</span>
-      <ElButton :disabled="busy" @click="logout">退出登录</ElButton>
-    </header>
+  <Workbench v-else :actor="actor" :call="call" :busy="busy" :locked="!!(selected||issued?.temporary)" :error="error" @logout="logout">
     <section :class="{directory:actor.duty}">
       <p v-if="error" role="alert">{{error}}</p>
       <p v-if="notice" class="ok">{{notice}}</p>
@@ -58,7 +56,6 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
           :disabled="busy" :type="mode===k?'primary':'default'" @click="mode=k;notice='';error='';if(k==='accounts')reload()">{{label}}</ElButton>
       </div>
       <Permissions v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
-      <template v-else-if="!actor.duty"><h1>已登录</h1><p>当前账号没有账号管理权限。</p></template>
       <form v-else-if="selected && !pending" @submit.prevent="save" class="edit">
         <h1>{{labels[action]}} · {{selected.name}}</h1>
         <p>{{selected.org}} / {{selected.external}}　{{selected.masked}}</p>
@@ -108,7 +105,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
         </ElTable>
       </template>
     </section>
-  </template>
+  </Workbench>
 </template>
 <style scoped>
 .login{display:grid;grid-template-columns:55.55% 1fr;min-height:100vh;background:white;align-items:center}

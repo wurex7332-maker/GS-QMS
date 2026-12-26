@@ -32,7 +32,14 @@ const record=z.strictObject({actor:id,account:id,confirmedBy:id,at:z.string(),be
 const save=z.strictObject({role,confirmedBy:id,cover:z.enum(['absent','unreachable','peer']).optional(),
   key:z.string().regex(/^[a-f0-9-]{36}\.[a-f0-9-]{36}$/)})
 const roleResult=z.strictObject({id,version:z.int(),requestId:id})
+export const deskOutput=z.strictObject({
+  menu:z.array(area),
+  rights:z.array(z.strictObject({area,ops:z.array(op),source:z.string(),profile:options(profiles),
+    limit:z.array(scope),until:z.iso.datetime().nullable()})),
+  tasks:z.array(z.strictObject({id,area,op,progress:z.string().optional()}))
+})
 export const permissionApi={
+  workbench:{method:'POST',input:z.strictObject({}),output:deskOutput},
   roles:{method:'POST',input:z.strictObject({}),output:z.strictObject({roles:z.array(role),
     people:z.array(z.strictObject({person:id,account:id,binding:id,name:z.string(),org:z.string(),external:z.string(),masked:z.string()})),
     managers:z.array(z.strictObject({person:id,name:z.string()})),history:z.array(record)})},

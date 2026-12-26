@@ -1,3 +1,4 @@
+import {desk} from './workbench.ts'
 import type {Client} from 'pg'
 import {hash} from 'node:crypto'
 import {deny} from './authRoutes.ts'
@@ -55,6 +56,10 @@ async function directory(db:Client){
   return {people,roles,managers,history}
 }
 export async function access(db:Client,actor:Session,kind:keyof typeof api,input:unknown,requestId:string){
+  if(kind==='workbench'){
+    const rows=await objects(db)
+    return desk(actor.person,await grants(db,actor),rows)
+  }
   if(kind==='records'){
     const {area}=api.records.input.parse(input)
     return {rows:await visibleRecords(db,actor,'view',area)}

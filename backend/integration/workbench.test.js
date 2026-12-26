@@ -1,0 +1,56 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
+import {setup} from './access.js'
+test('AUTH-04 isolated IQC and QE accounts, shared home, B table and withdrawal',async t=>{
+  const {user,session,add,member,sample,save,post,object,origin,phone,pass,cleanups}=await setup(t)
+  const m=await member(user)
+  const extra=await add(user,'10000000008')
+  const qe=await member(user,'0008')
+  const iqc={...sample(m,['view','sign']),profile:'iqc',name:'来料岗'}
+  const projects={...sample(qe),profile:'qe',name:'项目岗',features:[{area:'reports',ops:['view']},{area:'projects',ops:['view']}]}
+  await save(iqc); await save(projects)
+  const id=await object({progress:'待签核',opinion:'不可见'},{relations:{[user]:{iqc:['own','sign','todo:sign'],qe:['linked']}}})
+  const get=h=>post('workbench',{},h)
+  assert.deepEqual((await get(session)).menu,['reports'])
+  assert.equal((await get(session)).tasks[0].id,id)
+  assert.deepEqual((await get(extra.session)).tasks,[])
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  cleanups.unshift(()=>browser.close())
+  async function enter(number,password){
+    const p=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1440,height:768}})
+    p.setDefaultTimeout(12000)
+    await p.goto(origin+'/#/auth')
+    await p.getByPlaceholder('请输入手机号').fill(number)
+    await p.getByPlaceholder('请输入密码').fill(password)
+    await p.getByRole('button',{name:'登录',exact:true}).click()
+    await expect(p.getByRole('heading',{name:'我的工作台'})).toHaveCount(1)
+    return p
+  }
+  const p=await enter(phone,pass)
+  const q=await enter('10000000008',extra.pass)
+  await expect(q.getByRole('button',{name:'我的项目',exact:true})).toHaveCount(1)
+  await expect(p.getByRole('button',{name:'我的项目',exact:true})).toHaveCount(0)
+  await save({...projects,version:1,members:[qe,m]})
+  const click=name=>p.getByRole('button',{name,exact:true}).click()
+  await click('刷新工作台')
+  await expect(p.getByRole('button',{name:'历史报告',exact:true})).toHaveCount(1)
+  await click('我的权限')
+  const panel=p.getByRole('dialog',{name:'我的权限'})
+  await expect(panel).toContainText('来料岗')
+  await expect(panel).toContainText('项目岗')
+  await expect(panel).toContainText('仅查看')
+  await expect(panel).toContainText('签核')
+  await panel.getByRole('button',{name:'关闭',exact:true}).last().click()
+  await click('历史报告')
+  await expect(p.getByText('待签核',{exact:true})).toBeVisible()
+  await expect(p.getByText('不可见',{exact:true})).toHaveCount(0)
+  await save({...iqc,version:1,members:[]})
+  await save({...projects,version:2,members:[qe]})
+  await click('刷新工作台')
+  await expect(p.getByRole('heading',{name:'我的工作台'})).toBeVisible()
+  await expect(p.getByText('待签核',{exact:true})).toHaveCount(0)
+  await post('record',{id,op:'view'},session,403)
+  await p.reload()
+  await expect(p.getByText('当前没有生效的业务权限')).toBeVisible()
+})
