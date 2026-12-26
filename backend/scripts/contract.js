@@ -3,6 +3,7 @@ import { writeFileSync,readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { failure, paths, statuses, query } from '../src/contract.ts'
+import { directoryApi,directoryError } from '../src/directory.ts'
 
 const response = (description,type)=>({
   description,content:{'application/json':{schema:z.toJSONSchema(type)}}
@@ -14,6 +15,15 @@ for(const [kind,path] of Object.entries(paths)){
     responses:{200:response(kind,statuses[kind]),400:response('Invalid request',failure),
       ...(kind==='ready'?{503:response('Unavailable',failure)}:{}),
       default:response('Error',failure)}
+  }}
+}
+for(const [name,route] of Object.entries(directoryApi)){
+  const body=route.method==='GET'?{'x-query-schema':z.toJSONSchema(route.input)}:
+    {requestBody:{required:true,content:{'application/json':{schema:z.toJSONSchema(route.input)}}}}
+  doc.paths[route.path]={[route.method.toLowerCase()]:{
+    operationId:'directory_'+name,'x-required-permission':'directory.import',
+    description:'仅限有目录导入权限的管理员。身份依赖未接入时拒绝访问。',
+    ...body,responses:{200:response(name,route.output),default:response('Error',directoryError)}
   }}
 }
 if(process.argv.includes('--write')) writeFileSync('openapi.json',JSON.stringify(doc,null,2)+'\n')

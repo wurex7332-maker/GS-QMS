@@ -48,3 +48,38 @@ Fastify 提供同源 HTTPS，启动时核对私有目录与静态目录隔离，
 - 请求开始、结果和运行日志由另一连接记录。拒绝及事务失败无生效事件。若提交后审计连接中断，开始记录可查，结果应按原键核实。日志仅记录标识、分类和时间。授权变更审计只用隔离样例验证。
 - 第一阶段前三片分别合入 [#18](https://github.com/wurex7332-maker/GS-QMS/pull/18)（61fb5b3）、[#19](https://github.com/wurex7332-maker/GS-QMS/pull/19)（4709b49）、[#20](https://github.com/wurex7332-maker/GS-QMS/pull/20)（bae8f9f）。各片复核步骤见上文。当前片证据见对应 BASE-04 PR。
 - 正式身份及授权由 AUTH-01 至 AUTH-03 补验，实际附件受控访问由 AUTH-05 补验。R01 真实主数据归属留 IN-01、IN-02、QE-01。R04 实际业务事件及签署、恢复留 IN-04、FLOW-02、FLOW-06、QE-04、REL-01。正式审计留存、恢复和容量目标待 D3。
+
+## AUTH-01 人员与组织目录隔离联调
+
+只使用虚构名单。主工程入口为 [5173 模拟登录](http://127.0.0.1:5173/?auth=1#/auth)。点击「模拟管理员」和「登录」，在「组织人员」中选择「导入名单」。导入记录在弹窗内从 PostgreSQL 回查，与模拟账号列表分开。导入既不开通账号，也不授予角色。
+
+**复核前提**　Node 24、已按上文安装两个目录的锁定依赖、OpenSSL、Edge 或 Chrome。使用仓库根目录执行下列命令，核对 5173 来自主工程。若未启动，在独立终端运行 `npm --prefix frontend run dev`。
+
+```powershell
+$env:OPENSSL = 'C:/Program Files/Git/usr/bin/openssl.exe'
+npm --prefix frontend run build
+npm --prefix backend run build
+$env:AUTH_MAIN = '1'
+Push-Location backend
+try {
+  node --test integration/directory.test.js
+} finally {
+  Pop-Location
+}
+```
+
+如需自己选择样例文件，保持 5173 运行，在 backend 目录执行 `node integration/directorySession.js`。仅该命令打开的浏览器页通过独立测试身份向本次临时 HTTPS 服务发送目录请求。关闭该页结束本次联调并回收测试库。普通 5173 标签页无此连接。正式服务未配置可信授权时拒绝目录请求，禁止用模拟账号或前端参数代替服务端授权。AUTH-02 会话及 AUTH-03 数据范围尚未接入。
+
+**样例**　准备两个单表 xlsx，表名「人员名单」，首行和下表前四列一致，均为纯文本。把前两条记录放在第一份，后三条放在第二份。每个文件最多 2 MB、500 行数据。第四条与首条重复，末条有空层级。
+
+| 来源组织标识 | 来源人员标识 | 姓名 | 部门路径 |
+| --- | --- | --- | --- |
+| ORG-DEMO | 0001 | 员工甲 | 品质部/来料检验组 |
+| ORG-DEMO | 0002 | 员工乙 | 工程部/项目组 |
+| ORG-DEMO | 0003 | 员工丙 | 品质部/来料检验组 |
+| ORG-DEMO | 0001 | 员工甲 | 品质部/来料检验组 |
+| ORG-DEMO | 0004 | 员工丁 | 品质部//检验组 |
+
+首次保存后 2 人。第二份预览拟新增 1、重复 1、异常 1。取消仍为 2 人，仅确认丙后 3 人。再次导入不增人。同名不同来源身份须核实后手动勾选，多部门可分行确认。存量差异不覆盖，缺席不停号，重新入职不自动重绑或复权。
+
+**接口与数据**　005 迁移新增人员、部门、任职原文及导入记录，运行角色只读和追加。契约见 [OpenAPI](openapi.json)。`/api/v1/directory` 下使用 GET `/persons` 和 POST `/imports/preview`、`/imports/confirm`。仅在内存保存预览校验摘要，10 分钟过期。保存时重新校验人员、权限、内容、目录版本及选中行。业务与回执同一事务，拒绝与故障独立审计。结果不明使用原键 POST `/imports/lookup`，确认未提交前可用 `/imports/void` 互斥核对，已提交则返回原结果。无定时任务、自动重试、真实钉钉或生产接入。
