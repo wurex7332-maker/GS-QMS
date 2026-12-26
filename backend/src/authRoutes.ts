@@ -4,7 +4,7 @@ import { authApi,authError,type Kind } from './authContract.ts'
 export type Context={cookie?:string,csrf?:string,id:string}
 export interface AuthProvider {
   run:(kind:Kind,ctx:Context,input:unknown)=>Promise<{data:unknown,cookie?:string|null}>
-  rejected?:(ctx:Context,input:unknown)=>Promise<void>
+  rejected?:(ctx:Context,input:unknown,kind:'manage'|'saveRole')=>Promise<void>
 }
 const errors={
   400:['INVALID_REQUEST','请检查填写内容与办理依据'],
@@ -27,9 +27,9 @@ export function context(req:FastifyRequest):Context{
 export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
   for(const kind of Object.keys(authApi) as Kind[]){
     const route=authApi[kind]
-    app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit:4096,
+    app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit:kind==='saveRole'?512*1024:4096,
       async onError(req){
-        if(kind==='manage') await provider?.rejected?.(context(req),null)
+        if(kind==='manage'||kind==='saveRole') await provider?.rejected?.(context(req),null,kind)
       },
       async handler(req,reply){
         const ctx=context(req)
@@ -50,8 +50,8 @@ export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
           return reply.send(out)
         }catch(err){
           let status=(err as {authStatus?:keyof typeof errors})?.authStatus??500
-          if(!entered && kind==='manage'){
-            try{await provider?.rejected?.(ctx,req.body)}catch{status=503}
+          if(!entered && (kind==='manage'||kind==='saveRole')){
+            try{await provider?.rejected?.(ctx,req.body,kind)}catch{status=503}
           }
           const [code,message]=errors[status]??errors[500]
           return reply.code(status).send(authError.parse({code,message,requestId:req.id}))

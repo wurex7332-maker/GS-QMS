@@ -1,3 +1,4 @@
+import { permissionApi } from './permission.ts'
 import { z } from 'zod'
 
 const phone=z.string().regex(/^1[0-9]{10}$/)
@@ -26,6 +27,7 @@ export const authError=z.strictObject({code:z.enum(['INVALID_REQUEST','UNAUTHORI
   'UNAVAILABLE','INTERNAL_ERROR','LIMIT']),message:z.string(),requestId:z.uuid()})
 const lookup=z.union([result,z.strictObject({unknown:z.literal(true)}),z.strictObject({void:z.literal(true)})])
 export const authApi={
+  ...permissionApi,
   login:{method:'POST',input:z.strictObject({phone,password}),output:session},
   session:{method:'GET',input:empty,output:session},
   logout:{method:'POST',input:empty,output:done},

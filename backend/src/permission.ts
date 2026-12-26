@@ -1,0 +1,82 @@
+import { z } from 'zod'
+
+export const profiles={iqc:'IQC 检验员',qe:'QE 工程师',pe:'项目工程',leader:'品质组长',supervisor:'品质主管',
+  manager:'品质经理',purchase:'采购',plan:'计划部',engineering:'制工部',design:'设计开发部',production:'生产',warehouse:'仓库'}
+export const areas={ledger:'来料台账',reports:'历史报告',projects:'我的项目',issues:'问题台账',verify:'验证清单',
+  improvement:'本人改善',purchase:'采购特别申请',iqcBoard:'来料品质看板',qeBoard:'项目问题看板'}
+export const operations={view:'查看',add:'新增',edit:'编辑',inspect:'检验与处置',sign:'签核',close:'结案',
+  print:'打印',export:'导出',measure:'实测字段',upload:'关联附件',download:'下载附件'}
+function options<T extends Record<string,string>>(o:T){return z.enum(Object.keys(o) as [keyof T & string,...(keyof T & string)[]])}
+const area=options(areas),op=options(operations)
+export type Op=z.infer<typeof op>
+export type Area=z.infer<typeof area>
+const feature=z.strictObject({area,ops:z.array(op).min(1).max(11)})
+export const scope=z.string().regex(/^(project|team|supplier|customer|item|batch|document|workshop|issue):[^\s:]{1,64}$/)
+const id=z.uuid().regex(/^[0-9a-f-]+$/)
+const member=z.strictObject({person:id,account:id,binding:id,limit:z.array(scope).max(50),
+  until:z.iso.datetime().nullable()})
+export const role=z.strictObject({id,name:z.string().trim().min(1).max(32),version:z.int().min(0),
+  profile:options(profiles),features:z.array(feature).max(9),members:z.array(member).max(500)})
+export type Role=z.infer<typeof role>
+export type Grant=Pick<Role,'profile'|'features'> & {limit:string[]}
+const field=z.string().max(1024).optional()
+export const fields=z.strictObject({progress:field,decision:field,result:field,defect:field,picture:field,
+  measure:field,opinion:field,performance:field})
+export const facts=z.strictObject({area,formal:z.boolean(),keys:z.array(scope),fields,
+  relations:z.record(id,z.partialRecord(options(profiles),z.array(z.string()))),signed:z.array(id).optional()})
+export type Facts=z.infer<typeof facts>
+export const visible=z.strictObject({id,version:z.int().positive(),area,fields})
+export const objectRequest=z.strictObject({id,op})
+const record=z.strictObject({actor:id,account:id,confirmedBy:id,at:z.string(),before:role.nullable(),after:role,
+  cover:z.string().nullable(),requestId:id})
+const save=z.strictObject({role,confirmedBy:id,cover:z.enum(['absent','unreachable','peer']).optional(),
+  key:z.string().regex(/^[a-f0-9-]{36}\.[a-f0-9-]{36}$/)})
+const roleResult=z.strictObject({id,version:z.int(),requestId:id})
+export const permissionApi={
+  roles:{method:'POST',input:z.strictObject({}),output:z.strictObject({roles:z.array(role),
+    people:z.array(z.strictObject({person:id,account:id,binding:id,name:z.string(),org:z.string(),external:z.string(),masked:z.string()})),
+    managers:z.array(z.strictObject({person:id,name:z.string()})),history:z.array(record)})},
+  saveRole:{method:'POST',input:save,output:roleResult},
+  roleReceipt:{method:'POST',input:save.pick({key:true}).extend({cancel:z.boolean()}),
+    output:z.union([roleResult,z.strictObject({state:z.enum(['unknown','void'])})])},
+  records:{method:'POST',input:z.strictObject({area}),output:z.strictObject({rows:z.array(visible)})},
+  record:{method:'POST',input:objectRequest,output:visible}
+} as const
+export type Change=z.infer<typeof save>
+
+// Facts and responsibility edges are supplied by the owning service, never by the request.
+export function project(person:string,grants:Grant[],f:Facts,operation:Op){
+  const out:z.infer<typeof fields>={}
+  let allowed=false
+  for(const {profile,features,limit} of grants){
+    // A duty in one post never supplies responsibility or action eligibility in another.
+    const rel=f.relations[person]?.[profile]??[]
+    const feature=features.find(x=>x.area===f.area)
+    if(!feature?.ops.includes('view') || !feature.ops.includes(operation)) continue
+    if(limit.length && !limit.some(k=>f.keys.includes(k))) continue
+    const technical=profile==='engineering'||profile==='design'
+    const outside=technical||['purchase','production','plan','warehouse'].includes(profile)
+    const manager=profile==='manager'
+    const own=rel.includes('own')
+    const managed=(profile==='leader'&&rel.includes('team'))||
+      (profile==='supervisor'&&(rel.includes('team')||rel.includes('project')))
+    const cross=!outside && profile!=='pe' && f.formal && rel.includes('linked') &&
+      ['ledger','reports'].includes(f.area)
+    const direct=outside?rel.includes('responsible'):profile==='pe'?own&&f.area==='improvement':own||managed||manager
+    if(!direct && !(cross&&operation==='view')) continue
+    if(!f.formal && (!own||outside)) continue
+    if(!['view','print','export','download','measure'].includes(operation) && !rel.includes(operation)) continue
+    if(operation==='sign' && f.signed?.includes(person)) continue
+    if(operation==='close' && (profile!=='qe'||!rel.includes('project'))) continue
+    if(operation==='inspect' && !['iqc','leader'].includes(profile)) continue
+    const detail=!['plan','warehouse'].includes(profile)
+    const measurements=!outside||technical||(['production','purchase'].includes(profile)&&feature.ops.includes('measure'))
+    if(operation==='measure'&&!measurements) continue
+    allowed=true
+    const {progress,decision,result,defect,picture,measure,opinion,performance}=f.fields
+    Object.assign(out,{progress,decision,result},detail?{defect,picture}:{},measurements?{measure}:{},
+      (technical||!outside)&&direct&&rel.includes('opinion')?{opinion}:{},
+      !outside&&own&&rel.includes('performance')?{performance}:{})
+  }
+  return allowed?Object.fromEntries(Object.entries(out).filter(([,v])=>v!==undefined)):null
+}
