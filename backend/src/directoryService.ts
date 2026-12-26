@@ -13,7 +13,7 @@ export interface DirectoryAccess {
   identify:(req:FastifyRequest)=>Promise<Actor|null>|Actor|null
   acquire:()=>Promise<Connections>
   // Must read current authority inside this transaction. The prototype is never trusted.
-  authorize:(db:Client,actor:Actor,request:FastifyRequest)=>Promise<boolean>
+  authorize:(db:Client,actor:Actor,purpose:keyof typeof api,batchId:string|null)=>Promise<boolean>
 }
 
 const digest=(data:unknown)=>hash('sha256',JSON.stringify(data))
@@ -99,7 +99,8 @@ export function directoryHandler(access?:DirectoryAccess){
       const key=parse(api.lookup.input.shape.key,(req.body as {key?:unknown}|null)?.key)
       await lockRequest(db,[actor.person,'directory_import',key])
     }
-    if(!access || await access.authorize(db,actor,req)!==true) fail(403,'无目录管理权限')
+    const purpose=Object.keys(api).find(key=>api[key as keyof typeof api].path===path) as keyof typeof api|undefined
+    if(!access || !purpose || await access.authorize(db,actor,purpose,null)!==true) fail(403,'无目录管理权限')
     if(Object.keys(req.query as object).length) fail(400,'不接受查询参数')
     if(path===api.list.path) return api.list.output.parse({
       person:actor.person,epoch:actor.epoch,people:await people(db)
@@ -120,6 +121,8 @@ export function directoryHandler(access?:DirectoryAccess){
       from directory_import where actor=$1 and request_key=$2`,[actor.person,ref.key])).rows[0]
     const fingerprint=body?digest([body.previewId,body.rows,[...body.lines].sort((a,b)=>a-b)]):''
     if(saved){
+      // Returning an earlier result requires current read access to that batch.
+      if(await access.authorize(db,actor,'lookup',saved.batchId)!==true) fail(403,'无回执查阅权限')
       const {digest:stored,...summary}=saved
       if(body && fingerprint!==stored) fail(409,'请求键已对应其他内容')
       return api.confirm.output.parse({state:'done',...summary})
@@ -139,7 +142,7 @@ export function directoryHandler(access?:DirectoryAccess){
     if(!body) return api.lookup.output.parse({state:'unknown'})
     // Serialize manual imports, including different keys and concurrent first inserts.
     await lockRequest(db,['directory_import','publish'])
-    if(await access.authorize(db,actor,req)!==true) fail(403,'无目录管理权限')
+    if(await access.authorize(db,actor,'confirm',null)!==true) fail(403,'无目录管理权限')
     const current=await people(db)
     const proof=previews.get(body.previewId)
     if(!proof || proof.expires<=Date.now() ||

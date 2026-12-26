@@ -1,6 +1,6 @@
 import { z } from 'zod'
-const field=z.string().max(128)
-export const entry=z.strictObject({org:field,external:field,name:field,path:z.string().max(512)})
+// Transport shape is strict; diagnose individual field lengths before selection and again on save.
+export const entry=z.strictObject({org:z.string(),external:z.string(),name:z.string(),path:z.string()})
 export const previewInput=z.strictObject({rows:z.array(entry).min(1).max(500)})
 const rowStatus=z.enum(['new','duplicate','invalid','review'])
 const previewRow=entry.extend({line:z.int(),status:rowStatus,reason:z.string()})
@@ -27,9 +27,14 @@ export const directoryError=z.strictObject({
 export type Row=z.infer<typeof entry>
 export type Stored=Row & {inactive:boolean,personId:string}
 export const identityKey=(row:Row)=>JSON.stringify([row.org,row.external])
+const fields={org:'来源组织标识',external:'来源人员标识',name:'姓名',path:'部门路径'}
 function invalid(row:Row){
-  if(Object.values(row).some(v=>!v.trim())) return '必填项缺失'
-  if(Object.values(row).some(v=>v.trim()!==v || /[\x00-\x1f]/.test(v))) return '请检查首尾空格或控制字符'
+  for(const key of Object.keys(fields) as (keyof Row)[]){
+    const value=row[key],limit=key==='path'?512:128
+    if(!value.trim()) return fields[key]+'不能为空'
+    if(value.length>limit) return fields[key]+'不能超过 '+limit+' 个字符'
+    if(value.trim()!==value || /[\x00-\x1f]/.test(value)) return fields[key]+'含首尾空格或控制字符'
+  }
   const parts=row.path.split('/')
   if(parts.some(p=>!p.trim() || p!==p.trim() || p==='.' || p==='..')) return '部门路径缺级或格式错误'
   if(new Set(parts).size!==parts.length) return '部门层级疑似循环'

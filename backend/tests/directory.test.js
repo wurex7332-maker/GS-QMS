@@ -35,3 +35,13 @@ test('AUTH-01 no configured identity means no directory access even with forged 
     assert.equal(r.json().code,'FORBIDDEN')
   }
 })
+
+test('AUTH-01 an overlong field identifies its Excel row without blocking the other rows',()=>{
+  const {rows}=previewInput.parse({rows:[row('001','可用'),row('002','甲'.repeat(129))]})
+  const [ok,bad]=classify(rows,[])
+  assert.equal(ok.status,'new')
+  assert.equal(bad.line,3)
+  assert.equal(bad.status,'invalid')
+  assert.match(bad.reason,/姓名.*128/)
+  assert.doesNotMatch(bad.reason,/甲/)
+})

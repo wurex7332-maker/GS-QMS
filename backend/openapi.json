@@ -298,20 +298,16 @@
                         "type": "object",
                         "properties": {
                           "org": {
-                            "type": "string",
-                            "maxLength": 128
+                            "type": "string"
                           },
                           "external": {
-                            "type": "string",
-                            "maxLength": 128
+                            "type": "string"
                           },
                           "name": {
-                            "type": "string",
-                            "maxLength": 128
+                            "type": "string"
                           },
                           "path": {
-                            "type": "string",
-                            "maxLength": 512
+                            "type": "string"
                           },
                           "personId": {
                             "type": "string",
@@ -405,20 +401,16 @@
                       "type": "object",
                       "properties": {
                         "org": {
-                          "type": "string",
-                          "maxLength": 128
+                          "type": "string"
                         },
                         "external": {
-                          "type": "string",
-                          "maxLength": 128
+                          "type": "string"
                         },
                         "name": {
-                          "type": "string",
-                          "maxLength": 128
+                          "type": "string"
                         },
                         "path": {
-                          "type": "string",
-                          "maxLength": 512
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -459,20 +451,16 @@
                         "type": "object",
                         "properties": {
                           "org": {
-                            "type": "string",
-                            "maxLength": 128
+                            "type": "string"
                           },
                           "external": {
-                            "type": "string",
-                            "maxLength": 128
+                            "type": "string"
                           },
                           "name": {
-                            "type": "string",
-                            "maxLength": 128
+                            "type": "string"
                           },
                           "path": {
-                            "type": "string",
-                            "maxLength": 512
+                            "type": "string"
                           },
                           "line": {
                             "type": "integer",
@@ -588,20 +576,16 @@
                       "type": "object",
                       "properties": {
                         "org": {
-                          "type": "string",
-                          "maxLength": 128
+                          "type": "string"
                         },
                         "external": {
-                          "type": "string",
-                          "maxLength": 128
+                          "type": "string"
                         },
                         "name": {
-                          "type": "string",
-                          "maxLength": 128
+                          "type": "string"
                         },
                         "path": {
-                          "type": "string",
-                          "maxLength": 512
+                          "type": "string"
                         }
                       },
                       "required": [

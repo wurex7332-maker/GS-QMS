@@ -28,8 +28,14 @@ async function fixture(t){
 }
 
 test('AUTH-01 independent connections, preview integrity, permissions, rollback and history',async t=>{
-  const {db,actor,call,command,confirm}=await fixture(t)
+  const {db,actor,call,command,confirm,directory}=await fixture(t)
   const list=async()=> (await call('persons')).people
+  const invalid=[first[0],entry('0013','甲'.repeat(129))]
+  const check=await call('imports/preview',{rows:invalid})
+  assert.equal(check.rows[0].status,'new')
+  assert.equal(check.rows[1].line,3)
+  assert.match(check.rows[1].reason,/姓名.*128/)
+  await confirm(await command(invalid,[2,3]),409)
   const initial=await command(first,[2,3])
   assert.deepEqual(await list(),[])
   const [one,two]=await Promise.all([confirm(initial),confirm(initial)])
@@ -66,6 +72,17 @@ test('AUTH-01 independent connections, preview integrity, permissions, rollback 
   const lookup={operation:winner.operation,key:winner.key}
   assert.deepEqual(await call('imports/lookup',lookup),race[saved])
   assert.deepEqual(await call('imports/void',lookup),race[saved])
+  const originalPolicy=directory.authorize
+  directory.authorize=async(_db,_actor,purpose,batchId)=>
+    !(purpose==='lookup' && batchId===race[saved].batchId)
+  for(const path of ['lookup','confirm','void']){
+    const blocked=await call('imports/'+path,path==='confirm'?winner:lookup,403)
+    assert.equal(blocked.code,'FORBIDDEN')
+    assert.ok(!('batchId' in blocked))
+  }
+  assert.equal((await list()).length,3)
+  assert.equal((await db.owner.query('select * from directory_import')).rowCount,2)
+  directory.authorize=originalPolicy
   const lost=await command([entry('0010','未送达')],[2])
   const ref={operation:lost.operation,key:lost.key}
   assert.equal((await call('imports/lookup',ref)).state,'unknown')
