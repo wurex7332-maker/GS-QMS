@@ -56,6 +56,7 @@ test('D1 account binding, self-escalation, expiry, field filtering and revocatio
   await p.getByPlaceholder('请输入密码').fill(pw)
   const click=name=>p.getByRole('button',{name,exact:true}).click()
   await click('登录')
+  await click('账号管理')
   await click('角色管理')
   await expect(p.getByText(role.name,{exact:true}).first()).toBeVisible()
   await click('新增角色')

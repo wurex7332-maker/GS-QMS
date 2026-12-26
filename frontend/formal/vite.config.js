@@ -12,6 +12,9 @@ export default defineConfig({
           const path=id.replaceAll('\\','/')
           if(path.includes('/node_modules/') || path.includes('/frontend/formal/') ||
              path.endsWith('/backend/src/contract.ts') || path.endsWith('/backend/src/authContract.ts') || path.endsWith('/backend/src/permission.ts') || path.startsWith('\0')) continue
+          const component=path.split('?')[0]
+          if(path.endsWith('/frontend/public/gs.svg?inline')||component.endsWith('/frontend/src/AppFrameLayout.vue')||
+             component.endsWith('/frontend/src/quality/IqcNavigation.vue')) continue
           this.error('正式入口不允许引入 '+path)
         }
         if(/QA-IQC-01|GS-1001|模拟身份|\/demos\/|localStorage|sessionStorage/.test(chunk.code))

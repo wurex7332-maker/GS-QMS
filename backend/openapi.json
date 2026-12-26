@@ -977,6 +977,268 @@
         }
       }
     },
+    "/api/v1/auth/workbench": {
+      "post": {
+        "operationId": "auth_workbench",
+        "description": "同源 HTTPS。登录后使用 __Host-qms 安全 Cookie。账号操作仅限主备管理员。",
+        "parameters": [
+          {
+            "name": "x-qms-client",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "web"
+            }
+          },
+          {
+            "name": "x-qms-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "workbench",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "menu": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "ledger",
+                          "reports",
+                          "projects",
+                          "issues",
+                          "verify",
+                          "improvement",
+                          "purchase",
+                          "iqcBoard",
+                          "qeBoard"
+                        ]
+                      }
+                    },
+                    "rights": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "area": {
+                            "type": "string",
+                            "enum": [
+                              "ledger",
+                              "reports",
+                              "projects",
+                              "issues",
+                              "verify",
+                              "improvement",
+                              "purchase",
+                              "iqcBoard",
+                              "qeBoard"
+                            ]
+                          },
+                          "ops": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "view",
+                                "add",
+                                "edit",
+                                "inspect",
+                                "sign",
+                                "close",
+                                "print",
+                                "export",
+                                "measure",
+                                "upload",
+                                "download"
+                              ]
+                            }
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "profile": {
+                            "type": "string",
+                            "enum": [
+                              "iqc",
+                              "qe",
+                              "pe",
+                              "leader",
+                              "supervisor",
+                              "manager",
+                              "purchase",
+                              "plan",
+                              "engineering",
+                              "design",
+                              "production",
+                              "warehouse"
+                            ]
+                          },
+                          "limit": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^(project|team|supplier|customer|item|batch|document|workshop|issue):[^\\s:]{1,64}$"
+                            }
+                          },
+                          "until": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "area",
+                          "ops",
+                          "source",
+                          "profile",
+                          "limit",
+                          "until"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "allOf": [
+                              {
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              {
+                                "pattern": "^[0-9a-f-]+$"
+                              }
+                            ]
+                          },
+                          "area": {
+                            "type": "string",
+                            "enum": [
+                              "ledger",
+                              "reports",
+                              "projects",
+                              "issues",
+                              "verify",
+                              "improvement",
+                              "purchase",
+                              "iqcBoard",
+                              "qeBoard"
+                            ]
+                          },
+                          "op": {
+                            "type": "string",
+                            "enum": [
+                              "view",
+                              "add",
+                              "edit",
+                              "inspect",
+                              "sign",
+                              "close",
+                              "print",
+                              "export",
+                              "measure",
+                              "upload",
+                              "download"
+                            ]
+                          },
+                          "progress": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "area",
+                          "op"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "menu",
+                    "rights",
+                    "tasks"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_REQUEST",
+                        "UNAUTHORIZED",
+                        "FORBIDDEN",
+                        "CONFLICT",
+                        "UNAVAILABLE",
+                        "INTERNAL_ERROR",
+                        "LIMIT"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/roles": {
       "post": {
         "operationId": "auth_roles",

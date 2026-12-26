@@ -3,7 +3,7 @@ import {computed, nextTick, onDeactivated, onUnmounted, ref, watch} from 'vue'
 import {ElButton, ElIcon} from 'element-plus'
 import {Expand, Fold, Lock} from '@element-plus/icons-vue'
 
-const props=defineProps({menus:Array, view:String, label:{type:String,default:'IQC 左侧导航'}})
+const props=defineProps({logo:{type:String,default:'/gs.svg'},menus:Array, view:String, label:{type:String,default:'IQC 左侧导航'}})
 const emit=defineEmits(['select'])
 const nav=ref(null)
 const mode=ref('collapsed')
@@ -82,7 +82,7 @@ onUnmounted(cancelPreview)
   <nav ref="nav" :aria-label="label" class="iqc-nav" :class="{expanded,'is-pinned':pinned}"
     @mouseenter="enter" @mouseleave="leave" @keydown.esc="escape">
     <div class="rail">
-      <div class="brand"><img src="/gs.svg" width="31" height="31" alt="GS QMS"></div>
+      <div class="brand"><img :src="logo" width="31" height="31" alt="GS QMS"></div>
       <div class="modules">
         <ElButton v-for="item in menus" :key="item.id" text class="module"
           :class="{current:item===active, browsing:expanded && item===drawer}"
