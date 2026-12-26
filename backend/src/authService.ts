@@ -1,3 +1,5 @@
+import {snapshotQuery} from './snapshot.ts'
+import {snapshotApi} from './snapshotContract.ts'
 import {attachment,recoverUpload} from './attachments.ts'
 import {fileApi} from './fileContract.ts'
 import { access } from './access.ts'
@@ -126,7 +128,7 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
     async function apply(){
       if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
       // Serialize short administrative changes to avoid opposite-order peer locks.
-      if(cmd || kind in permissionApi || kind in fileApi) await lockRequest(db,['auth','administration'])
+      if(cmd || kind in permissionApi || kind in fileApi || kind in snapshotApi) await lockRequest(db,['auth','administration'])
       // Login replaces the cookie's previous session. Wait for that session's
       // admitted work; queued requests must read it again after this lock.
       if(ctx.cookie) await lockRequest(db,['auth_session',digest(ctx.cookie)])
@@ -138,6 +140,11 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return result
       }
       const actor=await current(db,ctx,epoch,kind)
+      if(kind in snapshotApi){
+        const data=await snapshotQuery(db,actor,kind as keyof typeof snapshotApi,input)
+        await current(db,ctx,epoch,kind)
+        return {data}
+      }
       if(kind in fileApi){
         const data=await attachment(db,actor,kind as keyof typeof fileApi,input,ctx.id,root,path=>{created=path})
         await current(db,ctx,epoch,kind)
