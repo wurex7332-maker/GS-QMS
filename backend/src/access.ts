@@ -19,7 +19,7 @@ export async function grants(db:Client,who:Session){
   const roles=await templates(db)
   return roles.flatMap(({id,name,profile,features,version,members})=>members.filter(m=>
     m.account===who.account && m.person===who.person && m.binding===account.binding &&
-    (!m.until||Date.parse(m.until)>Date.now())).map(({limit,until})=>({id,name,profile,features,version,limit,until})))
+    live(m)).map(({limit,until})=>({id,name,profile,features,version,limit,until})))
 }
 export async function objects(db:Client,id?:string){
   const rows=await db.query('select id,version,facts from access_object'+(id?' where id=$1':'')+' order by id',id?[id]:[])
@@ -40,10 +40,13 @@ function validate(next:Role){
     next.features.some(f=>!f.ops.includes('view')||!unique(f.ops))||
     next.members.some(m=>m.until && Date.parse(m.until)<=Date.now())) deny(400)
 }
+function live(m:Role['members'][number]){
+  return m.until===null||Date.parse(m.until)>Date.now()
+}
 async function directory(db:Client){
   const people=await eligible(db)
   const active=new Set(people.map(p=>p.binding))
-  const roles=(await templates(db)).map(r=>({...r,members:r.members.filter(m=>active.has(m.binding))}))
+  const roles=(await templates(db)).map(r=>({...r,members:r.members.filter(m=>live(m)&&active.has(m.binding))}))
   const managers=(await db.query(`select person,name from auth_officer join directory_person
     on person_id=person where kind='quality' and not inactive`)).rows
   const history=(await db.query(`select actor,account,confirmed_by as "confirmedBy",cover,
@@ -91,7 +94,7 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
   const prior=current.find(r=>r.id===next.id)
   if((prior?.version??0)!==next.version) deny(409)
   const users=await eligible(db)
-  const previous=prior?.members.filter(m=>users.some(p=>p.binding===m.binding))??[]
+  const previous=prior?.members.filter(m=>live(m)&&users.some(p=>p.binding===m.binding))??[]
   if([...next.members,...previous].some(m=>m.person===actor.person)) deny(403)
   if(actor.duty==='backup'){
     if(!cover) deny(403)

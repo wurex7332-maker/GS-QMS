@@ -36,7 +36,7 @@ export async function setup(t){
   async function object(fields,extra={}){
     const id=randomUUID()
     await query('insert into access_object(id,facts) values($1,$2)',[id,{formal:true,area:'reports',
-      keys:['supplier:A'],relations:{[user]:['responsible','upload']},fields,...extra}])
+      keys:['supplier:A'],relations:{[user]:{purchase:['responsible','upload']}},fields,...extra}])
     return id
   }
   return {...env,admin,peer,post,key,roles,member,save,session,pass,sample,object,add,login,cleanups}

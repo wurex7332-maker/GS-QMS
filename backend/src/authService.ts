@@ -43,7 +43,12 @@ async function login(db:Client,ctx:Context,epoch:string,phone:string,verified:st
   return {data:await current(db,{...ctx,cookie},epoch,'session'),cookie}
 }
 
-type Attempt={actor?:string,operator?:string,person?:string|null,account?:string|null,reason?:string,confirmedBy?:string}
+type Attempt={actor?:string,operator?:string,person?:string|null,account?:string|null,reason?:string,confirmedBy?:string,roleId?:string|null}
+function roleAttempt(input:unknown):Attempt{
+  const value=input as {role?:{id?:unknown},confirmedBy?:unknown,cover?:unknown}|null
+  const reason=z.enum(['absent','unreachable','peer']).safeParse(value?.cover).data
+  return {roleId:uuid(value?.role?.id),confirmedBy:uuid(value?.confirmedBy)??undefined,reason}
+}
 function metadata(input:unknown):Attempt{
   const parsed=authApi.manage.input.safeParse(input)
   if(!parsed.success){
@@ -57,8 +62,8 @@ export function authService(pool:Pool,audit:Pool,epoch:string):AuthProvider{
   const attempts=new Map<string,{n:number,end:number}>()
   async function log(ctx:Context,operation:string,info:Attempt,outcome:string){
     await audit.query(`insert into auth_attempt(request_id,operation,actor,operator_account,
-      person,account,reason,outcome,confirmed_by) values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [ctx.id,operation,info.actor,info.operator,info.person,info.account,info.reason,outcome,info.confirmedBy])
+      person,account,reason,outcome,confirmed_by,role_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [ctx.id,operation,info.actor,info.operator,info.person,info.account,info.reason,outcome,info.confirmedBy,info.roleId])
   }
   async function identify(ctx:Context,info:Attempt){
     if(!ctx.cookie) return
@@ -66,14 +71,14 @@ export function authService(pool:Pool,audit:Pool,epoch:string):AuthProvider{
     if(row) Object.assign(info,{actor:row.person,operator:row.account})
   }
   return {
-    async rejected(ctx,input){
-      const info=metadata(input)
+    async rejected(ctx,input,kind){
+      const info=kind==='saveRole'?roleAttempt(input):metadata(input)
       await identify(ctx,info)
-      await log(ctx,'manage',info,'denied')
+      await log(ctx,kind,info,'denied')
     },
     async run(kind,ctx,input){
       const cmd=kind==='manage'?authApi.manage.input.parse(input):undefined
-      const info:Attempt=metadata(cmd)
+      const info:Attempt=kind==='saveRole'?roleAttempt(input):metadata(cmd)
       const operation=cmd?.action??kind
       if(kind!=='login') await identify(ctx,info)
       await log(ctx,operation,info,'started')

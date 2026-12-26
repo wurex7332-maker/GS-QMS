@@ -5,12 +5,14 @@ import 'element-plus/theme-chalk/el-checkbox.css'
 import {profiles,areas,operations,permissionApi} from '../../backend/src/permission'
 const props=defineProps(['actor','call','mode'])
 const data=shallowRef(),draft=ref(),confirmedBy=ref(''),cover=ref(),message=ref(''),busy=ref(false)
+const scopeText=ref({})
 const slot='role.'+props.actor.account
 const waiting=ref(history.state?.[slot])
 const name=id=>data.value.people.find(p=>p.person===id)?.name||data.value.managers.find(p=>p.person===id)?.name||id
 const owns=computed(()=>draft.value?.members.some(m=>m.person===props.actor.person))
 function edit(role){
   draft.value=role?structuredClone(role):{id:crypto.randomUUID(),version:0,name:'',profile:'iqc',features:[],members:[]}
+  scopeText.value=Object.fromEntries(draft.value.members.map(m=>[m.account,m.limit.join(',')]))
   confirmedBy.value='';cover.value=undefined;message.value=''
 }
 function ops(area){return draft.value.features.find(f=>f.area===area)?.ops||[]}
@@ -24,6 +26,7 @@ function toggle(area,op,checked){
 }
 const member=p=>draft.value.members.find(m=>m.account===p.account)
 function assign(p,on){
+  if(on) scopeText.value[p.account]=''
   if(on) draft.value.members.push({account:p.account,person:p.person,binding:p.binding,limit:[],until:null})
   else draft.value.members=draft.value.members.filter(m=>m.account!==p.account)
 }
@@ -42,7 +45,12 @@ function pending(key){
   history.replaceState({...history.state,[slot]:key},'')
 }
 function save(){return run(async()=>{
-  const parsed=permissionApi.saveRole.input.safeParse({role:draft.value,confirmedBy:confirmedBy.value,
+  const members=draft.value.members.map(m=>{
+    const raw=scopeText.value[m.account]
+    const limit=raw===''?[]:raw.split(/[,，]/).map(k=>k.trim())
+    return {...m,limit}
+  })
+  const parsed=permissionApi.saveRole.input.safeParse({role:{...draft.value,members},confirmedBy:confirmedBy.value,
     cover:cover.value,key:props.actor.epoch+'.'+crypto.randomUUID()})
   if(!parsed.success)throw Error('请核对角色名称、确认人、范围和有效期')
   pending(parsed.data.key)
@@ -110,7 +118,7 @@ onMounted(()=>run(refresh))
             <div v-for="p in data.people" :key="p.account">
               <ElCheckbox :model-value="!!member(p)" :disabled="p.person===actor.person" @change="on=>assign(p,on)">{{p.name}} · {{p.org}} / {{p.external}} · {{p.masked}}</ElCheckbox>
               <template v-if="member(p)">
-                <ElInput :model-value="member(p).limit.join(',')" placeholder="范围，如 project:A,supplier:B" @change="v=>member(p).limit=v.split(/[,，]/).map(s=>s.trim()).filter(Boolean)"/>
+                <ElInput v-model="scopeText[p.account]" placeholder="范围，如 project:A,supplier:B"/>
                 <label>失效时间（可选）<input type="datetime-local" :value="local(member(p).until)" @change="e=>member(p).until=e.target.value?new Date(e.target.value).toISOString():null"/></label>
               </template>
             </div>

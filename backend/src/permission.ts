@@ -23,7 +23,7 @@ const field=z.string().max(1024).optional()
 export const fields=z.strictObject({progress:field,decision:field,result:field,defect:field,picture:field,
   measure:field,opinion:field,performance:field})
 export const facts=z.strictObject({area,formal:z.boolean(),keys:z.array(scope),fields,
-  relations:z.record(id,z.array(z.string())),signed:z.array(id).optional()})
+  relations:z.record(id,z.partialRecord(options(profiles),z.array(z.string()))),signed:z.array(id).optional()})
 export type Facts=z.infer<typeof facts>
 export const visible=z.strictObject({id,version:z.int().positive(),area,fields})
 export const objectRequest=z.strictObject({id,op})
@@ -46,10 +46,11 @@ export type Change=z.infer<typeof save>
 
 // Facts and responsibility edges are supplied by the owning service, never by the request.
 export function project(person:string,grants:Grant[],f:Facts,operation:Op){
-  const rel=f.relations[person]??[]
   const out:z.infer<typeof fields>={}
   let allowed=false
   for(const {profile,features,limit} of grants){
+    // A duty in one post never supplies responsibility or action eligibility in another.
+    const rel=f.relations[person]?.[profile]??[]
     const feature=features.find(x=>x.area===f.area)
     if(!feature?.ops.includes('view') || !feature.ops.includes(operation)) continue
     if(limit.length && !limit.some(k=>f.keys.includes(k))) continue
