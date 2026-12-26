@@ -5,6 +5,7 @@ import { pendingAction } from './pending'
 type Row=Roster['rows'][number]
 const labels={create:'建立账号',enable:'启用',disable:'停用',reset:'重置密码',changePhone:'换号'}
 export function useAccount(){
+  const mode=ref('accounts')
   const actor=shallowRef<Session>(),directory=shallowRef<Roster>(),selected=shallowRef<Row>()
   const phone=ref(''),password=ref(''),repeat=ref(''),filter=ref(''),error=ref(''),notice=ref('')
   const busy=ref(false),pending=ref(false),ready=ref(false),issued=shallowRef<Result>()
@@ -20,6 +21,7 @@ export function useAccount(){
   const approval=computed(()=>['quality','departure'].includes(basis.value??''))
   function clear(){
     generation++
+    mode.value='accounts'
     actor.value=directory.value=selected.value=issued.value=undefined
     pending.value=false
     phone.value=password.value=repeat.value=filter.value=error.value=notice.value=confirmedBy.value=effective.value=''
@@ -146,7 +148,7 @@ export function useAccount(){
     })
   })
   onUnmounted(()=>{channel.close();window.removeEventListener('pageshow',restored)})
-  return {actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
+  return {call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
     action,basis,confirmedBy,effective,cover,rows,officers,verifying,needsPhone,approval,login,
     change,logout,select,save,lookup,reload:()=>run(refresh)}
 }

@@ -6,8 +6,9 @@ import 'element-plus/theme-chalk/el-option.css'
 import 'element-plus/theme-chalk/el-popper.css'
 import 'element-plus/theme-chalk/el-scrollbar.css'
 import 'element-plus/theme-chalk/el-tag.css'
+import Permissions from './Permissions.vue'
 import { useAccount } from './account'
-const {actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
+const {call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
   action,basis,confirmedBy,effective,cover,rows,officers,verifying,needsPhone,approval,login,
   change,logout,select,save,lookup,reload}=useAccount()
 const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'疑似冒用',peer:'另一位管理员本人办理'}
@@ -52,7 +53,12 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       </div>
       <div v-if="pending" class="bar">保存结果待核对<ElButton :loading="busy" @click="lookup()">查询保存结果</ElButton>
         <ElButton :disabled="busy" @click="lookup(true)">作废未提交请求</ElButton></div>
-      <template v-if="!actor.duty"><h1>已登录</h1><p>当前账号没有账号管理权限。</p></template>
+      <div class="bar" v-if="actor.duty&&!selected&&!pending&&!issued?.temporary">
+        <ElButton v-for="(label,k) in {accounts:'组织人员',roles:'角色管理',history:'授权记录'}" :key="k"
+          :disabled="busy" :type="mode===k?'primary':'default'" @click="mode=k;notice='';error='';if(k==='accounts')reload()">{{label}}</ElButton>
+      </div>
+      <Permissions v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
+      <template v-else-if="!actor.duty"><h1>已登录</h1><p>当前账号没有账号管理权限。</p></template>
       <form v-else-if="selected && !pending" @submit.prevent="save" class="edit">
         <h1>{{labels[action]}} · {{selected.name}}</h1>
         <p>{{selected.org}} / {{selected.external}}　{{selected.masked}}</p>

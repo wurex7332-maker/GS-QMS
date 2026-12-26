@@ -1,3 +1,5 @@
+import { access } from './access.ts'
+import { permissionApi } from './permission.ts'
 import { hash,randomUUID } from 'node:crypto'
 import type { Client,Pool } from 'pg'
 import { z } from 'zod'
@@ -116,7 +118,7 @@ export function authService(pool:Pool,audit:Pool,epoch:string):AuthProvider{
     async function apply(){
       if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
       // Serialize short administrative changes to avoid opposite-order peer locks.
-      if(cmd) await lockRequest(db,['auth','administration'])
+      if(cmd || kind in permissionApi) await lockRequest(db,['auth','administration'])
       // Login replaces the cookie's previous session. Wait for that session's
       // admitted work; queued requests must read it again after this lock.
       if(ctx.cookie) await lockRequest(db,['auth_session',digest(ctx.cookie)])
@@ -128,6 +130,11 @@ export function authService(pool:Pool,audit:Pool,epoch:string):AuthProvider{
         return result
       }
       const actor=await current(db,ctx,epoch,kind)
+      if(kind in permissionApi){
+        const data=await access(db,actor,kind as keyof typeof permissionApi,input,ctx.id)
+        await current(db,ctx,epoch,kind)
+        return {data}
+      }
       if(kind==='session') return {data:actor}
       if(kind==='logout'){
         await db.query('delete from auth_session where digest=$1',[digest(ctx.cookie)])
