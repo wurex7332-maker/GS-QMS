@@ -98,7 +98,7 @@ onUnmounted(cancelPreview)
         {{toggleText}}
       </ElButton>
     </div>
-    <div v-if="expanded" class="drawer">
+    <div v-if="expanded && drawer" class="drawer">
       <div class="drawer-title">
         <strong>{{drawer.title}}</strong>
         <span v-if="pinned" class="pinned"><ElIcon><Lock/></ElIcon>已固定</span>

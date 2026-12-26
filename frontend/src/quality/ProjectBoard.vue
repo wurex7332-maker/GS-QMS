@@ -13,6 +13,10 @@ import {db,commit} from '../qe/store'
 import {lanes} from '../qe/trial.js'
 import {projectLabel,projectOptions} from '../qe/model'
 import {hrefFor} from './iqcMenus'
+import Identity from '../auth/Identity.vue'
+import {loginKey} from '../auth/business'
+import {inject} from 'vue'
+const auth=inject(loginKey,null)
 const trial=import.meta.env.DEV&&location.port==='5176'
 const props=defineProps({view:{type:String,required:true}})
 // 沿用现有看板路由，查询参数只负责直达页内的及时率视图。
@@ -37,12 +41,12 @@ function leaveTiming(){
 }
 watch(()=>props.view,view=>{if(view!=='qe')leaveTiming()})
 onDeactivated(leaveTiming)
-const projects=computed(()=>db.projects)
+const projects=computed(()=>auth?db.projects.filter(p=>auth.binding.can('qeBoard',p)):db.projects)
 const labels=computed(()=>new Map(projects.value.map(p=>[p.code,projectLabel(p)])))
 const phases=p=>p.phases||stages
 const stageName=(code,n)=>phases(projects.value.find(p=>p.code===code)||replay)[n]
 const mode=computed(()=>props.view==='qe'?'list':props.view)
-const selected=ref('RX'),advanced=ref(false)
+const selected=ref(auth?projects.value[0]?.code:'RX'),advanced=ref(false)
 const filters=ref({}),rules=ref(false)
 const table=ref(),details=ref(),start=ref(0),limit=4
 const selectedProject=computed(()=>mode.value==='example'?replay:projects.value.find(p=>p.code===selected.value)||projects.value[0])
@@ -50,7 +54,7 @@ const fields=[
   ['group','项目组'],['lead','项目 QE'],['code','项目名称'],['stage','项目阶段'],['model','型号'],
   ['engineer','项目工程师'],['spec','规格'],['type','问题类别'],['owner','改善负责人'],['status','问题状态'],['resp','责任类别'],['grade','严重等级']
 ]
-const groups=computed(()=>projectOptions(projects.value,'group',db.customGroups))
+const groups=computed(()=>projectOptions(projects.value,'group',auth?[]:db.customGroups))
 function selectGroup(value){
   const name=value?.trim()||''
   if(name&&!groups.value.includes(name)){
@@ -70,6 +74,7 @@ function options(k){
 const rows=computed(()=>{
   if(mode.value!=='list'){
     const p=selectedProject.value
+    if(!p)return []
     return phases(p).slice(0,p.stage+1).map((_,i)=>atStage(p,i,mode.value==='example'?{}:filters.value))
   }
   const f=filters.value
@@ -108,7 +113,7 @@ function inspect(issue){
   active.value=issue
 }
 let listPosition=null
-function returnDesk(){location.hash='#/qe'}
+function returnDesk(){location.hash=auth?auth.binding.hash:'#/qe'}
 function switchTo(next,code){
   if(mode.value==='list'){
     listPosition={table:table.value?.$el.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')?.scrollTop||0,
@@ -149,15 +154,16 @@ watch(rows, list=>{
           text :class="{current:timely?v==='timeliness':mode===v}" :aria-pressed="timely?v==='timeliness':mode===v" @click="tab(v)">{{label}}</ElButton>
       </div>
       <div class="inline">
-        <ElButton :type="mode==='example'?'primary':'default'" @click="tab('example')">跨阶段示例</ElButton>
+        <ElButton v-if="!auth" :type="mode==='example'?'primary':'default'" @click="tab('example')">跨阶段示例</ElButton>
         <ElButton :icon="InfoFilled" @click="timely?timePanel.showRules():rules=true">统计口径</ElButton>
+        <Identity v-if="auth"/>
       </div>
     </div>
     <TimelinessBoard v-if="visitedTime" v-show="timely" ref="timePanel" :visible="timely" :projects="projects"/>
     <div class="qe-main" v-show="!timely">
       <div class="q-panel controls-q" v-if="mode==='list'">
         <div class="inline">
-          <ElSelect :model-value="filters.group" clearable filterable allow-create default-first-option
+          <ElSelect :model-value="filters.group" clearable filterable :allow-create="!auth" default-first-option
             aria-label="项目组" placeholder="项目组 · 选择或输入" @change="selectGroup">
             <ElOption v-for="g in groups" :key="g" :label="g" :value="g"/>
             <template #footer><small>输入新组名后按回车，建项时可复用</small></template>
@@ -185,7 +191,7 @@ watch(rows, list=>{
           <ElSelect v-model="selected" aria-label="分析项目" style="width:220px">
             <ElOption v-for="p in projects" :key="p.code" :value="p.code" :label="projectLabel(p)"/>
           </ElSelect>
-          <span>{{selectedProject.group}}　主负责 QE · {{selectedProject.lead}}　工程师 · {{selectedProject.engineer}}</span>
+          <span v-if="selectedProject">{{selectedProject.group}}　主负责 QE · {{selectedProject.lead}}　工程师 · {{selectedProject.engineer}}</span>
           <span>按阶段末回查，保留问题筛选</span>
         </template>
         <ElButton size="small" @click="switchTo('list')">‹ 返回项目对比</ElButton>

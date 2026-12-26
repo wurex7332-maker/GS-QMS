@@ -14,7 +14,9 @@ import {statusOf} from './iqc'
 const DetailReport=defineAsyncComponent(()=>import('./Report.vue'))
 const props=defineProps({batches:Array})
 const {filters,reloadTemplates}=inject(leadKey),actor=inject(actorKey),{complaints,show}=inject(complaintKey)
-const leader=computed(()=>actor.value==='leader')
+import {loginKey} from './auth/business'
+const auth=inject(loginKey,null)
+const leader=computed(()=>actor.value==='leader'&&(!auth||auth.binding?.lead))
 const clock=ref(Date.now()),timer=setInterval(()=>clock.value=Date.now(),60000)
 onUnmounted(()=>clearInterval(timer))
 watch(()=>props.batches,()=>clock.value=Date.now())

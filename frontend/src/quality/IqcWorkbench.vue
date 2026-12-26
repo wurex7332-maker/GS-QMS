@@ -13,7 +13,9 @@ import LeadDesk from '../LeadDesk.vue'
 import {leadKey} from '../lead'
 import PendingTable from '../PendingTable.vue'
 const actor=inject(actorKey)
-const tasks=computed(()=>isIqc(actor.value)?[]:tasksFor(props.batches,actor.value))
+import {loginKey} from '../auth/business'
+const auth=inject(loginKey,null)
+const tasks=computed(()=>isIqc(actor.value)||auth&&!auth.binding.guest?[]:tasksFor(props.batches,actor.value))
 const props=defineProps({batches:Array,weights:Array,scope:Object})
 const emit=defineEmits(['inspect','go'])
 const queue=ref()
@@ -66,13 +68,13 @@ onDeactivated(()=>dialog.value=false)
 watch(actor,()=>dialog.value=false)
 </script>
 <template>
-  <LeadDesk v-if="actor==='leader'" :batches="batches" @start="start" @inspect="(b,id)=>emit('inspect',b,id)" @go="v=>emit('go',v)"/>
+  <LeadDesk v-if="actor==='leader'&&(!auth||auth.binding.lead)" :batches="batches" @start="start" @inspect="(b,id)=>emit('inspect',b,id)" @go="v=>emit('go',v)"/>
   <div v-else class="iqc-work">
     <WorkMetrics v-if="isIqc(actor)" :key="actor" class="individual" :batches="batches"/>
     <div class="desk-main">
       <div v-if="!isIqc(actor)" class="panel iqc-queue">
         <div class="between"><h2>我的待办 · {{tasks.length}}</h2><small>按当前演示账号显示</small></div>
-        <small v-if="!tasks.length">{{actor==='buyer'?'点击上方采购特别申请选择异常报告，包括已完成批次。':'暂无待处理事项，可在历史报告查询查阅原报告。'}}</small>
+        <small v-if="!tasks.length">{{auth&&!auth.binding.keys.has('reports')?'暂无待处理事项。':actor==='buyer'?'点击上方采购特别申请选择异常报告，包括已完成批次。':'暂无待处理事项，可在历史报告查询查阅原报告。'}}</small>
         <div class="task-row" v-for="t in tasks" :key="t.record.id">
           <b>{{t.batch.id}} · {{t.batch.name}}</b>
           <span>{{t.batch.code}}　{{progress(t.record).result}}</span>
@@ -80,7 +82,7 @@ watch(actor,()=>dialog.value=false)
           <ElButton size="small" @click="emit('inspect',t.batch,t.record.id)">打开报告</ElButton>
         </div>
       </div>
-      <div v-if="isIqc(actor)" class="panel start-panel">
+      <div v-if="isIqc(actor)&&(!auth||auth.binding.inspect)" class="panel start-panel">
         <div>
           <span class="start-label">工作待办　/　纸质收货单</span>
           <h2>来料检验</h2>
@@ -103,9 +105,9 @@ watch(actor,()=>dialog.value=false)
           <g font-size="12" fill="#245d8e" font-family="Consolas"><text x="135" y="131">50 ± 0.10</text><text x="170" y="23">3 ± 0.03</text><text x="266" y="14" fill="#087e74">Φ10 ± 0.02</text></g>
         </svg>
       </div>
-      <PendingTable ref="queue" class="panel recent" compact :batches="batches" @go="id=>emit('go',id)" @inspect="(batch,id)=>emit('inspect',batch,id)"/>
+      <PendingTable v-if="!auth||auth.binding.keys.has('ledger')" ref="queue" class="panel recent" compact :batches="batches" @go="id=>emit('go',id)" @inspect="(batch,id)=>emit('inspect',batch,id)"/>
     </div>
-    <div class="panel desk-board">
+    <div v-if="!auth||auth.binding.iqcBoard" class="panel desk-board">
       <div class="between"><h2>供应商品质</h2><ElButton size="small" @click="emit('go','A')">查看趋势</ElButton></div>
       <div class="desk-summary">
         <div class="between"><div><b>综合得分 · {{scope.ids.length}} 家</b><small>{{scope.item===-1?scope.types.join(' / ')||'全部品类':parts[scope.item].code}}　{{coverageText(scope.dates)}}</small></div>

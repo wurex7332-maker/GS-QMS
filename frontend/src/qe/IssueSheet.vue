@@ -1,5 +1,7 @@
 <script setup>
-import {computed,ref,nextTick,onMounted} from 'vue'
+import {computed,ref,nextTick,onMounted,inject} from 'vue'
+import {loginKey} from '../auth/business'
+const auth=inject(loginKey,null)
 import {ElMessage,ElButton,ElDialog,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag,ElImage,ElDatePicker,ElAutocomplete,ElDropdown,ElDropdownMenu,ElDropdownItem,ElIcon} from 'element-plus'
 import {Plus,Check,ArrowDown} from '@element-plus/icons-vue'
 import {copy,today,current,allowed,follow,ownerOptions,projectLabel,responsibilities,eventLabel,occurrenceNo,actionStart,closureBlock} from './model'
@@ -25,16 +27,17 @@ const closed=computed(()=>event.value.status==='已结案')
 const first=computed(()=>actionStart(props.issue))
 const actions=computed(()=>activeActions(props.issue))
 const canEdit=computed(()=>!props.issue.voided&&!closed.value)
-const canAdd=computed(()=>canEdit.value&&(access.value.qe||access.value.engineer&&canAssign(props.issue,props.user)))
-const canVerify=computed(()=>canEdit.value&&access.value.qe)
-const canChange=row=>canEdit.value&&!row.a.disposition&&row.index>=first.value&&(access.value.qe||access.value.engineer&&row.a.owner===props.user)
+const canFollow=computed(()=>access.value.qe&&(!auth||auth.binding.can('follow',props.project)))
+const canAdd=computed(()=>canEdit.value&&(canFollow.value||access.value.engineer&&canAssign(props.issue,props.user)))
+const canVerify=computed(()=>canEdit.value&&authorization.value)
+const canChange=row=>canEdit.value&&!row.a.disposition&&row.index>=first.value&&(canFollow.value||access.value.engineer&&row.a.owner===props.user)
 const draft=ref(null),verify=ref(null),operation=ref(null),error=ref('')
 const busy=computed(()=>draft.value!==null||verify.value!==null||operation.value!==null||decision.value!==null)
 const table=ref(),showAll=ref(false)
 const number=n=>String(n-first.value+1).padStart(2,'0')
 const count=computed(()=>actions.value.filter(effective).length)
 const reason=computed(()=>closureBlock(props.issue))
-const authorization=computed(()=>access.value.qe&&!props.issue.voided)
+const authorization=computed(()=>access.value.qe&&!props.issue.voided&&(!auth||auth.binding.can('close',props.project)))
 const state=computed(()=>issueState(props.issue))
 const review=ref(null),progress=ref(null),decision=ref(null)
 const expanded=computed(()=>verify.value??decision.value?.index)
@@ -281,7 +284,7 @@ function logImages(e){
     <small v-else>{{draft.shared?'已带出本次已有原因，可清空或另填':draft.adding?'原因选填，结案前至少保留一条明确原因':'仅补充备注、图片或调整预计日期可保留原验证'}}</small>
     <template v-if="access.qe">
       <ElSelect v-model="draft.resp" aria-label="责任类别" size="small" style="width:128px"><ElOption v-for="v in responsibilities" :key="v" :value="v"/></ElSelect>
-      <ElSelect v-model="draft.check" clearable aria-label="安排验证阶段" placeholder="安排验证阶段" size="small" style="width:146px">
+      <ElSelect v-if="!auth||canVerify" v-model="draft.check" clearable aria-label="安排验证阶段" placeholder="安排验证阶段" size="small" style="width:146px">
         <ElOption v-for="(name,n) in project.phases" :key="name" :value="n" :label="name" :disabled="n<project.stage"/>
       </ElSelect>
     </template>
@@ -296,7 +299,7 @@ function logImages(e){
     <small v-else-if="issue.check!=null">计划验证　{{project.phases[issue.check]}}</small>
     <ElButton class="qright" size="small" @click="showAll=!showAll">{{showAll?'收起记录':'全部记录（'+issue.events.length+'）'}}</ElButton>
   </div>
-  <ProgressEntry ref="progress" v-if="canVerify" :issue="issue" :project="project" :user="user" :disabled="busy" schedule/>
+  <ProgressEntry ref="progress" v-if="canFollow&&canEdit" :issue="issue" :project="project" :user="user" :disabled="busy" :schedule="canVerify"/>
   <div ref="logRoot" class="qevents">
     <div v-for="(e,n) in [...issue.events].reverse().slice(0,showAll?issue.events.length:3)" :key="n" class="qflex">
       <b>{{eventLabel(issue,issue.events.length-1-n)}}<small>{{project.phases[e.stage]}}</small></b>
@@ -329,7 +332,7 @@ function logImages(e){
       <ElButton size="small" @click="requestClose()">‹ 返回{{source}}</ElButton>
       <small v-if="error&&!busy" role="alert">{{error}}</small>
       <small v-if="!access.qe">仅项目主负责或协助 QE 可确认结案</small>
-      <div class="qright qflex" v-if="access.qe&&!issue.voided">
+      <div class="qright qflex" v-if="authorization">
         <ElButton v-if="issue.check!=null&&closed" type="danger" plain :disabled="busy" @click="begin('取消安排')">取消复查安排</ElButton>
         <template v-if="closed"><ElButton v-if="issue.check!=null&&issue.check<=project.stage" type="primary" @click="begin('复查通过')">复查通过</ElButton><ElButton @click="begin('复查')">{{issue.check!=null?'调整复查':'安排复查'}}</ElButton><ElButton type="danger" plain @click="begin('复发')">复发重开</ElButton></template>
         <template v-else-if="verify===null">

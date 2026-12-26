@@ -1,4 +1,7 @@
 <script setup>
+import {inject as useContext} from 'vue'
+import {loginKey} from '../auth/business'
+const auth=useContext(loginKey,null)
 import {computed,ref,nextTick,watch} from 'vue'
 import {ElTable,ElTableColumn,ElIcon,ElButton,ElImage,ElInput,ElSelect,ElOption,ElTag,ElAutocomplete,ElDatePicker,ElMessage} from 'element-plus'
 import {Plus,Check,Picture} from '@element-plus/icons-vue'
@@ -33,11 +36,13 @@ async function cancelInline(){
   if(await discardChanges(hasInput()||pendingImages.value))draft.value=null
 }
 function primary(row){
+  if(auth&&!auth.binding.can('close',props.project))return '处理'
   if(!closureBlock(row))return '核对'
   return ['待分析','改善中'].includes(row.state)?'处理':'验证'
 }
 function verify(r){
   if(draft.value||!editable(r))return
+  if(auth&&!auth.binding.can('close',props.project))return emit('inspect',r)
   if(props.notes.has(r.id))return emit('inspect',r)
   emit('pick',r.serial)
   if(singleIndex(r)<0||!isComplete(activeActions(r)[0])){
@@ -63,7 +68,7 @@ watch(draft,async d=>{
     if(bottom>0)wrap.scrollTop+=bottom+12
   })
 })
-const access=computed(()=>allowed(props.project,props.user))
+const access=computed(()=>auth&&!auth.binding.can('follow',props.project)?{}:allowed(props.project,props.user))
 const fields=computed(()=>props.columns.filter(([k,,,hidden])=>{
   if(k==='state')return false
   if(!hidden||draft.value?.draftId&&k==='grade')return true

@@ -17,7 +17,10 @@ onUnmounted(()=>clearInterval(timer))
 watch(()=>props.batches,()=>now.value=Date.now())
 const clockOf=b=>timing(b,now.value)
 const table=ref(),picked=ref([]),target=ref(null)
-const iqc=computed(()=>isIqc(actor.value))
+import {loginKey} from './auth/business'
+const auth=inject(loginKey,null)
+const permitted=b=>isIqc(actor.value)&&(!auth||auth.binding.visibleBatch('inspect',b))
+const iqc=computed(()=>permitted(null)||openRows.value.some(permitted))
 const openRows=computed(()=>props.batches.filter(b=>workMatches(b,'全部')))
 const mine=computed(()=>openRows.value.filter(b=>canWork(b,actor.value)))
 const visible=computed(()=>iqc.value&&scope.value==='mine'?mine.value:openRows.value)
@@ -35,12 +38,12 @@ watch(scope,()=>{status.value='全部';person.value='';clear()})
 watch([supplier,arrivalDates,query,person,status,()=>props.batches],clear)
 onDeactivated(clear)
 function mark(list){
- if(list.length&&list.every(b=>rows.value.includes(b)&&canWork(b,actor.value)&&pendingLabel(b)))team.markLabels(list.map(pendingLabel))
+ if(list.length&&list.every(b=>rows.value.includes(b)&&permitted(b)&&canWork(b,actor.value)&&pendingLabel(b)))team.markLabels(list.map(pendingLabel))
 }
-const colleague=b=>iqc.value&&!canWork(b,actor.value)
+const colleague=b=>permitted(b)&&!canWork(b,actor.value)
 function operation(b){
  if(colleague(b))return ['接手工作','primary']
- if(!iqc.value)return ['查看记录','default']
+ if(!permitted(b))return ['查看记录','default']
  if(pendingLabel(b))return ['确认已贴标','success']
  const state=statusOf(b)
  if(state==='采购复核中')return ['查看进度','default']
@@ -48,9 +51,9 @@ function operation(b){
 }
 function open(b,byNumber=false){
  if(colleague(b)){target.value=b;return}
- if(!iqc.value&&!last(b))return
- if(!byNumber&&iqc.value&&pendingLabel(b))return mark([b])
- const id=iqc.value&&!byNumber&&statusOf(b)==='待复检'?'@recheck':byNumber&&last(b)?currentReport(b).id:''
+ if(!permitted(b)&&!last(b))return
+ if(!byNumber&&permitted(b)&&pendingLabel(b))return mark([b])
+ const id=permitted(b)&&!byNumber&&statusOf(b)==='待复检'?'@recheck':byNumber&&last(b)?currentReport(b).id:''
  emit('inspect',b,id)
 }
 async function accept(){
@@ -75,7 +78,7 @@ const responsible=b=>accounts[ownerOf(b)]?.split(' · ')[1]||'共同待检'
     </ElRadioGroup>
     <span class="flex"></span>
     <ElButton v-if="compact" size="small" :icon="Document" @click="emit('go','ledger')">来料检验台账</ElButton>
-    <ElButton size="small" :icon="Tickets" @click="emit('go','reports')">历史报告查询</ElButton>
+    <ElButton v-if="!auth||auth.binding.keys.has('reports')" size="small" :icon="Tickets" @click="emit('go','reports')">历史报告查询</ElButton>
   </div>
   <div class="rowx filterbar">
     <ElRadioGroup v-model="status" aria-label="待办状态" size="small">
@@ -96,9 +99,9 @@ const responsible=b=>accounts[ownerOf(b)]?.split(' · ')[1]||'共同待检'
    <ElButton type="success" size="small" :disabled="!picked.length" @click="mark(picked)">批量确认已贴标</ElButton>
   </div>
   <ElTable :data="rows" ref="table" row-key="id" :max-height="compact?414:620" @selection-change="picked=$event" empty-text="当前没有匹配的待办，已完成批次请查历史报告。">
-    <ElTableColumn v-if="picking" type="selection" width="43" :selectable="b=>canWork(b,actor)"/>
+    <ElTableColumn v-if="picking" type="selection" width="43" :selectable="b=>permitted(b)&&canWork(b,actor)"/>
     <ElTableColumn label="来料批次" prop="id" min-width="144" sortable fixed show-overflow-tooltip>
-      <template #default="{row}"><ElButton size="small" class="batch-link" plain type="primary" :disabled="!iqc&&!last(row)" @click="open(row,true)">{{row.id}}</ElButton></template>
+      <template #default="{row}"><ElButton size="small" class="batch-link" plain type="primary" :disabled="!permitted(row)&&!last(row)" @click="open(row,true)">{{row.id}}</ElButton></template>
     </ElTableColumn>
     <ElTableColumn label="料号" prop="code" sortable min-width="122"/>
     <ElTableColumn label="品名" prop="name" sortable min-width="86"/>
@@ -122,7 +125,7 @@ const responsible=b=>accounts[ownerOf(b)]?.split(' · ')[1]||'共同待检'
     <ElTableColumn label="来料日期" prop="date" width="120" sortable/>
     <ElTableColumn label="建立时间" prop="createdAt" width="154" sortable><template #default="{row}">{{row.createdAt||'未记录'}}</template></ElTableColumn>
     <ElTableColumn label="操作" :width="compact?103:122" fixed="right" align="center">
-     <template #default="{row}"><small v-if="!iqc&&!last(row)">尚无正式报告</small><ElButton v-else size="small" :type="operation(row)[1]" class="task-button" @click="open(row)">{{operation(row)[0]}}</ElButton></template>
+     <template #default="{row}"><small v-if="!permitted(row)&&!last(row)">尚无正式报告</small><ElButton v-else size="small" :type="operation(row)[1]" class="task-button" @click="open(row)">{{operation(row)[0]}}</ElButton></template>
     </ElTableColumn>
   </ElTable>
   <small class="note">未开始的批次可共同处理。已完成的报告请到历史报告查询查看。挑选、加工贴标后转待复检。</small>

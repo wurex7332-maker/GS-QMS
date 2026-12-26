@@ -16,6 +16,7 @@ import 'element-plus/es/components/tabs/style/css'
 import 'element-plus/es/components/radio-group/style/css'
 import 'element-plus/es/components/radio-button/style/css'
 import './iqc.css'
-import App from './Iqc.vue'
-
-createApp(App).mount('#app')
+// 试改服务统一登录。非试改入口保留原业务演示与自动化测试路径。
+const preview = location.port==='5177'||new URLSearchParams(location.search).has('auth')||/^#\/auth(?:\/|$)/.test(location.hash)
+const entry = preview ? import('./auth/AuthPreview.vue') : import('./Iqc.vue')
+entry.then(({default: App}) => createApp(App).mount('#app'))
