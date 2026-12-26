@@ -1,0 +1,62 @@
+import type { FastifyInstance,FastifyRequest } from 'fastify'
+import { authApi,authError,type Kind } from './authContract.ts'
+
+export type Context={cookie?:string,csrf?:string,id:string}
+export interface AuthProvider {
+  run:(kind:Kind,ctx:Context,input:unknown)=>Promise<{data:unknown,cookie?:string|null}>
+  rejected?:(ctx:Context,input:unknown)=>Promise<void>
+}
+const errors={
+  400:['INVALID_REQUEST','请检查填写内容与办理依据'],
+  401:['UNAUTHORIZED','登录信息无效或会话已失效，请重新登录'],
+  403:['FORBIDDEN','当前身份或核实依据不允许办理'],
+  409:['CONFLICT','号码占用、记录已变化或请求冲突，请刷新后核对'],
+  429:['LIMIT','登录尝试过多，请稍后再试'],
+  500:['INTERNAL_ERROR','服务异常，请按请求编号核对'],
+  503:['UNAVAILABLE','账号服务暂不可用']
+}
+export function deny(authStatus:keyof typeof errors):never {
+  throw Object.assign(Error('AUTH'),{authStatus})
+}
+export function context(req:FastifyRequest):Context{
+  const pairs=req.headers.cookie?.split(/;\s*/).filter(k=>k.startsWith('__Host-qms='))
+  const cookie=pairs?.length===1?pairs[0].slice('__Host-qms='.length):undefined
+  const csrf=req.headers['x-qms-csrf']
+  return {cookie,csrf:typeof csrf==='string'?csrf:undefined,id:req.id}
+}
+export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
+  for(const kind of Object.keys(authApi) as Kind[]){
+    const route=authApi[kind]
+    app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit:4096,
+      async onError(req){
+        if(kind==='manage') await provider?.rejected?.(context(req),null)
+      },
+      async handler(req,reply){
+        const ctx=context(req)
+        let entered=false
+        try{
+          const post=route.method==='POST'
+          if(post && (req.headers.origin!=='https://'+req.headers.host ||
+            req.headers['x-qms-client']!=='web' || !req.headers['content-type']?.startsWith('application/json'))) deny(403)
+          if(Object.keys(req.query as object).length) deny(400)
+          const parsed=route.input.safeParse(post?req.body:req.query)
+          if(!parsed.success) deny(400)
+          if(!provider) deny(503)
+          entered=true
+          const {data,cookie}=await provider.run(kind,ctx,parsed.data)
+          const out=route.output.parse(data)
+          if(cookie!==undefined) reply.header('set-cookie','__Host-qms='+(cookie??'')+
+            '; Secure; HttpOnly; SameSite=Strict; Path=/'+(cookie===null?'; Max-Age=0':''))
+          return reply.send(out)
+        }catch(err){
+          let status=(err as {authStatus?:keyof typeof errors})?.authStatus??500
+          if(!entered && kind==='manage'){
+            try{await provider?.rejected?.(ctx,req.body)}catch{status=503}
+          }
+          const [code,message]=errors[status]??errors[500]
+          return reply.code(status).send(authError.parse({code,message,requestId:req.id}))
+        }
+      }
+    })
+  }
+}

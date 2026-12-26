@@ -25,13 +25,16 @@ export async function database(t){
     await admin.query("create role "+role+" login password '"+password+"'")
     roles.set(role,password)
   }
-  async function connect(target,role){
+  function connectionString(target,role){
     const {name}=checkTarget(target)
     const url=new URL(env.url)
     url.pathname='/'+name
     url.username=role
     url.password=roles.get(role)
-    const db=new pg.Client({connectionString:url.href})
+    return url.href
+  }
+  async function connect(target,role){
+    const db=new pg.Client({connectionString:connectionString(target,role)})
     await db.connect()
     clients.add(db)
     return db
@@ -44,5 +47,5 @@ export async function database(t){
     const run=await connect(target,'qms_run')
     return {target,owner,run}
   }
-  return {...env,admin,connect,disconnect,create,...await create()}
+  return {...env,admin,connect,connectionString,disconnect,create,...await create()}
 }

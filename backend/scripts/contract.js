@@ -1,3 +1,4 @@
+import { authApi,authError } from '../src/authContract.ts'
 import { z } from 'zod'
 import { writeFileSync,readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -24,6 +25,19 @@ for(const [name,route] of Object.entries(directoryApi)){
     operationId:'directory_'+name,'x-required-permission':'directory.import',
     description:'仅限有目录导入权限的管理员。身份依赖未接入时拒绝访问。',
     ...body,responses:{200:response(name,route.output),default:response('Error',directoryError)}
+  }}
+}
+for(const [name,route] of Object.entries(authApi)){
+  const post=route.method==='POST'
+  doc.paths['/api/v1/auth/'+name]={[route.method.toLowerCase()]:{
+    operationId:'auth_'+name,
+    description:'同源 HTTPS。登录后使用 __Host-qms 安全 Cookie。账号操作仅限主备管理员。',
+    parameters:post?['x-qms-client',...(name==='login'?[]:['x-qms-csrf'])].map(key=>({
+      name:key,in:'header',required:true,schema:key==='x-qms-client'?{const:'web'}:{type:'string',format:'uuid'}
+    })):[],
+    ...(post?{requestBody:{required:true,content:{'application/json':{schema:z.toJSONSchema(route.input)}}}}:
+      {'x-query-schema':z.toJSONSchema(route.input)}),
+    responses:{200:response(name,route.output),default:response('Error',authError)}
   }}
 }
 if(process.argv.includes('--write')) writeFileSync('openapi.json',JSON.stringify(doc,null,2)+'\n')
