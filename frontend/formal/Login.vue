@@ -6,12 +6,20 @@ import 'element-plus/theme-chalk/el-option.css'
 import 'element-plus/theme-chalk/el-popper.css'
 import 'element-plus/theme-chalk/el-scrollbar.css'
 import 'element-plus/theme-chalk/el-tag.css'
+import {ref} from 'vue'
 import Workbench from './Workbench.vue'
 import Permissions from './Permissions.vue'
 import { useAccount } from './account'
 const {call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
   action,basis,confirmedBy,effective,cover,rows,officers,verifying,needsPhone,approval,login,
   change,logout,select,save,lookup,reload}=useAccount()
+const permissions=ref()
+async function canLeave(){return permissions.value?await permissions.value.canLeave():true}
+async function switchTab(k){
+  if(k===mode.value || !await canLeave())return
+  mode.value=k;notice.value='';error.value=''
+  if(k==='accounts')reload()
+}
 const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'疑似冒用',peer:'另一位管理员本人办理'}
 </script>
 <template>
@@ -40,7 +48,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       <p v-else>忘记密码或更换手机号，请联系系统管理员核实办理。</p>
     </form>
   </div>
-  <Workbench v-else :actor="actor" :call="call" :busy="busy" :locked="!!(selected||issued?.temporary)" :error="error" @logout="logout">
+  <Workbench v-else :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :locked="!!(selected||issued?.temporary)" :error="error" @logout="logout">
     <section :class="{directory:actor.duty}">
       <p v-if="error" role="alert">{{error}}</p>
       <p v-if="notice" class="ok">{{notice}}</p>
@@ -53,9 +61,9 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
         <ElButton :disabled="busy" @click="lookup(true)">作废未提交请求</ElButton></div>
       <div class="bar" v-if="actor.duty&&!selected&&!pending&&!issued?.temporary">
         <ElButton v-for="(label,k) in {accounts:'组织人员',roles:'角色管理',history:'授权记录'}" :key="k"
-          :disabled="busy" :type="mode===k?'primary':'default'" @click="mode=k;notice='';error='';if(k==='accounts')reload()">{{label}}</ElButton>
+          :disabled="busy" :type="mode===k?'primary':'default'" @click="switchTab(k)">{{label}}</ElButton>
       </div>
-      <Permissions v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
+      <Permissions ref="permissions" v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
       <form v-else-if="selected && !pending" @submit.prevent="save" class="edit">
         <h1>{{labels[action]}} · {{selected.name}}</h1>
         <p>{{selected.org}} / {{selected.external}}　{{selected.masked}}</p>

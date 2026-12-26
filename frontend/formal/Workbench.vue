@@ -9,8 +9,9 @@ import {HomeFilled,Tickets,FolderOpened,DataAnalysis,Document} from '@element-pl
 import Layout from '../src/AppFrameLayout.vue'
 import logo from '../public/gs.svg?inline'
 import {areas,operations,profiles} from '../../backend/src/permission'
-const props=defineProps(['actor','call','busy','error','locked'])
-defineEmits(['logout','admin'])
+const props=defineProps(['actor','call','busy','error','locked','canLeave'])
+const emit=defineEmits(['logout'])
+async function exit(){if(await props.canLeave())emit('logout')}
 const data=shallowRef(),rows=shallowRef([]),view=ref('home'),show=ref(false),loading=ref(false),problem=ref('')
 const labels={progress:'检验进度',result:'结论',decision:'处置结果',defect:'不良描述',picture:'图片',measure:'实测数据',opinion:'签核意见',performance:'绩效'}
 const columns=computed(()=>Object.keys(labels).filter(k=>rows.value.some(r=>k in r.fields)))
@@ -43,6 +44,7 @@ function condition(r){
 let serial=0,timer
 async function load(next=view.value,open=false){
   if(props.locked && next!=='admin')return
+  if(view.value==='admin'&&next!=='admin'&&!await props.canLeave())return
   const n=++serial
   loading.value=true;problem.value='';clearTimeout(timer)
   rows.value=[];data.value=undefined;show.value=false
@@ -54,9 +56,9 @@ async function load(next=view.value,open=false){
     if(n!==serial)return
     data.value=d;view.value=next;rows.value=list;show.value=open
     const expires=Math.min(...d.rights.filter(r=>r.until).map(r=>Date.parse(r.until)))
-    if(Number.isFinite(expires))timer=setTimeout(()=>load(),Math.min(2147483647,Math.max(1000,expires-Date.now())))
+    if(next!=='admin'&&Number.isFinite(expires))timer=setTimeout(()=>load(),Math.min(2147483647,Math.max(1000,expires-Date.now())))
   }catch(e){
-    if(n===serial){problem.value=e.message;view.value='home'}
+    if(n===serial){problem.value=e.message;if(view.value!=='admin')view.value='home'}
   }finally{if(n===serial)loading.value=false}
 }
 function focused(){if(view.value!=='admin'&&!loading.value)load(view.value,show.value)}
@@ -70,7 +72,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       <span>{{actor.name}}　{{actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':''}}</span>
       <ElButton v-if="actor.duty" :disabled="locked||busy" @click="view==='admin'?load('home'):load('admin')">{{view==='admin'?'返回工作台':'账号管理'}}</ElButton>
       <ElButton v-if="view!=='admin'" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
-      <ElButton :disabled="busy" @click="$emit('logout')">退出登录</ElButton>
+      <ElButton :disabled="busy" @click="exit">退出登录</ElButton>
     </header>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
     <slot v-if="view==='admin' && actor.duty"/>

@@ -22,3 +22,11 @@ test('AUTH-04 two sources, one menu; only an assigned and permitted action count
   assert.deepEqual(desk('a',[role],[{...record,facts:{...record.facts,signed:['a']}}]).tasks,[])
   assert.deepEqual(desk('a',[],[record]),{menu:[],rights:[],tasks:[]})
 })
+test('AUTH-04 desk excludes intrinsically unavailable combinations without hiding empty allowed areas',async()=>{
+  const {desk}=await import('../src/workbench.ts')
+  const role=(profile,area,ops)=>({profile,features:[{area,ops}],limit:[],until:null,name:profile})
+  const data=desk('a',[role('qe','reports',['view','inspect']),role('iqc','ledger',['view','close']),
+    role('pe','reports',['view']),role('pe','improvement',['view','edit'])],[])
+  assert.deepEqual(data.menu,['reports','ledger','improvement'])
+  assert.deepEqual(data.rights.map(r=>r.ops),[['view'],['view'],['view','edit']])
+})

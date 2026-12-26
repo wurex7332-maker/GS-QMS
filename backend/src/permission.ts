@@ -51,12 +51,23 @@ export const permissionApi={
 } as const
 export type Change=z.infer<typeof save>
 
+// Exclude impossible post/feature combinations before explaining effective grants.
+// Record-specific eligibility remains mandatory even when the area has no records yet.
+export function supports(profile:Role['profile'],area:Area,op:Op){
+  if(profile==='pe'&&area!=='improvement') return false
+  if(op==='close') return profile==='qe'
+  if(op==='inspect') return profile==='iqc'||profile==='leader'
+  if(op==='measure') return !['plan','warehouse'].includes(profile)
+  return true
+}
+
 // Facts and responsibility edges are supplied by the owning service, never by the request.
 export function project(person:string,grants:Grant[],f:Facts,operation:Op){
   const out:z.infer<typeof fields>={}
   let allowed=false
   for(const {profile,features,limit} of grants){
     // A duty in one post never supplies responsibility or action eligibility in another.
+    if(!supports(profile,f.area,operation)) continue
     const rel=f.relations[person]?.[profile]??[]
     const feature=features.find(x=>x.area===f.area)
     if(!feature?.ops.includes('view') || !feature.ops.includes(operation)) continue
@@ -74,8 +85,7 @@ export function project(person:string,grants:Grant[],f:Facts,operation:Op){
     if(!f.formal && (!own||outside)) continue
     if(!['view','print','export','download','measure'].includes(operation) && !rel.includes(operation)) continue
     if(operation==='sign' && f.signed?.includes(person)) continue
-    if(operation==='close' && (profile!=='qe'||!rel.includes('project'))) continue
-    if(operation==='inspect' && !['iqc','leader'].includes(profile)) continue
+    if(operation==='close' && !rel.includes('project')) continue
     const detail=!['plan','warehouse'].includes(profile)
     const measurements=!outside||technical||(['production','purchase'].includes(profile)&&feature.ops.includes('measure'))
     if(operation==='measure'&&!measurements) continue

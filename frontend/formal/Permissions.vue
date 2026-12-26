@@ -1,7 +1,9 @@
 <script setup>
-import {ref,shallowRef,computed,onMounted} from 'vue'
+import {ref,shallowRef,computed,onMounted,onUnmounted} from 'vue'
 import {ElButton,ElInput,ElSelect,ElOption,ElCheckbox} from 'element-plus'
 import 'element-plus/theme-chalk/el-checkbox.css'
+import {ElMessageBox} from 'element-plus'
+import 'element-plus/theme-chalk/el-message-box.css'
 import {profiles,areas,operations,permissionApi} from '../../backend/src/permission'
 const props=defineProps(['actor','call','mode'])
 const data=shallowRef(),draft=ref(),confirmedBy=ref(''),cover=ref(),message=ref(''),busy=ref(false)
@@ -10,10 +12,31 @@ const slot='role.'+props.actor.account
 const waiting=ref(history.state?.[slot])
 const name=id=>data.value.people.find(p=>p.person===id)?.name||data.value.managers.find(p=>p.person===id)?.name||id
 const owns=computed(()=>draft.value?.members.some(m=>m.person===props.actor.person))
+const fingerprint=()=>JSON.stringify([draft.value,scopeText.value,confirmedBy.value,cover.value])
+let saved='',confirming=false
+function dirty(){return !!draft.value && fingerprint()!==saved}
+async function canLeave(){
+  if(busy.value||confirming)return false
+  if(!dirty()||waiting.value)return true
+  confirming=true
+  try{
+    await ElMessageBox.confirm('尚有未保存的角色配置，放弃后无法恢复。','离开角色编辑',{
+      confirmButtonText:'放弃修改',cancelButtonText:'继续编辑',closeOnClickModal:false})
+    return true
+  }catch{return false}finally{confirming=false}
+}
+function beforeUnload(e){
+  if(busy.value||dirty()){e.preventDefault();e.returnValue=true}
+}
+onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
+onUnmounted(()=>window.removeEventListener('beforeunload',beforeUnload))
+defineExpose({canLeave})
+async function choose(r){if(await canLeave())edit(r)}
 function edit(role){
   draft.value=role?structuredClone(role):{id:crypto.randomUUID(),version:0,name:'',profile:'iqc',features:[],members:[]}
   scopeText.value=Object.fromEntries(draft.value.members.map(m=>[m.account,m.limit.join(',')]))
   confirmedBy.value='';cover.value=undefined;message.value=''
+  saved=fingerprint()
 }
 function ops(area){return draft.value.features.find(f=>f.area===area)?.ops||[]}
 function toggle(area,op,checked){
@@ -93,9 +116,9 @@ onMounted(()=>run(refresh))
       </details>
       <p v-if="!data.history.length">暂无授权记录</p>
     </template>
-    <div v-else class="roles">
-      <aside><ElButton type="primary" :disabled="busy||!!waiting" @click="edit()">新增角色</ElButton>
-        <ElButton v-for="r in data.roles" :key="r.id" :disabled="busy" :type="r.id===draft?.id?'primary':'default'" plain @click="edit(r)">{{r.name}}</ElButton>
+    <div v-else class="roles" :inert="busy||!!waiting">
+      <aside><ElButton type="primary" :disabled="busy||!!waiting" @click="choose()">新增角色</ElButton>
+        <ElButton v-for="r in data.roles" :key="r.id" :disabled="busy" :type="r.id===draft?.id?'primary':'default'" plain @click="choose(r)">{{r.name}}</ElButton>
       </aside>
       <template v-if="draft">
         <div>
@@ -129,7 +152,7 @@ onMounted(()=>run(refresh))
             <ElOption value="absent" label="主管理员缺席"/><ElOption value="unreachable" label="紧急失联"/><ElOption value="peer" label="办理主管理员本人授权"/>
           </ElSelect>
           <ElButton type="primary" :disabled="owns||!!waiting" :loading="busy" @click="save">保存授权</ElButton>
-          <ElButton :disabled="busy" @click="run(refresh)">刷新</ElButton>
+          <ElButton :disabled="busy" @click="async()=>{if(await canLeave())run(refresh)}">刷新</ElButton>
         </div>
       </template>
       <p v-else>请新增角色，从人员目录中选择成员。</p>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
 import {setup} from './access.js'
 test('AUTH-04 isolated IQC and QE accounts, shared home, B table and withdrawal',async t=>{
-  const {user,session,add,member,sample,save,post,object,origin,phone,pass,cleanups}=await setup(t)
+  const {primary,pw,admin,user,session,add,member,sample,save,post,object,origin,phone,pass,cleanups}=await setup(t)
   const m=await member(user)
   const extra=await add(user,'10000000008')
   const qe=await member(user,'0008')
@@ -15,6 +15,14 @@ test('AUTH-04 isolated IQC and QE accounts, shared home, B table and withdrawal'
   assert.deepEqual((await get(session)).menu,['reports'])
   assert.equal((await get(session)).tasks[0].id,id)
   assert.deepEqual((await get(extra.session)).tasks,[])
+  await save({...sample(m),profile:'pe',name:'工程岗'})
+  const invalid={...sample(qe,['view','inspect']),profile:'qe',name:'越界操作'}
+  await save(invalid)
+  const rights=(await get(extra.session)).rights
+  assert.deepEqual(rights.find(r=>r.source==='越界操作').ops,['view'])
+  assert.ok(!(await get(session)).rights.some(r=>r.source==='工程岗'))
+  await post('record',{id,op:'inspect'},extra.session,403)
+  assert.deepEqual((await get(admin)).menu,[])
   const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
   cleanups.unshift(()=>browser.close())
   async function enter(number,password){
@@ -27,6 +35,18 @@ test('AUTH-04 isolated IQC and QE accounts, shared home, B table and withdrawal'
     await expect(p.getByRole('heading',{name:'我的工作台'})).toHaveCount(1)
     return p
   }
+  const manager=await enter(primary,pw)
+  const button=name=>manager.getByRole('button',{name,exact:true})
+  await button('账号管理').click()
+  await button('角色管理').click()
+  await button('新增角色').click()
+  await manager.getByPlaceholder('角色名称').fill('未保存草稿')
+  await button('返回工作台').click()
+  await manager.getByRole('button',{name:'继续编辑'}).click()
+  await expect(manager.getByPlaceholder('角色名称')).toHaveValue('未保存草稿')
+  await manager.locator('nav .module').first().click()
+  await manager.getByRole('button',{name:'放弃修改'}).click()
+  await expect(manager.getByRole('heading',{name:'我的工作台'})).toBeVisible()
   const p=await enter(phone,pass)
   const q=await enter('10000000008',extra.pass)
   await expect(q.getByRole('button',{name:'我的项目',exact:true})).toHaveCount(1)
