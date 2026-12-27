@@ -1,0 +1,484 @@
+{
+  "commit": "e450811125213992e0729cd7b48502d9a5f9bb88",
+  "tree": "398ae33a5fc58134ba40e5703c89662cbcd586f5",
+  "sourceSHA256": {
+    "D08-1.log": "cdea39f558a1480c0fa715207808bd0ad915f92271b56f49cce994b13fd172f6",
+    "D08-1/trace.json": "ac7aaad4f337bf13a0ab1811a0df402eab8a0682fe33a207c06e5d9d7ed9606a",
+    "九组验收实图.html": "6a3283e836c5b84e1e2ac35b18cd9da77cfe501be6fae352795a78d65e45fc19",
+    "live-verified.log": "18bc225b9db7c23673fc2e9161b9929851c3ec1cb9e4855a8a2cd904f5e8408e",
+    "backend-build.log": "afbb7a375c9f9672a65a0493d19e4c00d92e643322a01369f2fa2f2a4112c0d5",
+    "frontend-build.log": "b42892bfb410fa7a717b3a7739af666ceef164bb242bf5345584b1563e558f83",
+    "backend-check.log": "fe12d427ee3435eb48bc41050ef7c739c29da832650ef83f37549aff8b1b86d4"
+  },
+  "completed": true,
+  "released": true,
+  "screens": 21,
+  "findings": 0,
+  "dualSignEligibilityOnly": true,
+  "steps": [
+    {
+      "step": "01 独立会话与管理入口",
+      "result": "PASS",
+      "observed": {
+        "primary": true,
+        "backup": true,
+        "plainLogin": true
+      }
+    },
+    {
+      "step": "02 导入、取消、去重和名单回执",
+      "result": "PASS",
+      "observed": {
+        "people": 3,
+        "accounts": 0,
+        "cancelledAt": 2,
+        "duplicates": 3,
+        "invalid": 1
+      }
+    },
+    {
+      "step": "03 建号及主备确认",
+      "result": "PASS",
+      "observed": {
+        "noAutomaticGrant": true,
+        "oneTimeDelivery": true
+      }
+    },
+    {
+      "step": "04 首次改密和无权账号",
+      "result": "PASS",
+      "observed": {
+        "firstPasswordInvalid": true,
+        "ungranted": true
+      }
+    },
+    {
+      "step": "05 双账号与防本人增权",
+      "result": "PASS",
+      "observed": {
+        "samePersonDifferentAccounts": true,
+        "blockedSelfAndOtherOwnAccount": true
+      }
+    },
+    {
+      "step": "06 仅在临时库提供虚构业务对象",
+      "result": "PASS",
+      "observed": {
+        "hidden": 5,
+        "objects": 12
+      }
+    },
+    {
+      "step": "07 指定账号抽屉和权限预览载入",
+      "result": "PASS",
+      "observed": {
+        "directRoles": 1,
+        "roleJump": 1
+      }
+    },
+    {
+      "step": "08 角色功能与范围",
+      "result": "PASS",
+      "observed": {
+        "groups": 4,
+        "functions": 15,
+        "zeroGrantAtCreation": true,
+        "emptyBlocked": true,
+        "restoreCancelled": true
+      }
+    },
+    {
+      "step": "09b 人员抽屉双角色一次保存与回执",
+      "result": "PASS",
+      "observed": {
+        "roles": 2
+      }
+    },
+    {
+      "step": "09 单角色预览、保存与指定账号合并",
+      "result": "PASS",
+      "observed": {
+        "single": 2,
+        "merged": 5,
+        "otherAccountSeparate": true
+      }
+    },
+    {
+      "step": "10 工作台和个人权限 B 表",
+      "result": "PASS",
+      "observed": {
+        "bRows": 5
+      }
+    },
+    {
+      "step": "11 范围 1A、字段与兼岗边界",
+      "result": "PASS",
+      "observed": {
+        "disallowedCrossAccount": true
+      }
+    },
+    {
+      "step": "12 浏览器清单与详情回查",
+      "result": "PASS",
+      "observed": {
+        "rows": 2,
+        "details": 1,
+        "returned": true
+      }
+    },
+    {
+      "step": "13 同一对象的图片、重复请求和只读限制",
+      "result": "PASS",
+      "observed": {
+        "digestMatch": true,
+        "planDenied": true
+      }
+    },
+    {
+      "step": "14 同一对象的快照、翻页、下钻与授权输出",
+      "result": "PASS",
+      "observed": {
+        "total": 2,
+        "matchedDetail": true,
+        "pages": 2,
+        "printAndExportProjection": true,
+        "planOutputDenied": true
+      }
+    },
+    {
+      "step": "15 界面撤权、旧记录和重试立即失效",
+      "result": "PASS",
+      "observed": {
+        "prior": 4,
+        "after": 5,
+        "otherAccountRetainsScope": true
+      }
+    },
+    {
+      "step": "16 临时授权自然到期",
+      "result": "PASS",
+      "observed": {
+        "expiredDownloadDenied": true
+      }
+    },
+    {
+      "step": "17 停用、双会话失效、复启不复权",
+      "result": "PASS",
+      "observed": {
+        "oldSessions": 2,
+        "newRoles": 0,
+        "otherAccountRetainsScope": true
+      }
+    },
+    {
+      "step": "18 请求号、授权历史、回执及审计回查",
+      "result": "PASS",
+      "observed": {
+        "accountEvents": 4,
+        "roleEvents": 15,
+        "denialsVerified": 57,
+        "loginDenials": 3,
+        "allAccountEvents": 10
+      }
+    },
+    {
+      "step": "19 安全退出和独立回收",
+      "result": "PASS",
+      "observed": {}
+    }
+  ],
+  "requestCounts": [
+    {
+      "operation": "accounts",
+      "status": 200,
+      "count": 1
+    },
+    {
+      "operation": "accounts",
+      "status": 403,
+      "count": 1
+    },
+    {
+      "operation": "configureRole",
+      "status": 200,
+      "count": 11
+    },
+    {
+      "operation": "configureRole",
+      "status": 400,
+      "count": 1
+    },
+    {
+      "operation": "configureRole",
+      "status": 403,
+      "count": 5
+    },
+    {
+      "operation": "fileDownload",
+      "status": 200,
+      "count": 2
+    },
+    {
+      "operation": "fileDownload",
+      "status": 403,
+      "count": 5
+    },
+    {
+      "operation": "fileLink",
+      "status": 200,
+      "count": 2
+    },
+    {
+      "operation": "fileLink",
+      "status": 403,
+      "count": 2
+    },
+    {
+      "operation": "fileStage",
+      "status": 200,
+      "count": 2
+    },
+    {
+      "operation": "fileStage",
+      "status": 403,
+      "count": 3
+    },
+    {
+      "operation": "login",
+      "status": 200,
+      "count": 10
+    },
+    {
+      "operation": "login",
+      "status": 401,
+      "count": 3
+    },
+    {
+      "operation": "manage",
+      "status": 200,
+      "count": 7
+    },
+    {
+      "operation": "manage",
+      "status": 403,
+      "count": 3
+    },
+    {
+      "operation": "myAccess",
+      "status": 200,
+      "count": 8
+    },
+    {
+      "operation": "previewAccess",
+      "status": 200,
+      "count": 5
+    },
+    {
+      "operation": "receipt",
+      "status": 200,
+      "count": 5
+    },
+    {
+      "operation": "record",
+      "status": 200,
+      "count": 9
+    },
+    {
+      "operation": "record",
+      "status": 403,
+      "count": 17
+    },
+    {
+      "operation": "records",
+      "status": 200,
+      "count": 4
+    },
+    {
+      "operation": "roleOptions",
+      "status": 200,
+      "count": 8
+    },
+    {
+      "operation": "roleOptions",
+      "status": 403,
+      "count": 1
+    },
+    {
+      "operation": "roleReceipt",
+      "status": 200,
+      "count": 15
+    },
+    {
+      "operation": "session",
+      "status": 401,
+      "count": 4
+    },
+    {
+      "operation": "snapshotOpen",
+      "status": 200,
+      "count": 4
+    },
+    {
+      "operation": "snapshotOpen",
+      "status": 403,
+      "count": 2
+    },
+    {
+      "operation": "snapshotRead",
+      "status": 200,
+      "count": 4
+    },
+    {
+      "operation": "snapshotRead",
+      "status": 403,
+      "count": 5
+    },
+    {
+      "operation": "snapshotRead",
+      "status": 409,
+      "count": 7
+    },
+    {
+      "operation": "workbench",
+      "status": 200,
+      "count": 5
+    },
+    {
+      "operation": "workbench",
+      "status": 403,
+      "count": 1
+    }
+  ],
+  "audit": {
+    "operationsCommitted": 26,
+    "committedByType": {
+      "accounts": 10,
+      "history": 15,
+      "links": 1
+    },
+    "deniedWithoutCommit": 60,
+    "denialCounts": [
+      {
+        "operation": "accounts",
+        "status": 403,
+        "count": 1
+      },
+      {
+        "operation": "configureRole",
+        "status": 400,
+        "count": 1
+      },
+      {
+        "operation": "configureRole",
+        "status": 403,
+        "count": 5
+      },
+      {
+        "operation": "fileDownload",
+        "status": 403,
+        "count": 5
+      },
+      {
+        "operation": "fileLink",
+        "status": 403,
+        "count": 2
+      },
+      {
+        "operation": "fileStage",
+        "status": 403,
+        "count": 3
+      },
+      {
+        "operation": "login",
+        "status": 401,
+        "count": 3
+      },
+      {
+        "operation": "manage",
+        "status": 403,
+        "count": 3
+      },
+      {
+        "operation": "record",
+        "status": 403,
+        "count": 17
+      },
+      {
+        "operation": "roleOptions",
+        "status": 403,
+        "count": 1
+      },
+      {
+        "operation": "session",
+        "status": 401,
+        "count": 4
+      },
+      {
+        "operation": "snapshotOpen",
+        "status": 403,
+        "count": 2
+      },
+      {
+        "operation": "snapshotRead",
+        "status": 403,
+        "count": 5
+      },
+      {
+        "operation": "snapshotRead",
+        "status": 409,
+        "count": 7
+      },
+      {
+        "operation": "workbench",
+        "status": 403,
+        "count": 1
+      }
+    ]
+  },
+  "visualPairs": [
+    {
+      "prototype": "accepted/login.png",
+      "formal": "D08-1/01-login.png"
+    },
+    {
+      "prototype": "accepted/overview.png",
+      "formal": "D08-1/02-overview.png"
+    },
+    {
+      "prototype": "accepted/directory.png",
+      "formal": "D08-1/04-directory.png"
+    },
+    {
+      "prototype": "accepted/account.png",
+      "formal": "D08-1/09b-batch.png"
+    },
+    {
+      "prototype": "accepted/roles.png",
+      "formal": "D08-1/07-role.png"
+    },
+    {
+      "prototype": "accepted/scope.png",
+      "formal": "D08-1/08-scope.png"
+    },
+    {
+      "prototype": "accepted/history.png",
+      "formal": "D08-1/18-history.png"
+    },
+    {
+      "prototype": "accepted/iqc.png",
+      "formal": "single/iqc-home.png"
+    },
+    {
+      "prototype": "accepted/qe.png",
+      "formal": "single/qe-home.png"
+    },
+    {
+      "prototype": "accepted/iqc-access.png",
+      "formal": "single/iqc-access.png"
+    },
+    {
+      "prototype": "accepted/qe-access.png",
+      "formal": "single/qe-access.png"
+    }
+  ]
+}
