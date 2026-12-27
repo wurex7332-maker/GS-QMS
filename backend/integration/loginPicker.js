@@ -2,7 +2,9 @@
 // imports this module. The launcher owns the password store and TLS pin.
 import {randomUUID} from 'node:crypto'
 
-const roles=['admin','iqc','qe']
+const defaults=['admin','iqc','qe']
+const labels={admin:'主管理员',iqc:'IQC 检验员',qe:'QE 工程师',leader:'IQC 组长',
+  supervisor:'品质主管',manager:'品质经理',pe:'项目工程',engineering:'工程签核',purchase:'采购'}
 export function loginTarget(environment,origin){
   const site=new URL(origin)
   if(environment!=='test'||(process.env.QMS_ENV&&process.env.QMS_ENV!=='test')||
@@ -14,8 +16,14 @@ export function loginTarget(environment,origin){
 
 // Install on one fresh, origin-restricted Playwright page, never its context.
 // Only labels and a per-window event token go into the initialization script.
-export async function installLoginPicker(page,{environment,origin,credential}){
+export async function installLoginPicker(page,{environment,origin,credential,additionalRoles=[]}){
   const target=loginTarget(environment,origin)
+  if(!Array.isArray(additionalRoles)||additionalRoles.some(k=>typeof k!=='string'||!Object.hasOwn(labels,k))){
+    throw Error('不支持的验收账号')
+  }
+  const roles=[...defaults,...additionalRoles]
+  if(new Set(roles).size!==roles.length)throw Error('验收账号重复')
+  const choices=roles.map(k=>[k,labels[k]])
   const token=randomUUID()
   await page.exposeBinding('__qmsPick',async({frame},proof,key,request)=>{
     if(frame!==page.mainFrame()||frame.url()!==target||proof!==token||!roles.includes(key))return false
@@ -40,10 +48,10 @@ export async function installLoginPicker(page,{environment,origin,credential}){
       },{target,key,request,phone,pw})
     }catch{return false}
   })
-  await page.addInitScript(mount,{target,token})
+  await page.addInitScript(mount,{target,token,choices})
 }
 
-function mount({target,token}){
+function mount({target,token,choices}){
   if(window!==top)return
   let previous
   function sync(){
@@ -76,9 +84,7 @@ function mount({target,token}){
     select.autocomplete='off'
     select.style.cssText='width:100%;height:40px;background:#fff;border:1px solid var(--el-border-color);border-radius:4px;color:var(--el-text-color-regular);font:inherit;padding:0 10px;cursor:pointer'
     select.add(new Option('手动登录',''))
-    select.add(new Option('主管理员','admin'))
-    select.add(new Option('IQC 检验员','iqc'))
-    select.add(new Option('QE 工程师','qe'))
+    for(const [key,label] of choices)select.add(new Option(label,key))
     const note=document.createElement('span')
     note.setAttribute('role','status')
     note.style.cssText='margin-left:auto;font-size:13px;color:#526c80'

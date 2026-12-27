@@ -33,3 +33,25 @@ test('AUTH-02 no secrets in picker registration, external windows and untrusted 
   await binding({frame},inputs.token,'admin')
   assert.deepEqual(calls,[])
 })
+
+test('AUTH-02 only explicitly configured local test roles appear, never credential data',async()=>{
+  const calls=[]
+  let settings,binding
+  const frame={url:()=>origin+'/#/auth'}
+  const page={mainFrame:()=>frame,
+    exposeBinding:async(_,fn)=>{binding=fn},
+    addInitScript:async(_,args)=>{settings=args}
+  }
+  const opt={origin,environment:'test',credential:key=>{calls.push(key);throw Error('unavailable')}}
+  await installLoginPicker(page,opt)
+  assert.deepEqual(settings.choices.map(([id])=>id),['admin','iqc','qe'])
+  await binding({frame},settings.token,'leader','probe')
+  assert.deepEqual(calls,[])
+  for(const keys of [['backup'],['manager','manager'],['admin'],['toString'],['__proto__'],[{pw:randomUUID()}]]){
+    await assert.rejects(installLoginPicker(page,{...opt,additionalRoles:keys}))
+  }
+  await installLoginPicker(page,{...opt,additionalRoles:['leader','purchase']})
+  assert.deepEqual(settings.choices.slice(3),[['leader','IQC 组长'],['purchase','采购']])
+  await binding({frame},settings.token,'manager','probe')
+  assert.deepEqual(calls,[])
+})

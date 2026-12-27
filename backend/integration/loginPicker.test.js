@@ -144,3 +144,43 @@ test('AUTH-02 test picker fills the original form only, login, logout and grants
   await click('退出登录')
   await expect(picker).toHaveValue('')
 })
+
+test('AUTH-02 eight acceptance posts use one picker, only the server grants access',async t=>{
+  const x=await setup(t)
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  x.cleanups.unshift(()=>browser.close())
+  const page=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1280,height:720}})
+  const additionalRoles=['leader','supervisor','manager','pe','engineering','purchase']
+  const used=[]
+  let submits=0
+  page.on('request',r=>{if(r.url().endsWith('/auth/login'))submits++})
+  await installLoginPicker(page,{origin:x.origin,environment:'test',additionalRoles,credential:key=>{
+    used.push(key)
+    if(key!=='purchase')throw Error('not provisioned')
+    return {phone:x.phone,pw:x.pass}
+  }})
+  await page.goto(x.origin+'/#/auth')
+  const picker=page.getByRole('combobox',{name:'模拟账号',exact:true})
+  await expect(picker.locator('option')).toHaveText(['手动登录','主管理员','IQC 检验员','QE 工程师',
+    'IQC 组长','品质主管','品质经理','项目工程','工程签核','采购'])
+  const login=async()=>{
+    const before=submits
+    await picker.press('End')
+    await expect(page.getByText('已填入，请点击登录',{exact:true})).toBeVisible()
+    assert.equal(submits,before)
+    await page.getByRole('button',{name:'登录',exact:true}).click()
+    await expect(page.locator('header.desk-bar')).toContainText('测试2')
+    assert.equal(submits,before+1)
+    await expect(page.getByRole('button',{name:'账号管理',exact:true})).toHaveCount(0)
+  }
+  await login()
+  await expect(page.getByText('当前没有生效的业务权限',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'退出登录',exact:true}).click()
+  await expect(picker).toHaveValue('')
+  const m=await x.member(x.user)
+  await x.save({...x.sample(m),name:'验收专用 · 采购',features:[{area:'purchase',ops:['view']}]})
+  await login()
+  await expect(page.getByRole('button',{name:'采购特别申请',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'我的项目',exact:true})).toHaveCount(0)
+  assert.deepEqual(used,['purchase','purchase'])
+})
