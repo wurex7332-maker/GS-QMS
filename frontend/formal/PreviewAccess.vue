@@ -3,7 +3,8 @@ import {condition as roleCondition} from './roleScope.js'
 import {computed,ref,watch} from 'vue'
 import {ElIcon} from 'element-plus'
 import {View,EditPen,InfoFilled,Files,Clock} from '@element-plus/icons-vue'
-import {areas,operations} from '../../backend/src/permission'
+import {actionLabels} from './actionLabels.js'
+import {areas} from '../../backend/src/permission'
 const props=defineProps(['person','account','role','call','blocked'])
 const result=ref(),message=ref('')
 const summary=computed(()=>{
@@ -12,7 +13,7 @@ const summary=computed(()=>{
     if(!groups.has(row.name))groups.set(row.name,{...row,reads:[],actions:[],reasons:[]})
     const g=groups.get(row.name)
     if(row.count)g.reads.push(areas[row.area]+'可查 '+row.count+' 条')
-    const actions=row.ops.filter(k=>k!=='view').map(k=>operations[k])
+    const actions=actionLabels(row.ops)
     if(actions.length)g.actions.push(areas[row.area]+'（'+actions.join('、')+'）')
     if(row.reasons.length)g.reasons.push(areas[row.area]+' · '+row.reasons.join('、'))
   }
