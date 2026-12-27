@@ -4,13 +4,14 @@ import { authApi,authError,type Kind } from './authContract.ts'
 export type Context={cookie?:string,csrf?:string,id:string}
 export interface AuthProvider {
   run:(kind:Kind,ctx:Context,input:unknown)=>Promise<{data:unknown,cookie?:string|null}>
-  rejected?:(ctx:Context,input:unknown,kind:'manage'|'saveRole'|'configureRole'|'assignRoles')=>Promise<void>
+  rejected?:(ctx:Context,input:unknown,kind:'manage'|'saveRole'|'configureRole'|'assignRoles'|'templatePublish'|'templateCheck'|'templateReceipt')=>Promise<void>
 }
 const errors={
   400:['INVALID_REQUEST','请检查填写内容与办理依据'],
   401:['UNAUTHORIZED','登录信息无效或会话已失效，请重新登录'],
   403:['FORBIDDEN','当前身份或核实依据不允许办理'],
   409:['CONFLICT','号码占用、记录已变化或请求冲突，请刷新后核对'],
+  422:['INVALID_REQUEST','请核对标准、限值和检验点对应关系'],
   429:['LIMIT','登录尝试过多，请稍后再试'],
   500:['INTERNAL_ERROR','服务异常，请按请求编号核对'],
   503:['UNAVAILABLE','账号服务暂不可用']
@@ -27,9 +28,13 @@ export function context(req:FastifyRequest):Context{
 export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
   for(const kind of Object.keys(authApi) as Kind[]){
     const route=authApi[kind]
-    app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit:kind==='fileStage'?1400000:['saveRole','configureRole','previewAccess','assignRoles','previewAssignments'].includes(kind)?512*1024:4096,
+    const audited=kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='assignRoles'||
+      kind==='templatePublish'||kind==='templateCheck'||kind==='templateReceipt'
+    const bodyLimit=kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
+      ['saveRole','configureRole','previewAccess','assignRoles','previewAssignments'].includes(kind)?512*1024:4096
+    app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit,
       async onError(req){
-        if(kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='assignRoles') await provider?.rejected?.(context(req),null,kind)
+        if(audited) await provider?.rejected?.(context(req),null,kind)
       },
       async handler(req,reply){
         const ctx=context(req)
@@ -50,12 +55,13 @@ export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
           return reply.send(out)
         }catch(err){
           let status=(err as {authStatus?:keyof typeof errors})?.authStatus??500
-          if(!entered && (kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='assignRoles')){
+          if(!entered && audited){
             try{await provider?.rejected?.(ctx,req.body,kind)}catch{status=503}
           }
           const [code,standard]=errors[status]??errors[500]
           const message=kind==='snapshotRead'&&(status===403||status===409)
-            ?'查询已失效或无权读取，请整体刷新':standard
+            ?'查询已失效或无权读取，请整体刷新':kind.startsWith('template')&&status===409
+              ?'模板版本、来源核实状态或请求已变化，请重新读取核对':standard
           return reply.code(status).send(authError.parse({code,message,requestId:req.id}))
         }
       }

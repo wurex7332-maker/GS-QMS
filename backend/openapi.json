@@ -6486,6 +6486,2048 @@
         }
       }
     },
+    "/api/v1/auth/templateAccess": {
+      "post": {
+        "operationId": "auth_templateAccess",
+        "description": "同源 HTTPS。登录后使用 __Host-qms 安全 Cookie。账号操作仅限主备管理员。",
+        "parameters": [
+          {
+            "name": "x-qms-client",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "web"
+            }
+          },
+          {
+            "name": "x-qms-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "templateAccess",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "read": {
+                      "type": "boolean"
+                    },
+                    "write": {
+                      "type": "boolean"
+                    },
+                    "lead": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "read",
+                    "write",
+                    "lead"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_REQUEST",
+                        "UNAUTHORIZED",
+                        "FORBIDDEN",
+                        "CONFLICT",
+                        "UNAVAILABLE",
+                        "INTERNAL_ERROR",
+                        "LIMIT"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/templateHistory": {
+      "post": {
+        "operationId": "auth_templateHistory",
+        "description": "同源 HTTPS。登录后使用 __Host-qms 安全 Cookie。账号操作仅限主备管理员。",
+        "parameters": [
+          {
+            "name": "x-qms-client",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "web"
+            }
+          },
+          {
+            "name": "x-qms-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "templateHistory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "allOf": [
+                              {
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              {
+                                "pattern": "^[a-f0-9-]+$"
+                              }
+                            ]
+                          },
+                          "by": {
+                            "type": "string",
+                            "maxLength": 300,
+                            "pattern": "^[^\\u0000]*$"
+                          },
+                          "time": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "requestId": {
+                            "type": "string",
+                            "allOf": [
+                              {
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              {
+                                "pattern": "^[a-f0-9-]+$"
+                              }
+                            ]
+                          },
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 96,
+                            "pattern": "^[^\\u0000]*$"
+                          },
+                          "name": {
+                            "type": "string",
+                            "maxLength": 160,
+                            "pattern": "^[^\\u0000]*$"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 2147483647
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "by",
+                          "time",
+                          "requestId",
+                          "code",
+                          "name",
+                          "version"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_REQUEST",
+                        "UNAUTHORIZED",
+                        "FORBIDDEN",
+                        "CONFLICT",
+                        "UNAVAILABLE",
+                        "INTERNAL_ERROR",
+                        "LIMIT"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/templateList": {
+      "post": {
+        "operationId": "auth_templateList",
+        "description": "同源 HTTPS。登录后使用 __Host-qms 安全 Cookie。账号操作仅限主备管理员。",
+        "parameters": [
+          {
+            "name": "x-qms-client",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "web"
+            }
+          },
+          {
+            "name": "x-qms-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "templateList",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 96,
+                            "pattern": "^[^\\u0000]*$"
+                          },
+                          "name": {
+                            "type": "string",
+                            "maxLength": 160,
+                            "pattern": "^[^\\u0000]*$"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "pending": {
+                            "type": "boolean"
+                          },
+                          "write": {
+                            "type": "boolean"
+                          },
+                          "lead": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "name",
+                          "version",
+                          "pending",
+                          "write",
+                          "lead"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "create": {
+                      "type": "boolean"
+                    },
+                    "lead": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "create",
+                    "lead"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_REQUEST",
+                        "UNAUTHORIZED",
+                        "FORBIDDEN",
+                        "CONFLICT",
+                        "UNAVAILABLE",
+                        "INTERNAL_ERROR",
+                        "LIMIT"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/templateRead": {
+      "post": {
+        "operationId": "auth_templateRead",
+        "description": "同源 HTTPS。登录后使用 __Host-qms 安全 Cookie。账号操作仅限主备管理员。",
+        "parameters": [
+          {
+            "name": "x-qms-client",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "web"
+            }
+          },
+          {
+            "name": "x-qms-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "templateRead",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "record": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "new",
+                                "edit",
+                                "copy",
+                                "sync"
+                              ]
+                            },
+                            "code": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 96,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "version": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 2147483647
+                            },
+                            "copy": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "code": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 96,
+                                      "pattern": "^[^\\u0000]*$"
+                                    },
+                                    "version": {
+                                      "type": "integer",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 2147483647
+                                    }
+                                  },
+                                  "required": [
+                                    "code",
+                                    "version"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "basis": {
+                              "type": "string",
+                              "enum": [
+                                "图纸",
+                                "SIP"
+                              ]
+                            },
+                            "drawing": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "revision": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "reason": {
+                              "type": "string",
+                              "maxLength": 500,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "points": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "no": {
+                                    "type": "string",
+                                    "maxLength": 48,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "尺寸",
+                                      "外观",
+                                      "螺纹"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "maxLength": 160,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "original": {
+                                    "type": "string",
+                                    "maxLength": 300,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "low": {
+                                    "type": "string",
+                                    "maxLength": 48,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "high": {
+                                    "type": "string",
+                                    "maxLength": 48,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "maxLength": 32,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "tool": {
+                                    "type": "string",
+                                    "maxLength": 120,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "spec": {
+                                    "type": "string",
+                                    "maxLength": 300,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "readingMode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "",
+                                      "数值测量",
+                                      "通止组合",
+                                      "人工记录"
+                                    ]
+                                  },
+                                  "previous": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "allOf": [
+                                          {
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                          },
+                                          {
+                                            "pattern": "^[a-f0-9-]+$"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "match": {
+                                    "type": "string",
+                                    "enum": [
+                                      "new",
+                                      "keep",
+                                      "same",
+                                      "separate"
+                                    ]
+                                  },
+                                  "imported": {
+                                    "type": "object",
+                                    "properties": {
+                                      "sheet": {
+                                        "type": "string",
+                                        "maxLength": 64,
+                                        "pattern": "^[^\\u0000]*$"
+                                      },
+                                      "line": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "sourceCode": {
+                                        "type": "string",
+                                        "maxLength": 96,
+                                        "pattern": "^[^\\u0000]*$"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "format": "sha256_hex",
+                                        "pattern": "^[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "sheet",
+                                      "line",
+                                      "sourceCode",
+                                      "digest"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "id": {
+                                    "type": "string",
+                                    "allOf": [
+                                      {
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      {
+                                        "pattern": "^[a-f0-9-]+$"
+                                      }
+                                    ]
+                                  },
+                                  "feature": {
+                                    "type": "string",
+                                    "allOf": [
+                                      {
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      {
+                                        "pattern": "^[a-f0-9-]+$"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "no",
+                                  "kind",
+                                  "name",
+                                  "original",
+                                  "low",
+                                  "high",
+                                  "unit",
+                                  "tool",
+                                  "spec",
+                                  "readingMode",
+                                  "previous",
+                                  "match",
+                                  "id",
+                                  "feature"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "verified": {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            "confirmation": {
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "pattern": "^[a-f0-9-]+$"
+                                }
+                              ]
+                            },
+                            "id": {
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "pattern": "^[a-f0-9-]+$"
+                                }
+                              ]
+                            },
+                            "by": {
+                              "type": "string",
+                              "maxLength": 300,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "time": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "requestId": {
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "pattern": "^[a-f0-9-]+$"
+                                }
+                              ]
+                            },
+                            "material": {
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "pattern": "^[a-f0-9-]+$"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "code",
+                            "version",
+                            "copy",
+                            "name",
+                            "basis",
+                            "drawing",
+                            "revision",
+                            "reason",
+                            "points",
+                            "verified",
+                            "id",
+                            "by",
+                            "time",
+                            "requestId",
+                            "material"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "prior": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "new",
+                                "edit",
+                                "copy",
+                                "sync"
+                              ]
+                            },
+                            "code": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 96,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "version": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 2147483647
+                            },
+                            "copy": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "code": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 96,
+                                      "pattern": "^[^\\u0000]*$"
+                                    },
+                                    "version": {
+                                      "type": "integer",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 2147483647
+                                    }
+                                  },
+                                  "required": [
+                                    "code",
+                                    "version"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "basis": {
+                              "type": "string",
+                              "enum": [
+                                "图纸",
+                                "SIP"
+                              ]
+                            },
+                            "drawing": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "revision": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "reason": {
+                              "type": "string",
+                              "maxLength": 500,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "points": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "no": {
+                                    "type": "string",
+                                    "maxLength": 48,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "尺寸",
+                                      "外观",
+                                      "螺纹"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "maxLength": 160,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "original": {
+                                    "type": "string",
+                                    "maxLength": 300,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "low": {
+                                    "type": "string",
+                                    "maxLength": 48,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "high": {
+                                    "type": "string",
+                                    "maxLength": 48,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "maxLength": 32,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "tool": {
+                                    "type": "string",
+                                    "maxLength": 120,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "spec": {
+                                    "type": "string",
+                                    "maxLength": 300,
+                                    "pattern": "^[^\\u0000]*$"
+                                  },
+                                  "readingMode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "",
+                                      "数值测量",
+                                      "通止组合",
+                                      "人工记录"
+                                    ]
+                                  },
+                                  "previous": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "allOf": [
+                                          {
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                          },
+                                          {
+                                            "pattern": "^[a-f0-9-]+$"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "match": {
+                                    "type": "string",
+                                    "enum": [
+                                      "new",
+                                      "keep",
+                                      "same",
+                                      "separate"
+                                    ]
+                                  },
+                                  "imported": {
+                                    "type": "object",
+                                    "properties": {
+                                      "sheet": {
+                                        "type": "string",
+                                        "maxLength": 64,
+                                        "pattern": "^[^\\u0000]*$"
+                                      },
+                                      "line": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "sourceCode": {
+                                        "type": "string",
+                                        "maxLength": 96,
+                                        "pattern": "^[^\\u0000]*$"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "format": "sha256_hex",
+                                        "pattern": "^[0-9a-fA-F]{64}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "sheet",
+                                      "line",
+                                      "sourceCode",
+                                      "digest"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "id": {
+                                    "type": "string",
+                                    "allOf": [
+                                      {
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      {
+                                        "pattern": "^[a-f0-9-]+$"
+                                      }
+                                    ]
+                                  },
+                                  "feature": {
+                                    "type": "string",
+                                    "allOf": [
+                                      {
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      {
+                                        "pattern": "^[a-f0-9-]+$"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "no",
+                                  "kind",
+                                  "name",
+                                  "original",
+                                  "low",
+                                  "high",
+                                  "unit",
+                                  "tool",
+                                  "spec",
+                                  "readingMode",
+                                  "previous",
+                                  "match",
+                                  "id",
+                                  "feature"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "verified": {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            "confirmation": {
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "pattern": "^[a-f0-9-]+$"
+                                }
+                              ]
+                            },
+                            "id": {
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "pattern": "^[a-f0-9-]+$"
+                                }
+                              ]
+                            },
+                            "by": {
+                              "type": "string",
+                              "maxLength": 300,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "time": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "requestId": {
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "pattern": "^[a-f0-9-]+$"
+                                }
+                              ]
+                            },
+                            "material": {
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "pattern": "^[a-f0-9-]+$"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "code",
+                            "version",
+                            "copy",
+                            "name",
+                            "basis",
+                            "drawing",
+                            "revision",
+                            "reason",
+                            "points",
+                            "verified",
+                            "id",
+                            "by",
+                            "time",
+                            "requestId",
+                            "material"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "checks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 96,
+                            "pattern": "^[^\\u0000]*$"
+                          },
+                          "note": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500,
+                            "pattern": "^[^\\u0000]*$"
+                          },
+                          "issue": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "allOf": [
+                                  {
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  {
+                                    "pattern": "^[a-f0-9-]+$"
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "id": {
+                            "type": "string",
+                            "allOf": [
+                              {
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              {
+                                "pattern": "^[a-f0-9-]+$"
+                              }
+                            ]
+                          },
+                          "by": {
+                            "type": "string",
+                            "maxLength": 300,
+                            "pattern": "^[^\\u0000]*$"
+                          },
+                          "time": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "requestId": {
+                            "type": "string",
+                            "allOf": [
+                              {
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              {
+                                "pattern": "^[a-f0-9-]+$"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "note",
+                          "issue",
+                          "id",
+                          "by",
+                          "time",
+                          "requestId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "write": {
+                      "type": "boolean"
+                    },
+                    "lead": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "record",
+                    "prior",
+                    "checks",
+                    "write",
+                    "lead"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_REQUEST",
+                        "UNAUTHORIZED",
+                        "FORBIDDEN",
+                        "CONFLICT",
+                        "UNAVAILABLE",
+                        "INTERNAL_ERROR",
+                        "LIMIT"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/templatePublish": {
+      "post": {
+        "operationId": "auth_templatePublish",
+        "description": "同源 HTTPS。登录后使用 __Host-qms 安全 Cookie。账号操作仅限主备管理员。",
+        "parameters": [
+          {
+            "name": "x-qms-client",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "web"
+            }
+          },
+          {
+            "name": "x-qms-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "edit",
+                      "copy",
+                      "sync"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "copy": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 96,
+                            "pattern": "^[^\\u0000]*$"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 2147483647
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "version"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "图纸",
+                      "SIP"
+                    ]
+                  },
+                  "drawing": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "points": {
+                    "minItems": 1,
+                    "maxItems": 2001,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "no": {
+                          "type": "string",
+                          "maxLength": 48,
+                          "pattern": "^[^\\u0000]*$"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "尺寸",
+                            "外观",
+                            "螺纹"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "maxLength": 160,
+                          "pattern": "^[^\\u0000]*$"
+                        },
+                        "original": {
+                          "type": "string",
+                          "maxLength": 300,
+                          "pattern": "^[^\\u0000]*$"
+                        },
+                        "low": {
+                          "type": "string",
+                          "maxLength": 48,
+                          "pattern": "^[^\\u0000]*$"
+                        },
+                        "high": {
+                          "type": "string",
+                          "maxLength": 48,
+                          "pattern": "^[^\\u0000]*$"
+                        },
+                        "unit": {
+                          "type": "string",
+                          "maxLength": 32,
+                          "pattern": "^[^\\u0000]*$"
+                        },
+                        "tool": {
+                          "type": "string",
+                          "maxLength": 120,
+                          "pattern": "^[^\\u0000]*$"
+                        },
+                        "spec": {
+                          "type": "string",
+                          "maxLength": 300,
+                          "pattern": "^[^\\u0000]*$"
+                        },
+                        "readingMode": {
+                          "type": "string",
+                          "enum": [
+                            "",
+                            "数值测量",
+                            "通止组合",
+                            "人工记录"
+                          ]
+                        },
+                        "previous": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "pattern": "^[a-f0-9-]+$"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "match": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "keep",
+                            "same",
+                            "separate"
+                          ]
+                        },
+                        "imported": {
+                          "type": "object",
+                          "properties": {
+                            "sheet": {
+                              "type": "string",
+                              "maxLength": 64,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "line": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "sourceCode": {
+                              "type": "string",
+                              "maxLength": 96,
+                              "pattern": "^[^\\u0000]*$"
+                            },
+                            "digest": {
+                              "type": "string",
+                              "format": "sha256_hex",
+                              "pattern": "^[0-9a-fA-F]{64}$"
+                            }
+                          },
+                          "required": [
+                            "sheet",
+                            "line",
+                            "sourceCode",
+                            "digest"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "no",
+                        "kind",
+                        "name",
+                        "original",
+                        "low",
+                        "high",
+                        "unit",
+                        "tool",
+                        "spec",
+                        "readingMode",
+                        "previous",
+                        "match"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "verified": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "confirmation": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      {
+                        "pattern": "^[a-f0-9-]+$"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9-]{36}\\.[a-f0-9-]{36}$"
+                  }
+                },
+                "required": [
+                  "mode",
+                  "code",
+                  "version",
+                  "copy",
+                  "name",
+                  "basis",
+                  "drawing",
+                  "revision",
+                  "reason",
+                  "points",
+                  "verified",
+                  "key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "templatePublish",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "done"
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "publish",
+                        "raise",
+                        "resolve"
+                      ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        {
+                          "pattern": "^[a-f0-9-]+$"
+                        }
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 96,
+                      "pattern": "^[^\\u0000]*$"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        {
+                          "pattern": "^[a-f0-9-]+$"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "action",
+                    "id",
+                    "code",
+                    "version",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_REQUEST",
+                        "UNAUTHORIZED",
+                        "FORBIDDEN",
+                        "CONFLICT",
+                        "UNAVAILABLE",
+                        "INTERNAL_ERROR",
+                        "LIMIT"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/templateCheck": {
+      "post": {
+        "operationId": "auth_templateCheck",
+        "description": "同源 HTTPS。登录后使用 __Host-qms 安全 Cookie。账号操作仅限主备管理员。",
+        "parameters": [
+          {
+            "name": "x-qms-client",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "web"
+            }
+          },
+          {
+            "name": "x-qms-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "issue": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "allOf": [
+                          {
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "pattern": "^[a-f0-9-]+$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9-]{36}\\.[a-f0-9-]{36}$"
+                  }
+                },
+                "required": [
+                  "code",
+                  "note",
+                  "issue",
+                  "key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "templateCheck",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "done"
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "publish",
+                        "raise",
+                        "resolve"
+                      ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        {
+                          "pattern": "^[a-f0-9-]+$"
+                        }
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 96,
+                      "pattern": "^[^\\u0000]*$"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        {
+                          "pattern": "^[a-f0-9-]+$"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "action",
+                    "id",
+                    "code",
+                    "version",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_REQUEST",
+                        "UNAUTHORIZED",
+                        "FORBIDDEN",
+                        "CONFLICT",
+                        "UNAVAILABLE",
+                        "INTERNAL_ERROR",
+                        "LIMIT"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/templateReceipt": {
+      "post": {
+        "operationId": "auth_templateReceipt",
+        "description": "同源 HTTPS。登录后使用 __Host-qms 安全 Cookie。账号操作仅限主备管理员。",
+        "parameters": [
+          {
+            "name": "x-qms-client",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "web"
+            }
+          },
+          {
+            "name": "x-qms-csrf",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9-]{36}\\.[a-f0-9-]{36}$"
+                  },
+                  "cancel": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "key",
+                  "cancel"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "templateReceipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "const": "done"
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "publish",
+                            "raise",
+                            "resolve"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "allOf": [
+                            {
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "pattern": "^[a-f0-9-]+$"
+                            }
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 96,
+                          "pattern": "^[^\\u0000]*$"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "requestId": {
+                          "type": "string",
+                          "allOf": [
+                            {
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "pattern": "^[a-f0-9-]+$"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "action",
+                        "id",
+                        "code",
+                        "version",
+                        "requestId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "unknown",
+                            "void"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_REQUEST",
+                        "UNAUTHORIZED",
+                        "FORBIDDEN",
+                        "CONFLICT",
+                        "UNAVAILABLE",
+                        "INTERNAL_ERROR",
+                        "LIMIT"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "auth_login",

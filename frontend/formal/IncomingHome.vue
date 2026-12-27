@@ -10,7 +10,8 @@ import {incomingRows} from './home.js'
 // Do not import their sample batches, local operator or inspection editor.
 const props=defineProps(['data','rows','emptyReason','lead','selected'])
 const search=defineModel('search'),onlyMine=defineModel('onlyMine')
-defineEmits(['open','inspect'])
+defineEmits(['open','inspect','templates'])
+const canOpen=computed(()=>props.data.templates?.read)
 const categories=[['due','应完成',Calendar],['onTime','按时完成',CircleCheck],['lateDone','超期完成',Clock],['lateOpen','超期未完成',Warning]]
 const tasks=computed(()=>props.data.tasks.filter(t=>['ledger','reports'].includes(t.area)))
 const queue=computed(()=>{
@@ -65,9 +66,9 @@ const canSee=area=>props.data.menu.includes(area)
           <div>
             <span class="start-label">工作待办　/　纸质收货单</span>
             <h2>来料检验</h2>
-            <p>检验录入与模板管理暂未接入</p>
+            <p>{{canOpen?'按料号查阅共用标准，检验录入暂未接入':'检验录入暂未接入'}}</p>
             <ElButton type="primary" :icon="Plus" size="large" disabled>开始来料检验</ElButton>
-            <ElButton size="large" disabled>检验模板管理</ElButton>
+            <ElButton v-if="canOpen" size="large" @click="$emit('templates')">检验模板管理</ElButton>
           </div>
         <svg viewBox="0 0 356 146" aria-label="主轴尺寸示意" role="img">
           <defs>
