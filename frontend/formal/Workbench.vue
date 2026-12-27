@@ -1,4 +1,5 @@
 <script setup>
+import {actionLabels} from './actionLabels.js'
 import {condition as roleCondition} from './roleScope.js'
 import {computed,onMounted,onUnmounted,ref,shallowRef} from 'vue'
 import {ElButton,ElTag,ElDrawer,ElTable,ElTableColumn,ElEmpty} from 'element-plus'
@@ -100,7 +101,7 @@ async function inspect(row){
   finally{if(n===serial)loading.value=false}
 }
 function operationsText(r){
-  return r.ops.filter(k=>k!=='view').map(k=>operations[k]).join('、')||(r.count?'仅查看':'暂无')
+  return actionLabels(r.ops).join('、')||(r.count?'仅查看':'暂无')
 }
 function condition(r){
   return [roleCondition(r.profile),...r.reasons.filter(reason=>reason!=='暂无接入记录')].join(' · ')
@@ -252,7 +253,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
           <ElTable :data="access.items" border empty-text="当前没有生效的业务权限">
             <ElTableColumn label="业务 / 项目" min-width="136" class-name="auth-target"><template #default="{row}">{{areas[row.area]}}</template></ElTableColumn>
             <ElTableColumn label="可查看" min-width="136"><template #default="{row}">{{row.range}}<small>{{row.reasons.includes('暂无接入记录')?'暂无接入记录':'可查 '+row.count+' 条'}}</small></template></ElTableColumn>
-            <ElTableColumn label="可操作" min-width="118"><template #default="{row}"><b :style="{color:row.ops.some(k=>k!=='view')?'#087868':'#506780'}">{{operationsText(row)}}</b><small v-if="row.ops.some(k=>['inspect','sign','add','edit','close'].includes(k))">办理暂未接入</small></template></ElTableColumn>
+            <ElTableColumn label="可操作" min-width="118"><template #default="{row}"><b :style="{color:row.ops.some(k=>k!=='view')?'#087868':'#506780'}">{{operationsText(row)}}</b></template></ElTableColumn>
             <ElTableColumn label="操作条件" min-width="182"><template #default="{row}">{{condition(row)}}</template></ElTableColumn>
             <ElTableColumn label="权限来源" min-width="137"><template #default="{row}"><span class="auth-source">{{row.name}}</span><small v-if="row.name!==profiles[row.profile]">{{profiles[row.profile]}}</small><small>{{row.until?'截至 '+new Date(row.until).toLocaleString():'长期有效'}}</small></template></ElTableColumn>
           </ElTable>
