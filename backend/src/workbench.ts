@@ -1,4 +1,4 @@
-import {project,supports,type Area,type Facts,type Grant,type Op} from './permission.ts'
+import {project,supports,applicable,type Area,type Facts,type Grant,type Op} from './permission.ts'
 type Source=Grant & {name:string,until:string|null}
 type Task={id:string,area:Area,op:Op,progress?:string}
 
@@ -8,7 +8,7 @@ export function desk(person:string,active:Source[],rows:{id:string,facts:Facts}[
   const tasks=new Map<string,Task>()
   const rights=active.flatMap(g=>g.features.filter(f=>f.ops.includes('view')&&supports(g.profile,f.area,'view')).map(feature=>{
     const area=feature.area
-    const ops=feature.ops.filter(op=>supports(g.profile,area,op))
+    const ops=feature.ops.filter(op=>applicable(g,area,op))
     menu.add(area)
     for(const {id,facts} of rows){
       if(facts.area!==area) continue

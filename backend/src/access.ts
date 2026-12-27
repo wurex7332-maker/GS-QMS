@@ -1,26 +1,31 @@
+import {scopeNames,explain} from './explain.ts'
 import {desk} from './workbench.ts'
 import type {Client} from 'pg'
 import {hash} from 'node:crypto'
 import {deny} from './authRoutes.ts'
 import type {Session} from './authContract.ts'
-import {permissionApi as api,role,facts,project,type Role,type Area,type Op} from './permission.ts'
+import {permissionApi as api,configuredRole,applicable,needsReview,onlyLegacyRemoval,type ConfiguredRole,facts,project,type Role,type Area,type Op} from './permission.ts'
 
 async function templates(db:Client){
-  return (await db.query('select body from role_template order by id')).rows.map(r=>role.parse(r.body))
+  return (await db.query('select body from role_template order by id')).rows.map(r=>configuredRole.parse(r.body))
 }
 async function eligible(db:Client){
   return (await db.query(`select a.id as account,a.person,a.binding,d.name,d.org,d.external_id as external,
     left(phone,3)||'****'||right(phone,4) as masked from auth_account a join directory_person d
     on d.person_id=a.person where enabled and not inactive order by d.org,d.external_id,a.id`)).rows
 }
-export async function grants(db:Client,who:Session){
+async function assignments(db:Client,who:Session){
   const account=(await db.query(`select binding from auth_account a join directory_person d on person=person_id
     where a.id=$1 and person=$2 and enabled and not inactive`,[who.account,who.person])).rows[0]
   if(!account || who.restricted) deny(403)
   const roles=await templates(db)
-  return roles.flatMap(({id,name,profile,features,version,members})=>members.filter(m=>
+  return roles.flatMap(({id,name,profile,features,version,members,defaults})=>members.filter(m=>
     m.account===who.account && m.person===who.person && m.binding===account.binding &&
-    live(m)).map(({limit,until})=>({id,name,profile,features,version,limit,until})))
+    live(m)).map(({limit,until})=>({id,name,profile,features,version,limit,until,defaults})))
+}
+// All operational callers (including snapshots and attachments) use only effective grants.
+export async function grants(db:Client,who:Session){
+  return (await assignments(db,who)).filter(g=>!needsReview(g.defaults,g.limit))
 }
 export async function objects(db:Client,id?:string){
   const rows=await db.query('select id,version,facts from access_object'+(id?' where id=$1':'')+' order by id',id?[id]:[])
@@ -38,7 +43,7 @@ export async function visibleRecords(db:Client,actor:Session,op:Op,area?:Area,id
 const unique=(values:string[])=>new Set(values).size===values.length
 function validate(next:Role){
   if(!unique(next.members.map(m=>m.account))||!unique(next.features.map(f=>f.area))||
-    next.features.some(f=>!f.ops.includes('view')||!unique(f.ops))||
+    next.features.some(f=>!f.ops.includes('view')||!unique(f.ops)||f.ops.some(op=>!applicable(next,f.area,op)))||
     next.members.some(m=>m.until && Date.parse(m.until)<=Date.now())) deny(400)
 }
 function live(m:Role['members'][number]){
@@ -56,6 +61,14 @@ async function directory(db:Client){
   return {people,roles,managers,history}
 }
 export async function access(db:Client,actor:Session,kind:keyof typeof api,input:unknown,requestId:string){
+  if(kind==='myAccess'){
+    const rows=await objects(db)
+    const items=explain(actor.person,await assignments(db,actor),rows)
+    const row=(await db.query(`select left(phone,3)||'****'||right(phone,4) as masked,
+      array(select path from directory_membership where person_id=$2 order by path) as paths
+      from auth_account where id=$1 and person=$2`,[actor.account,actor.person])).rows[0]
+    return {...row,items}
+  }
   if(kind==='workbench'){
     const rows=await objects(db)
     return desk(actor.person,await grants(db,actor),rows)
@@ -71,8 +84,31 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
     return rows[0]
   }
   if(!actor.duty) deny(403)
-  if(kind==='roles') return directory(db)
-  const cmd=kind==='saveRole'?api.saveRole.input.parse(input):null
+  if(kind==='roleOptions'){
+    const {roles,history,people,managers}=await directory(db)
+    const paths=(await db.query('select person_id,array_agg(path order by path) as paths from directory_membership group by person_id')).rows
+    const departments=new Map(paths.map(row=>[row.person_id,row.paths]))
+    const names=Array.from(scopeNames(await objects(db)),([key,label])=>({key,label}))
+    return {names,roles,history,managers,people:people.map(p=>({...p,paths:departments.get(p.person)??[]}))}
+  }
+  if(kind==='previewAccess'){
+    const {account,person,role}=api.previewAccess.input.parse(input)
+    const target=(await eligible(db)).find(p=>p.account===account&&p.person===person)
+    if(!target)return {items:[],reasons:['账号未启用或绑定失效']}
+    const member=role?.members.find(m=>m.account===account&&m.person===person&&m.binding===target.binding)
+    if(role&&(!member||!live(member)))return {items:[],reasons:[member?'授权已过期':'未分配给此账号']}
+    const list=role&&member?[{...role,limit:member.limit,until:member.until}]:
+      await assignments(db,{...actor,person,account})
+    const items=explain(person,list,await objects(db))
+    return {items,reasons:items.length?[]:['当前账号没有有效功能授权']}
+  }
+  if(kind==='roles'){
+    const d=await directory(db)
+    const legacy=({defaults:_,...r}:ConfiguredRole)=>r
+    return {...d,roles:d.roles.map(legacy),history:d.history.map(h=>({...h,before:h.before?legacy(h.before):null,after:legacy(h.after)}))}
+  }
+  const scoped=kind==='configureRole'?api.configureRole.input.parse(input):null
+  const cmd=scoped??(kind==='saveRole'?api.saveRole.input.parse(input):null)
   const ref=cmd??api.roleReceipt.input.parse(input)
   if(ref.key.split('.')[0]!==actor.epoch) deny(409)
   const digest=hash('sha256',JSON.stringify(cmd))
@@ -107,9 +143,21 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
       [[...previous,...next.members].map(m=>m.person)])).rowCount) deny(403)
   }else if(cover) deny(400)
   validate(next)
+  const held=previous.some(m=>needsReview(prior?.defaults,m.limit))
+  const removeOnly=held&&prior&&scoped&&onlyLegacyRemoval({...prior,members:previous},scoped.role)
+  if(held&&!removeOnly&&!scoped?.reviewed)deny(409)
+  if(!scoped&&(prior?.defaults!==undefined||next.members.some(m=>needsReview(undefined,m.limit))))deny(409)
+  const limits=[...(scoped?.role.defaults??[]),...next.members.flatMap(m=>m.limit),
+    ...(prior?.defaults??[]),...previous.flatMap(m=>m.limit)]
+  if(!removeOnly&&limits.length){
+    const names=scopeNames(await objects(db))
+    if(limits.some(k=>!names.has(k)))deny(409)
+  }
+  if(scoped&&!scoped.role.defaults)deny(400)
   if(next.members.some(m=>!users.some(p=>m.person===p.person && m.account===p.account && m.binding===p.binding))) deny(409)
   if(current.some(r=>r.id!==next.id&&r.name.toLowerCase()===next.name.toLowerCase())) deny(409)
   const updated={...next,version:next.version+1}
+  if(removeOnly)delete (updated as ConfiguredRole).defaults
   await db.query('insert into role_template values($1,$2) on conflict(id) do update set body=excluded.body',[next.id,updated])
   await db.query(`insert into role_history(request_id,actor,account,request_key,digest,confirmed_by,cover,prior,updated)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[requestId,actor.person,actor.account,ref.key,digest,confirmedBy,cover,prior,updated])

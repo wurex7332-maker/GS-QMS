@@ -10,6 +10,7 @@ import {computed,ref,watch,onUnmounted} from 'vue'
 import logo from '../public/gs.svg?inline'
 import {User,Key,Clock,Lock,Tickets,Document,Finished,DataAnalysis} from '@element-plus/icons-vue'
 import Workbench from './Workbench.vue'
+import PreviewAccess from './PreviewAccess.vue'
 import People from './People.vue'
 import Permissions from './Permissions.vue'
 import { useAccount } from './account'
@@ -18,7 +19,7 @@ const {directory,clear,call,mode,actor,selected,phone,password,repeat,filter,err
   change,logout,select,save,lookup,reload}=useAccount()
 const features=[[Tickets,'我的工作台','查看待办与入口'],[Document,'组织人员','人员与账号管理'],[Finished,'角色授权','功能与数据范围'],[DataAnalysis,'我的权限','查看权限来源']]
 const permissions=ref(),person=ref(),target=ref()
-const emptyUi=()=>({filters:{term:'',role:'',state:'',dept:''},accounts:{}})
+const emptyUi=()=>({filters:{term:'',role:'',state:'',dept:''},role:{},accounts:{}})
 const ui=ref(emptyUi())
 watch(actor,()=>{person.value=undefined;target.value=undefined;ui.value=emptyUi()})
 watch(target,id=>{if(id&&person.value)ui.value.accounts[person.value.person]=id})
@@ -52,8 +53,9 @@ async function canLeave(){
   if(person.value&&!await cancel())return false
   return permissions.value?await permissions.value.canLeave():true
 }
-async function switchTab(k){
-  if(pending.value||k===mode.value||!await canLeave())return
+async function switchTab(k,entering=false){
+  if(entering&&pending.value)k='accounts'
+  if(!entering&&(pending.value||k===mode.value||!await canLeave()))return
   mode.value=k;notice.value='';error.value=''
   if(k==='accounts'&&!pending.value)reload()
 }
@@ -90,8 +92,8 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       <p v-else>忘记密码或更换手机号，请联系系统管理员核实办理。</p>
     </div>
   </div>
-  <Workbench v-else :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :pending-account="pending" :locked="!!((selected&&!pending)||issued?.temporary)" :error="error" @logout="logout">
-    <div class="auth-shell"><div class="auth-body">
+  <Workbench v-else :admin-mode="mode" @admin-tab="switchTab" :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :pending-account="pending" :locked="!!((selected&&!pending)||issued?.temporary)" :error="error" @logout="logout">
+    <div class="auth-shell permission-host"><div class="auth-body" :class="{'role-page':mode!=='accounts'}">
       <p v-if="error" role="alert">{{error}}</p>
       <p v-if="notice" class="ok">{{notice}}</p>
       <div v-if="issued?.temporary" class="handoff">
@@ -105,7 +107,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
         <ElButton v-for="(label,k) in {accounts:'组织人员',roles:'角色管理',history:'授权记录'}" :key="k"
           :disabled="busy||pending||!!issued?.temporary" :icon="({accounts:User,roles:Key,history:Clock})[k]" text :class="{active:mode===k}" @click="switchTab(k)">{{label}}</ElButton>
       </div>
-      <Permissions ref="permissions" v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
+      <Permissions :restore-ui="ui.role" ref="permissions" v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
       <People v-else :filters="ui.filters" :rows="directory?.rows" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||!!issued?.temporary"
         @reload="reload" @expired="clear" @select="edit"/>
       <ElDrawer v-if="person" :show-close="!busy" :model-value="true" title="账号与角色" size="530px" :close-on-click-modal="false" :before-close="cancel" destroy-on-close>
@@ -125,6 +127,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
             <ElButton v-for="op in [active.enabled?'disable':'enable','reset','changePhone']" :key="op" @click="select(active,op)">{{labels[op]}}</ElButton>
             <ElButton @click="select({...person,account:null,version:0,masked:null},'create')">建立账号</ElButton>
           </div>
+          <PreviewAccess v-if="active.account&&!selected&&!ambiguous(active)" :key="active.account" :account="active.account" :person="person.person" :call="call" :blocked="active.enabled?'':'账号已停用，当前没有生效权限'"/>
       <form v-if="selected && !pending" @submit.prevent="submit" class="edit">
         <h3>{{labels[action]}}</h3><p v-if="error" role="alert">{{error}}</p>
         <p>{{selected.org}} / {{selected.external}}　{{selected.masked}}</p>

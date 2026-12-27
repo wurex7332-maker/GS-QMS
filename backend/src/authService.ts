@@ -110,13 +110,13 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
   }
   return {
     async rejected(ctx,input,kind){
-      const info=kind==='saveRole'?roleAttempt(input):metadata(input)
+      const info=kind==='saveRole'||kind==='configureRole'?roleAttempt(input):metadata(input)
       await identify(ctx,info)
       await log(ctx,kind,info,'denied')
     },
     async run(kind,ctx,input){
       const cmd=kind==='manage'?authApi.manage.input.parse(input):undefined
-      const info:Attempt=kind==='saveRole'?roleAttempt(input):metadata(cmd)
+      const info:Attempt=kind==='saveRole'||kind==='configureRole'?roleAttempt(input):metadata(cmd)
       const operation=cmd?.action??kind
       if(kind!=='login') await identify(ctx,info)
       await log(ctx,operation,info,'started')

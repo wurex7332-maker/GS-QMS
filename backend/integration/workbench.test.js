@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
 import {setup} from './access.js'
 test('AUTH-04 isolated IQC and QE accounts, shared home, B table and withdrawal',async t=>{
-  const {primary,pw,admin,user,session,add,member,sample,save,post,object,origin,phone,pass,cleanups}=await setup(t)
+  const {query:tdb,primary,pw,admin,user,session,add,member,sample,save,post,object,origin,phone,pass,cleanups}=await setup(t)
   const m=await member(user)
   const extra=await add(user,'10000000008')
   const qe=await member(user,'0008')
@@ -15,9 +15,12 @@ test('AUTH-04 isolated IQC and QE accounts, shared home, B table and withdrawal'
   assert.deepEqual((await get(session)).menu,['reports'])
   assert.equal((await get(session)).tasks[0].id,id)
   assert.deepEqual((await get(extra.session)).tasks,[])
-  await save({...sample(m),profile:'pe',name:'工程岗'})
+  const badPE={...sample(m),profile:'pe',name:'工程岗'}
+  await save(badPE,admin,400)
   const invalid={...sample(qe,['view','inspect']),profile:'qe',name:'越界操作'}
-  await save(invalid)
+  await save(invalid,admin,400)
+  // Existing incompatible rows must remain readable for audit without granting invalid operations.
+  for(const body of [badPE,invalid])await tdb("insert into role_template values($1,$2)",[body.id,{...body,version:1}])
   const rights=(await get(extra.session)).rights
   assert.deepEqual(rights.find(r=>r.source==='越界操作').ops,['view'])
   assert.ok(!(await get(session)).rights.some(r=>r.source==='工程岗'))
@@ -41,17 +44,21 @@ test('AUTH-04 isolated IQC and QE accounts, shared home, B table and withdrawal'
   await button('角色管理').click()
   await button('新增角色').click()
   await manager.getByPlaceholder('角色名称').fill('未保存草稿')
+  await manager.getByText('请选择岗位模板',{exact:true}).click()
+  await manager.getByRole('option',{name:'QE 工程师',exact:true}).click()
+  await button('确定').click()
   await button('返回工作台').click()
   await manager.getByRole('button',{name:'继续编辑'}).click()
-  await expect(manager.getByPlaceholder('角色名称')).toHaveValue('未保存草稿')
-  await manager.getByText('品质经理确认人',{exact:true}).click()
+  await expect(manager.locator('.role-head').filter({hasText:'未保存草稿'})).toBeVisible()
+  await button('保存配置').click()
+  await manager.getByText('请选择确认人',{exact:true}).click()
   await manager.getByRole('option',{name:'测试3'}).click()
-  await manager.route('**/api/v1/auth/saveRole',route=>route.abort('failed'),{times:1})
-  await button('保存授权').click()
+  await manager.route('**/api/v1/auth/configureRole',route=>route.abort('failed'),{times:1})
+  await button('确认保存').click()
   await expect(button('查询授权结果')).toBeVisible()
   await button('返回工作台').click()
   await button('继续编辑').click()
-  await expect(manager.getByPlaceholder('角色名称')).toHaveValue('未保存草稿')
+  await expect(manager.locator('.role-head').filter({hasText:'未保存草稿'})).toBeVisible()
   await manager.locator('nav .module').first().click()
   await manager.getByRole('button',{name:'放弃修改'}).click()
   await expect(manager.getByRole('heading',{name:'我的工作台'})).toBeVisible()

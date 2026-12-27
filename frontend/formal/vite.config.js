@@ -3,7 +3,17 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   publicDir:false,
   envDir:false,
-  plugins:[vue(),{
+  plugins:[{
+    // Vue derives scoped CSS IDs from source bytes. Match the LF acceptance
+    // inputs even when an earlier PR has already checked out CRLF on Windows.
+    name:'formal-sfc-lines',
+    enforce:'pre',
+    transform(code,id){
+      if(id.replaceAll('\\','/').includes('/frontend/formal/')&&id.endsWith('.vue')&&code.includes('\r')){
+        return {code:code.replaceAll('\r\n','\n'),map:null}
+      }
+    }
+  },vue(),{
     name:'formal-imports',
     generateBundle(_,bundle){
       for(const chunk of Object.values(bundle)){

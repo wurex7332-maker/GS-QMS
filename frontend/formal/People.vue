@@ -4,6 +4,7 @@ import {ElButton,ElTable,ElTableColumn,ElInput,ElSelect,ElOption,ElTag} from 'el
 import {Search,Folder,OfficeBuilding} from '@element-plus/icons-vue'
 import '../src/auth/auth.css'
 import '../src/auth/roles.css'
+import {needsReview} from '../../backend/src/permission'
 import DirectoryImport from './DirectoryImport.vue'
 const props=defineProps(['actor','rows','call','busy','labels','filters'])
 const emit=defineEmits(['reload','select','expired'])
@@ -35,7 +36,7 @@ async function load(){
       map.get(row.personId).push(row.path)
     }
     departments.value=map
-    const result=await props.call('roles')
+    const result=await props.call('roleOptions')
     if(token!==revision)return
     roles.value=result.roles
     ready.value=true
@@ -66,6 +67,7 @@ const assigned=(p,a)=>roles.value.filter(r=>r.members.some(m=>m.person===p.perso
 const list=computed(()=>people.value.filter(p=>contains(p,dept.value)&&
   (p.accounts.length?p.accounts:[p]).some(a=>(!role.value||assigned(p,a).some(r=>r.id===role.value))&&
     (!state.value||status(a)===state.value)&&[p.name,p.external,p.org,a.masked,...p.dept].some(s=>s?.toLowerCase().includes(term.value.trim().toLowerCase())))))
+const held=(p,r)=>r.members.some(m=>m.person===p.person&&needsReview(r.defaults,m.limit))
 const roleName=id=>roles.value.find(r=>r.id===id)?.name
 const unavailable=computed(()=>!props.rows?(props.busy?'正在加载人员':'人员名单加载失败，请刷新'):
   role.value&&!ready.value?(error.value||'正在核对角色'):'')
@@ -96,7 +98,7 @@ const unavailable=computed(()=>!props.rows?(props.busy?'正在加载人员':'人
           <template #default="{row}">
             <small v-if="!ready">{{error?'待核对':'正在核对'}}</small>
             <div v-else-if="assigned(row).length" class="role-badges">
-              <ElTag v-for="r in assigned(row).map(v=>v.id)" :key="r" :title="roleName(r)" class="role-badge" disable-transitions>{{roleName(r)}}</ElTag>
+              <ElTag v-for="r in assigned(row).map(v=>v.id)" :key="r" :title="roleName(r)" class="role-badge" disable-transitions>{{roleName(r)}}{{held(row,roles.find(item=>item.id===r))?' · 待核对':''}}</ElTag>
             </div>
             <small v-else>未授权</small>
           </template>

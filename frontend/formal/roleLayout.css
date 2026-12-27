@@ -1,0 +1,42 @@
+/* UI-T04 roles.css is scoped to the prototype shell. Keep that context for the formal page. */
+.auth-shell,.auth-shell *{box-sizing:border-box}
+.auth-shell,.auth-form{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums;line-height:normal}
+.auth-shell h2,.auth-form h2{margin:0}
+.auth-shell .auth-head h1{font-size:22px}
+div.auth-shell > .role-page{min-height:0;max-width:none;border-radius:0;margin:0;background:#f1f5fa}
+.auth-shell .auth-grants .el-table .cell{padding:0 14px}
+.auth-grants .el-table__inner-wrapper:before{display:none}
+.auth-grants .el-table .el-checkbox__label{line-height:20px}
+.auth-shell .role-preview,.auth-shell .role-head,.auth-form{overflow-wrap:anywhere}
+.role-preview .preview-title .el-select{max-width:100%}
+.role-page .permission-tabs{flex-wrap:wrap;gap:4px 24px}
+.role-page .role-layout{min-height:480px}
+.role-page .role-head h2{max-width:100%}
+.role-page .role-person .role-name small{display:block}
+.role-page .role-head .el-button{flex-shrink:0}
+.role-page .role-list .el-button>span{min-width:0;overflow-wrap:anywhere}
+.role-page .scope-choice .el-select__selected-item{white-space:normal;overflow-wrap:anywhere}
+.role-page .scope-choice .el-select__placeholder{position:static;transform:none;overflow:visible}
+.role-page .scope-choice .el-select__input-wrapper.is-hidden{position:absolute}
+.role-page .el-drawer__footer{background:white}
+.role-page .auth-form p{margin:0 0 20px;color:#536d84}
+.role-page .auth-form .auth-line{margin-bottom:4px}
+.role-page .auth-form .scope-choice{width:100%}
+.role-page .scope-editor .el-checkbox{height:auto;min-height:32px}
+.role-page .scope-editor .el-checkbox__label{white-space:normal}
+.role-dialog label{display:block;margin:10px 0}
+.role-dialog label>.el-select,.role-dialog label>.el-input{margin-top:6px}
+.role-dialog .el-dialog__header{background:white;padding:0 0 14px;border:0}
+@container (min-width:1160px){
+  .permission-cells:has(>:nth-child(5)):not(:has(>:nth-child(6))){grid-template-columns:repeat(3,minmax(0,1fr)) repeat(2,minmax(0,.5fr))}
+}
+@container(max-width:1000px){
+  .role-page .role-head{gap:6px}
+  .role-page .role-head>h2{font-size:16px}
+  .role-page .scope-line{grid-template-columns:35% 65%}
+  .role-page .scope-line>*:last-child{grid-column:1/-1;border:0}
+  .role-page .role-preview .preview-line{grid-template-columns:1fr}
+  .role-page .role-notice{max-height:110px;overflow:auto}
+}
+
+.auth-shell .role-page{padding:16px 20px}
