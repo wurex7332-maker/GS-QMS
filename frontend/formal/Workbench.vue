@@ -9,7 +9,7 @@ import {HomeFilled,Tickets,FolderOpened,DataAnalysis,Document} from '@element-pl
 import Layout from '../src/AppFrameLayout.vue'
 import logo from '../public/gs.svg?inline'
 import {areas,operations,profiles} from '../../backend/src/permission'
-const props=defineProps(['actor','call','busy','error','locked','canLeave'])
+const props=defineProps(['actor','call','busy','error','locked','canLeave','pendingAccount'])
 const emit=defineEmits(['logout'])
 async function exit(){if(await props.canLeave())emit('logout')}
 const data=shallowRef(),rows=shallowRef([]),view=ref('home'),show=ref(false),loading=ref(false),problem=ref('')
@@ -60,7 +60,7 @@ async function drill(id){
   finally{if(n===serial)loading.value=false}
 }
 async function load(next=view.value,open=false,keepPage=0){
-  if(props.locked && next!=='admin')return
+  if((props.locked||props.pendingAccount&&view.value==='admin') && next!=='admin')return
   if(view.value==='admin'&&next!=='admin'&&!await props.canLeave())return
   const n=++serial
   loading.value=true;problem.value='';clearTimeout(timer)
@@ -91,7 +91,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
     <header class="desk-bar">
       <strong>GS 品质管理系统</strong>
       <span>{{actor.name}}　{{actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':''}}</span>
-      <ElButton v-if="actor.duty" :disabled="locked||busy" @click="view==='admin'?load('home'):load('admin')">{{view==='admin'?'返回工作台':'账号管理'}}</ElButton>
+      <ElButton v-if="actor.duty" :disabled="locked||busy||pendingAccount&&view==='admin'" @click="view==='admin'?load('home'):load('admin')">{{view==='admin'?'返回工作台':'账号管理'}}</ElButton>
       <ElButton v-if="view!=='admin'" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
       <ElButton :disabled="busy" @click="exit">退出登录</ElButton>
     </header>
