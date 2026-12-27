@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {setup} from './access.js'
-import {signIn} from './workbenchSession.js'
+import {prepare,signIn} from './workbenchSession.js'
 import {chromium} from '../../frontend/node_modules/playwright/test.mjs'
 import { isolatedDirectory,connectBrowser } from './directorySession.js'
 import { service } from '../dist/service.js'
@@ -12,6 +12,37 @@ import * as XLSX from '../../frontend/node_modules/@e965/xlsx/xlsx.mjs'
 const entry=(external,name,path='品质部/来料检验组')=>({org:'ORG-DEMO',external,name,path})
 const first=[entry('0001','员工甲'),entry('0002','员工乙','工程部/项目组')]
 const next=[entry('0003','员工丙'),first[0],entry('0004','员工丁','品质部//检验组')]
+
+test('AUTH-01 组织分组与指定账号角色随停用和复启更新',async t=>{
+  const {origin,primary,pw,cleanups}=await prepare(t)
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  cleanups.unshift(()=>browser.close())
+  const p=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1440,height:768}})
+  const click=name=>p.getByRole('button',{name,exact:true}).click()
+  await signIn(p,origin,primary,pw,'测试0')
+  await click('账号管理')
+  const list=p.locator('.grow')
+  const row=list.getByRole('row').filter({hasText:'测试5'})
+  await expect(row).toContainText('项目品质岗')
+  await p.locator('.org button').filter({hasText:'部门待核对'}).click()
+  await expect(list.locator('.el-table__row')).toHaveCount(1)
+  await click('重置筛选')
+  for(const action of ['停用','启用']){
+    await row.getByRole('button',{name:'编辑授权'}).click()
+    await click(action)
+    await p.getByText('请选择确认人',{exact:true}).click()
+    await p.getByRole('option',{name:'测试3'}).click()
+    await p.locator('input[type=datetime-local]').fill('2025-01-02T10:00')
+    await click('确认'+action)
+    await expect(row).toContainText('已'+action)
+    await expect(row).toContainText('未授权')
+    await p.locator('.toolbar .el-select').first().click()
+    await p.getByRole('option',{name:'项目品质岗'}).click()
+    await expect(row).toHaveCount(0)
+    await expect(list).toContainText('测试2')
+    await click('重置筛选')
+  }
+})
 
 test('AUTH-01 正式管理员会话导入、取消、重导和回执隔离',async t=>{
   const {origin,app,primary,pw,admin,peer,session,post,query,cleanups}=await setup(t)
