@@ -19,16 +19,18 @@ const summary=computed(()=>{
   }
   return [...groups.values()]
 })
+const emit=defineEmits(['verified'])
 let seq=0
-watch(()=>JSON.stringify([props.person,props.account,props.role,props.blocked]),async(_,__,cancel)=>{
+watch([()=>JSON.stringify([props.person,props.account,props.role,props.blocked]),()=>props.call],async(_,__,cancel)=>{
   const id=++seq
+  emit('verified',false)
   result.value=null
   message.value=props.blocked||(!props.account?'请先选择有效账号':'正在核对…')
   if(!props.account||props.blocked)return
   const timer=setTimeout(async()=>{
     try{
       const data=await props.call('previewAccess',{person:props.person,account:props.account,role:props.role})
-      if(id===seq){result.value=data;message.value=data.reasons.join('、')}
+      if(id===seq){result.value=data;message.value=data.reasons.join('、');emit('verified',true)}
     }catch(e){if(id===seq)message.value=e.status?e.message:'预览读取失败，请重新选择成员核对'}
   },150)
   cancel(()=>{clearTimeout(timer);seq++})
@@ -36,7 +38,7 @@ watch(()=>JSON.stringify([props.person,props.account,props.role,props.blocked]),
 </script>
 <template>
   <div class="role-preview">
-    <div class="preview-title"><h2>{{role?'本角色权限预览':'当前账号合并预览'}}</h2><slot/></div>
+    <div class="preview-title"><h2><slot name="title">{{role?'本角色权限预览':'当前账号合并预览'}}</slot></h2><slot/></div>
     <small v-if="message">{{message}}</small>
     <template v-for="row in summary" :key="row.name">
       <div class="preview-line" v-if="!role"><b>权限来源</b><span>{{row.name}}</span></div>

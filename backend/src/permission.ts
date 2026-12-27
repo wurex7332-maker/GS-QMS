@@ -64,7 +64,14 @@ const explanation=z.strictObject({name:z.string(),profile:options(profiles),area
   until:z.iso.datetime().nullable(),range:z.string(),ops:z.array(op),reasons:z.array(z.string()),count:z.int()})
 const person=z.strictObject({person:id,account:id,binding:id,name:z.string(),org:z.string(),external:z.string(),masked:z.string()})
 const managers=z.array(z.strictObject({person:id,name:z.string()}))
+// Change one account's membership and per-role expiry only.
+const assignment=z.strictObject({person:id,account:id,binding:id,changes:z.array(z.strictObject({
+  id,version:z.int().positive(),wasAssigned:z.boolean(),assigned:z.boolean(),until:member.shape.until
+})).min(1).max(500)})
+export type Assignment=z.infer<typeof assignment>
 export const permissionApi={
+  assignRoles:{method:'POST',input:assignment.extend(save.omit({role:true}).shape),output:roleResult},
+  previewAssignments:{method:'POST',input:assignment,output:z.strictObject({items:z.array(explanation),reasons:z.array(z.string())})},
   roleOptions:{method:'POST',input:z.strictObject({}),output:z.strictObject({names,
     people:z.array(person.extend({paths:z.array(z.string())})),managers,
     roles:z.array(configuredRole),history:z.array(record.extend({before:configuredRole.nullable(),after:configuredRole}))})},

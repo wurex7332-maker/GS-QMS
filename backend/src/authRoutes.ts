@@ -4,7 +4,7 @@ import { authApi,authError,type Kind } from './authContract.ts'
 export type Context={cookie?:string,csrf?:string,id:string}
 export interface AuthProvider {
   run:(kind:Kind,ctx:Context,input:unknown)=>Promise<{data:unknown,cookie?:string|null}>
-  rejected?:(ctx:Context,input:unknown,kind:'manage'|'saveRole'|'configureRole')=>Promise<void>
+  rejected?:(ctx:Context,input:unknown,kind:'manage'|'saveRole'|'configureRole'|'assignRoles')=>Promise<void>
 }
 const errors={
   400:['INVALID_REQUEST','请检查填写内容与办理依据'],
@@ -27,9 +27,9 @@ export function context(req:FastifyRequest):Context{
 export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
   for(const kind of Object.keys(authApi) as Kind[]){
     const route=authApi[kind]
-    app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit:kind==='fileStage'?1400000:['saveRole','configureRole','previewAccess'].includes(kind)?512*1024:4096,
+    app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit:kind==='fileStage'?1400000:['saveRole','configureRole','previewAccess','assignRoles','previewAssignments'].includes(kind)?512*1024:4096,
       async onError(req){
-        if(kind==='manage'||kind==='saveRole'||kind==='configureRole') await provider?.rejected?.(context(req),null,kind)
+        if(kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='assignRoles') await provider?.rejected?.(context(req),null,kind)
       },
       async handler(req,reply){
         const ctx=context(req)
@@ -50,7 +50,7 @@ export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
           return reply.send(out)
         }catch(err){
           let status=(err as {authStatus?:keyof typeof errors})?.authStatus??500
-          if(!entered && (kind==='manage'||kind==='saveRole'||kind==='configureRole')){
+          if(!entered && (kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='assignRoles')){
             try{await provider?.rejected?.(ctx,req.body,kind)}catch{status=503}
           }
           const [code,standard]=errors[status]??errors[500]
