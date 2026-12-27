@@ -31,6 +31,7 @@ const tracker=pendingAction({
 },'inspection.'+props.actor.person+'.'+props.actor.account)
 const pending=ref(!!tracker.read())
 const reason=computed(()=>pending.value?'请先核对上次提交结果。':conflict.value?'请重新读取最新版本。':
+  historyOpen.value?'历史版本只读，请返回模板管理后编辑。':
   mode.value==='sync'?'仅本次调整，未同步前共用模板不变。':review.value?'确认后立即用于全公司同料号的后续检验。':
   editable.value?'图纸和系统版本分别记录，保存后立即生效。':'当前为只读查阅。')
 function warn(message){
@@ -44,6 +45,10 @@ async function run(work){
   try{await work()}
   catch(e){
     if([403,409].includes(e.status))conflict.value=true
+    if(e.status===403&&tracker.read()){
+      warn('当前无权查阅此回执。请保留本页，联系管理员核对授权。其他料号可在新标签页办理。')
+      return
+    }
     warn(e.status?e.message:'服务暂不可用，请核对提交结果或重试')
   }finally{busy.value=false;pending.value=!!tracker.read()}
 }

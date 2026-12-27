@@ -54,11 +54,27 @@ async function read(db:Client,active:Active,code:string,version?:number){
 }
 
 // Keep stored provenance intact. Project BOTH snapshots under today's rights.
-function visible(active:Active,row:Revision|null){
+// A workbook without a source-code header can still reveal its original material
+// in the sheet name. Follow the immutable copy links, including indirect copies
+// and later revisions that no longer carry a direct copy field.
+async function canTraceImports(db:Client,active:Active,material:string){
+  const ancestors=await db.query(`
+    with recursive lineage(material) as (
+      select $1::uuid
+      union
+      select source.material from lineage l
+        join iqc_revision first_version on first_version.material=l.material and first_version.version=1
+        join iqc_revision source on source.id=first_version.copied_from
+    )
+    select m.code from lineage l join iqc_material m on m.id=l.material`,[material])
+  return ancestors.rows.every(r=>authority(active,r.code).read)
+}
+
+function visible(active:Active,row:Revision|null,trace:boolean){
   if(!row)return null
   const copy=row.copy&&authority(active,row.copy.code).read?row.copy:null
   const points=row.points.map(p=>{
-    if(!p.imported||authority(active,p.imported.sourceCode||row.code).read)return p
+    if(!p.imported||trace&&(!p.imported.sourceCode||authority(active,p.imported.sourceCode).read))return p
     const {imported:_,...rest}=p
     return rest
   })
@@ -105,7 +121,8 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
   if(kind==='templateRead'){
     const {code,version}=api.templateRead.input.parse(input)
     const data=await read(db,active,code,version)
-    return {...data,record:visible(active,data.record),prior:visible(active,data.prior)}
+    const trace=data.record?await canTraceImports(db,active,data.record.material):false
+    return {...data,record:visible(active,data.record,trace),prior:visible(active,data.prior,trace)}
   }
   const command=api[kind].input.parse(input)
   const {key}=command

@@ -116,6 +116,7 @@ test('IN-01 正式登录、原工作台、录入及刷新',async t=>{
   async function assertImmutableHistory(page){
     const history=page.getByRole('dialog',{name:'模板变更履历'})
     await expect(history).toBeVisible()
+    await expect(history.getByRole('status')).toContainText('历史版本只读')
     await expect(history.getByRole('button',{name:/编辑|新增检验点|导入检验点/})).toHaveCount(0)
     const {record}=await post('templateRead',{code:'IN-123'},d.session)
     await expect(history).toContainText('跨版标识 / 本版点位')
@@ -319,6 +320,7 @@ test('IN-01 R02 收窄权限后现行、旧版和前版均不返回无权查看�
   const {accounts:[a,b],post,create,save,key,object}=await inspectionSetup(t)
   const data=create()
   data.points[0].imported={sourceCode:data.code,line:5,sheet:'样例',digest:'a'.repeat(64)}
+  data.points.push({...data.points[0],no:'02',imported:{sourceCode:'',line:4,sheet:'IN-100-标准',digest:'b'.repeat(64)}})
   await post('templatePublish',data,a.session)
   const target={...data,code:'IN-200',key:key(),mode:'copy',copy:{code:data.code,version:1}}
   await post('templatePublish',target,a.session)
@@ -326,19 +328,27 @@ test('IN-01 R02 收窄权限后现行、旧版和前版均不返回无权查看�
   const unrestricted=await read(a)
   assert.equal(unrestricted.record.copy.code,data.code)
   await object({progress:'甲厂'},{keys:['item:IN-200'],names:{'item:IN-200':'IN-200'}})
-  const restricted={...a.role,members:[{...a.role.members[0],limit:['item:IN-200']}]}
+  const third={...target,code:'IN-300',copy:{code:target.code,version:1},key:key()}
+  await post('templatePublish',third,a.session)
+  await object({progress:'乙厂'},{keys:['item:IN-300'],names:{'item:IN-300':'IN-300'}})
+  const restricted={...a.role,members:[{...a.role.members[0],limit:['item:IN-200','item:IN-300']}]}
   await save(restricted)
   await post('templateRead',{code:data.code},a.session,403)
   const view=await read(a)
   assert.equal(view.record.copy,null)
   assert.equal(view.record.points[0].imported,undefined)
+  assert.equal(view.record.points[1].imported,undefined)
+  const indirect=await post('templateRead',{code:third.code},a.session)
+  assert.equal(indirect.record.copy.code,target.code)
+  assert.doesNotMatch(JSON.stringify(indirect),/IN-100|标准|bbbbbbbb/)
   const next={...target,version:1,revision:'B',mode:'edit',copy:null,key:key(),
-    points:[{...data.points[0],imported:undefined,match:'keep',previous:view.record.points[0].id}]}
+    points:data.points.map((p,i)=>({...p,imported:undefined,match:'keep',previous:view.record.points[i].id}))}
   await post('templatePublish',next,a.session)
   for(const response of [await read(a),await read(a,1)])assert.doesNotMatch(JSON.stringify(response),/IN-100/)
   const full=await read(b)
   assert.equal(full.prior.copy.code,data.code)
   assert.equal(full.record.points[0].imported.sourceCode,data.code)
+  assert.equal(full.record.points[1].imported.sheet,'IN-100-标准')
 })
 
 test('IN-01 组长核实只关联对应发布，后续换图不沿用旧依据',async t=>{
