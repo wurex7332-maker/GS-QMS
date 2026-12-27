@@ -3,7 +3,62 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {service} from '../dist/service.js'
 import {fixture} from './authSession.js'
+import {setup} from './access.js'
+import {signIn} from './workbenchSession.js'
 import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
+
+test('AUTH-02 记住指定账号、阻止脱敏重号误选，刷新后回查同一次办理',async t=>{
+  const {user,add,primary,pw,origin,cleanups,query}=await setup(t)
+  await add(user,'10000000008')
+  await add(user,'10000000009')
+  await add(user,'10012340009')
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  cleanups.unshift(()=>browser.close())
+  const p=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1440,height:768}})
+  p.setDefaultTimeout(12000)
+  const click=(name,page=p)=>page.getByRole('button',{name,exact:true}).click()
+  await signIn(p,origin,primary,pw,'测试0')
+  await click('账号管理')
+  const row=p.locator('.grow .el-table__row').filter({hasText:'测试2'})
+  const drawer=p.getByRole('dialog',{name:'账号与角色'})
+  await click('编辑授权',row)
+  const selector=drawer.locator('.auth-line .el-select').first()
+  await selector.click()
+  const ambiguous=p.getByRole('option').filter({hasText:'0009'})
+  await expect(ambiguous).toHaveCount(2)
+  await expect(ambiguous.first()).toBeDisabled()
+  await expect(ambiguous.last()).toBeDisabled()
+  await p.getByRole('option').filter({hasText:'0008'}).click()
+  await click('关闭',drawer)
+  await expect(drawer).toBeHidden()
+  await click('返回工作台')
+  await click('账号管理')
+  await click('编辑授权',row)
+  await expect(selector).toContainText('0008')
+  await click('停用',drawer)
+  await drawer.getByText('请选择确认人',{exact:true}).click()
+  await p.getByRole('option',{name:'测试3'}).click()
+  await drawer.locator('input[type=datetime-local]').fill('2025-01-01T10:00')
+  let writes=0
+  await p.route('**/api/v1/auth/manage',async route=>{
+    writes++
+    const r=await route.fetch()
+    assert.equal(r.status(),200)
+    await route.abort()
+  })
+  await click('确认停用',drawer)
+  await expect(p.getByRole('button',{name:'查询保存结果'})).toBeVisible()
+  await p.reload()
+  await click('账号管理')
+  await expect(p.getByRole('button',{name:'角色管理',exact:true})).toBeDisabled()
+  await click('查询保存结果')
+  await expect(p.locator('.ok')).toContainText('停用已完成')
+  await expect(row).toContainText('已停用')
+  assert.equal(writes,1)
+  const result=await query('select phone,enabled from auth_account where person=$1',[user])
+  assert.equal(result.rowCount,4)
+  for(const record of result.rows)assert.equal(record.enabled,!record.phone.endsWith('0008'))
+})
 
 test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{timeout:120000},async t=>{
   const cleanups=[]

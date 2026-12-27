@@ -18,11 +18,16 @@ const {directory,clear,call,mode,actor,selected,phone,password,repeat,filter,err
   change,logout,select,save,lookup,reload}=useAccount()
 const features=[[Tickets,'我的工作台','查看待办与入口'],[Document,'组织人员','人员与账号管理'],[Finished,'角色授权','功能与数据范围'],[DataAnalysis,'我的权限','查看权限来源']]
 const permissions=ref(),person=ref(),target=ref()
-watch(actor,()=>{person.value=undefined})
+const emptyUi=()=>({filters:{term:'',role:'',state:'',dept:''},accounts:{}})
+const ui=ref(emptyUi())
+watch(actor,()=>{person.value=undefined;target.value=undefined;ui.value=emptyUi()})
+watch(target,id=>{if(id&&person.value)ui.value.accounts[person.value.person]=id})
 const active=computed(()=>person.value?.accounts.find(a=>a.account===target.value)||person.value)
+const ambiguous=a=>person.value.accounts.some(b=>a.account!==b.account&&a.masked===b.masked)
 function edit(row){
   person.value=row
-  target.value=row.account
+  const previous=ui.value.accounts[row.person]
+  target.value=row.accounts.find(a=>a.account===previous&&!ambiguous(a))?.account??row.accounts.find(a=>!ambiguous(a))?.account??row.account
   if(!row.account)select(row,'create')
 }
 const dirty=computed(()=>selected.value&&!!(phone.value||confirmedBy.value||cover.value||effective.value||basis.value!==(verifying.value?undefined:'quality')))
@@ -48,9 +53,9 @@ async function canLeave(){
   return permissions.value?await permissions.value.canLeave():true
 }
 async function switchTab(k){
-  if(k===mode.value || !await canLeave())return
+  if(pending.value||k===mode.value||!await canLeave())return
   mode.value=k;notice.value='';error.value=''
-  if(k==='accounts')reload()
+  if(k==='accounts'&&!pending.value)reload()
 }
 const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'疑似冒用',peer:'另一位管理员本人办理'}
 </script>
@@ -85,7 +90,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       <p v-else>忘记密码或更换手机号，请联系系统管理员核实办理。</p>
     </div>
   </div>
-  <Workbench v-else :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :locked="!!(selected||issued?.temporary)" :error="error" @logout="logout">
+  <Workbench v-else :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :pending-account="pending" :locked="!!((selected&&!pending)||issued?.temporary)" :error="error" @logout="logout">
     <div class="auth-shell"><div class="auth-body">
       <p v-if="error" role="alert">{{error}}</p>
       <p v-if="notice" class="ok">{{notice}}</p>
@@ -101,7 +106,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
           :disabled="busy||pending||!!issued?.temporary" :icon="({accounts:User,roles:Key,history:Clock})[k]" text :class="{active:mode===k}" @click="switchTab(k)">{{label}}</ElButton>
       </div>
       <Permissions ref="permissions" v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
-      <People v-else :rows="directory?.rows||[]" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||!!issued?.temporary"
+      <People v-else :filters="ui.filters" :rows="directory?.rows" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||!!issued?.temporary"
         @reload="reload" @expired="clear" @select="edit"/>
       <ElDrawer v-if="person" :show-close="!busy" :model-value="true" title="账号与角色" size="530px" :close-on-click-modal="false" :before-close="cancel" destroy-on-close>
         <div class="auth-form">
@@ -109,12 +114,13 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
           <p>{{person.dept.join('、')||'部门待核对'}}</p>
           <div class="auth-line">本地账号
             <ElSelect v-if="person.accounts.length>1" v-model="target" :disabled="!!selected" aria-label="选择账号" style="width:220px">
-              <ElOption v-for="a in person.accounts" :key="a.account" :value="a.account" :label="a.masked+' · '+(a.enabled?'已启用':'已停用')"/>
+              <ElOption v-for="a in person.accounts" :key="a.account" :value="a.account" :disabled="ambiguous(a)" :label="a.masked+' · '+(a.enabled?'已启用':'已停用')"/>
             </ElSelect>
             <b v-else>{{active.masked||'未建号'}}</b>
           </div>
           <div v-if="active.account" class="auth-line">账号状态　<ElTag :type="active.enabled?'success':'info'">{{active.enabled?'已启用':'已停用'}}</ElTag></div>
-          <p v-if="actor.person===person.person">本人账号请由另一位管理员办理。</p>
+          <p v-if="active.account&&ambiguous(active)">同人脱敏账号重复，请先核对。</p>
+          <p v-else-if="actor.person===person.person">本人账号请由另一位管理员办理。</p>
           <div class="auth-line" v-else-if="!selected">
             <ElButton v-for="op in [active.enabled?'disable':'enable','reset','changePhone']" :key="op" @click="select(active,op)">{{labels[op]}}</ElButton>
             <ElButton @click="select({...person,account:null,version:0,masked:null},'create')">建立账号</ElButton>
