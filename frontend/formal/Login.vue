@@ -16,7 +16,9 @@ const {directory,clear,call,mode,actor,selected,phone,password,repeat,filter,err
   action,basis,confirmedBy,effective,cover,rows,officers,verifying,needsPhone,approval,login,
   change,logout,select,save,lookup,reload}=useAccount()
 const permissions=ref(),person=ref(),target=ref()
-watch(actor,()=>{person.value=undefined})
+const emptyUi=()=>({filters:{term:'',role:'',state:'',dept:''}})
+const ui=ref(emptyUi())
+watch(actor,()=>{person.value=undefined;target.value=undefined;ui.value=emptyUi()})
 const active=computed(()=>person.value?.accounts.find(a=>a.account===target.value)||person.value)
 function edit(row){
   person.value=row
@@ -87,7 +89,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
           :disabled="busy||pending||!!issued?.temporary" :icon="({accounts:User,roles:Key,history:Clock})[k]" text :class="{active:mode===k}" @click="switchTab(k)">{{label}}</ElButton>
       </div>
       <Permissions ref="permissions" v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
-      <People v-else :rows="directory?.rows" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||!!issued?.temporary"
+      <People v-else :filters="ui.filters" :rows="directory?.rows" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||!!issued?.temporary"
         @reload="reload" @expired="clear" @select="edit"/>
       <ElDrawer v-if="person" :model-value="true" title="账号与角色" size="530px" :close-on-click-modal="false" :before-close="cancel" destroy-on-close>
         <div class="auth-form">

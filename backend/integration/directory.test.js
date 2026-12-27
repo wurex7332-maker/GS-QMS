@@ -14,7 +14,7 @@ const first=[entry('0001','员工甲'),entry('0002','员工乙','工程部/项�
 const next=[entry('0003','员工丙'),first[0],entry('0004','员工丁','品质部//检验组')]
 
 test('AUTH-01 组织分组与指定账号角色随停用和复启更新',async t=>{
-  const {origin,primary,pw,cleanups}=await prepare(t)
+  const {origin,primary,pw,backup,peerPassword,cleanups}=await prepare(t)
   const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
   cleanups.unshift(()=>browser.close())
   const p=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1440,height:768}})
@@ -26,6 +26,23 @@ test('AUTH-01 组织分组与指定账号角色随停用和复启更新',async t
   await expect(row).toContainText('项目品质岗')
   await p.locator('.org button').filter({hasText:'部门待核对'}).click()
   await expect(list.locator('.el-table__row')).toHaveCount(1)
+  const term=p.getByPlaceholder('姓名、账号或人员编号')
+  await term.fill('测试5')
+  await p.locator('.toolbar .el-select').first().click()
+  await p.getByRole('option',{name:'项目品质岗'}).click()
+  await p.locator('.toolbar .el-select').last().click()
+  await p.getByRole('option',{name:'已启用'}).click()
+  await click('授权记录')
+  await expect(p.locator('.auth-body').getByText('项目品质岗',{exact:false}).first()).toBeVisible()
+  await click('组织人员')
+  await expect(row).toContainText('项目品质岗')
+  await click('返回工作台')
+  await click('账号管理')
+  await expect(term).toHaveValue('测试5')
+  await expect(p.locator('.org button.selected')).toContainText('部门待核对')
+  await expect(p.locator('.toolbar')).toContainText('项目品质岗')
+  await expect(p.locator('.toolbar')).toContainText('已启用')
+  await expect(row).toContainText('项目品质岗')
   await click('重置筛选')
   for(const action of ['停用','启用']){
     await row.getByRole('button',{name:'编辑授权'}).click()
@@ -52,6 +69,15 @@ test('AUTH-01 组织分组与指定账号角色随停用和复启更新',async t
   await p.unroute('**/auth/roles')
   await click('刷新')
   await expect(list).toContainText('测试2')
+  await term.fill('测试2')
+  await click('退出登录')
+  await p.getByPlaceholder('请输入手机号').fill(backup)
+  await p.getByPlaceholder('请输入密码').fill(peerPassword)
+  await click('登录')
+  await click('账号管理')
+  await expect(term).toHaveValue('')
+  await expect(p.locator('.toolbar')).toContainText('全部角色')
+  await expect(list.locator('.el-table__row')).toHaveCount(6)
 })
 
 test('AUTH-01 正式管理员会话导入、取消、重导和回执隔离',async t=>{

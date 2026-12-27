@@ -1,14 +1,15 @@
 <script setup>
-import {computed,ref,watch,shallowRef,onUnmounted} from 'vue'
+import {computed,ref,watch,shallowRef,onUnmounted,toRefs} from 'vue'
 import {ElButton,ElTable,ElTableColumn,ElInput,ElSelect,ElOption,ElTag} from 'element-plus'
 import {Search,Folder,OfficeBuilding} from '@element-plus/icons-vue'
 import '../src/auth/auth.css'
 import '../src/auth/roles.css'
 import DirectoryImport from './DirectoryImport.vue'
-const props=defineProps(['actor','rows','call','busy','labels'])
+const props=defineProps(['actor','rows','call','busy','labels','filters'])
 const emit=defineEmits(['reload','select','expired'])
 const departments=shallowRef(new Map())
-const term=ref(''),role=ref(''),state=ref(''),dept=ref(''),roles=shallowRef([]),error=ref('')
+const {term,role,state,dept}=toRefs(props.filters)
+const roles=shallowRef([]),error=ref('')
 let revision=0,expiry
 const ready=ref(false)
 async function load(){
