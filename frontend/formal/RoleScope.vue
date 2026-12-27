@@ -7,12 +7,14 @@ import {dimensions,recommendation} from './roleScope.js'
 import PreviewAccess from './PreviewAccess.vue'
 import ScopeChoice from './ScopeChoice.vue'
 
-const props=defineProps(['role','names','people','call','target','invalid','held','reviewed','empty'])
+const props=defineProps(['role','names','people','call','target','invalid','held','reviewed','empty','removal'])
 const emit=defineEmits(['target','review','empty'])
 const keys=computed(()=>Object.keys(dimensions).filter(d=>['project','document','supplier'].includes(d)||
   props.names.some(n=>n.key.startsWith(d+':'))||props.role.defaults.some(k=>k.startsWith(d+':'))))
 const ambiguous=id=>props.people.find(p=>p.account===id)?.ambiguous
 const account=computed(()=>props.role.members.find(m=>m.account===props.target&&!ambiguous(m.account)))
+const previewBlock=computed(()=>props.invalid||
+  (props.removal&&props.held.some(m=>m.account===props.target)?'本次仅移除成员，此账号的旧混合范围仍未生效。':''))
 function description(member){
   const groups=new Map()
   for(const key of member.limit){
@@ -60,13 +62,17 @@ async function restore(){
     </div>
     <small>同类多选满足一项即可，不同限制须同时满足。保存后影响 {{role.members.length}} 个授权账号。</small>
     <template v-if="held.length">
-      <p>以下账号在本角色下暂未生效。请核对原限制和预期范围，保存后按新规则生效。</p>
+      <p>{{removal?'仅移除成员，不恢复其余待核对授权。':'以下账号在本角色下暂未生效。请核对原限制和预期范围，保存后按新规则生效。'}}</p>
       <div v-for="m in held" :key="m.account" class="auth-summary">
         <b>{{people.find(p=>p.account===m.account)?.label}}</b>　{{description(m)}}
+        <b v-if="!role.members.some(a=>a.account===m.account)">　将移除</b>
+        <template v-else-if="description(role.members.find(a=>a.account===m.account))!==description(m)">
+          → {{description(role.members.find(a=>a.account===m.account))||'沿用角色默认范围'}}
+        </template>
       </div>
-      <ElCheckbox :disabled="!!invalid||held.some(m=>ambiguous(m.account))" :model-value="reviewed" @change="v=>emit('review',v)">已核对旧混合范围、对象及变更影响</ElCheckbox>
+      <ElCheckbox v-if="!removal" :disabled="!!invalid||held.some(m=>ambiguous(m.account))" :model-value="reviewed" @change="v=>emit('review',v)">已核对旧混合范围、对象及变更影响</ElCheckbox>
     </template>
-    <PreviewAccess :account="account?.account" :person="account?.person" :role="role" :call="call" :blocked="invalid">
+    <PreviewAccess :account="account?.account" :person="account?.person" :role="role" :call="call" :blocked="previewBlock">
       <ElSelect v-if="role.members.length" :model-value="target" @change="a=>emit('target',a)" filterable aria-label="预览成员">
         <ElOption v-for="m in role.members" :key="m.account" :value="m.account" :disabled="ambiguous(m.account)"
           :label="ambiguous(m.account)?'同一人员脱敏号码重复，待核对':people.find(p=>p.account===m.account)?.label||'账号待核对'"/>

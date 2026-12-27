@@ -46,6 +46,19 @@ export type ConfiguredRole=z.infer<typeof configuredRole>
 export function needsReview(defaults:string[]|undefined,limit:string[]){
   return defaults===undefined&&new Set(limit.map(key=>key.split(':')[0])).size>1
 }
+// Removing an assignment must not convert the remaining unreviewed assignments.
+export function onlyLegacyRemoval(before:ConfiguredRole|undefined,after:ConfiguredRole){
+  if(!before||before.defaults!==undefined||after.defaults?.length!==0||
+    before.name!==after.name||before.profile!==after.profile||
+    before.members.length<=after.members.length||
+    JSON.stringify(before.features)!==JSON.stringify(after.features))return false
+  const previous=new Map(before.members.map(m=>[m.account,m]))
+  return after.members.every(m=>{
+    const old=previous.get(m.account)
+    return old&&old.binding===m.binding&&old.person===m.person&&old.until===m.until&&
+      JSON.stringify(old.limit)===JSON.stringify(m.limit)
+  })
+}
 const names=z.array(z.strictObject({key:scope,label:z.string()}))
 const explanation=z.strictObject({name:z.string(),profile:options(profiles),area,
   until:z.iso.datetime().nullable(),range:z.string(),ops:z.array(op),reasons:z.array(z.string()),count:z.int()})

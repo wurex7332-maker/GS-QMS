@@ -4,7 +4,7 @@ import type {Client} from 'pg'
 import {hash} from 'node:crypto'
 import {deny} from './authRoutes.ts'
 import type {Session} from './authContract.ts'
-import {permissionApi as api,configuredRole,applicable,needsReview,type ConfiguredRole,facts,project,type Role,type Area,type Op} from './permission.ts'
+import {permissionApi as api,configuredRole,applicable,needsReview,onlyLegacyRemoval,type ConfiguredRole,facts,project,type Role,type Area,type Op} from './permission.ts'
 
 async function templates(db:Client){
   return (await db.query('select body from role_template order by id')).rows.map(r=>configuredRole.parse(r.body))
@@ -143,11 +143,13 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
       [[...previous,...next.members].map(m=>m.person)])).rowCount) deny(403)
   }else if(cover) deny(400)
   validate(next)
-  if(previous.some(m=>needsReview(prior?.defaults,m.limit))&&!scoped?.reviewed)deny(409)
+  const held=previous.some(m=>needsReview(prior?.defaults,m.limit))
+  const removeOnly=held&&prior&&scoped&&onlyLegacyRemoval({...prior,members:previous},scoped.role)
+  if(held&&!removeOnly&&!scoped?.reviewed)deny(409)
   if(!scoped&&(prior?.defaults!==undefined||next.members.some(m=>needsReview(undefined,m.limit))))deny(409)
   const limits=[...(scoped?.role.defaults??[]),...next.members.flatMap(m=>m.limit),
     ...(prior?.defaults??[]),...previous.flatMap(m=>m.limit)]
-  if(limits.length){
+  if(!removeOnly&&limits.length){
     const names=scopeNames(await objects(db))
     if(limits.some(k=>!names.has(k)))deny(409)
   }
@@ -155,6 +157,7 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
   if(next.members.some(m=>!users.some(p=>m.person===p.person && m.account===p.account && m.binding===p.binding))) deny(409)
   if(current.some(r=>r.id!==next.id&&r.name.toLowerCase()===next.name.toLowerCase())) deny(409)
   const updated={...next,version:next.version+1}
+  if(removeOnly)delete (updated as ConfiguredRole).defaults
   await db.query('insert into role_template values($1,$2) on conflict(id) do update set body=excluded.body',[next.id,updated])
   await db.query(`insert into role_history(request_id,actor,account,request_key,digest,confirmed_by,cover,prior,updated)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[requestId,actor.person,actor.account,ref.key,digest,confirmedBy,cover,prior,updated])

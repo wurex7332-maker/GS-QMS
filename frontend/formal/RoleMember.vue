@@ -5,7 +5,7 @@ import {dimensions} from './roleScope.js'
 import ScopeChoice from './ScopeChoice.vue'
 import PreviewAccess from './PreviewAccess.vue'
 
-const props=defineProps(['role','names','call','locked'])
+const props=defineProps(['role','names','call','locked','legacy'])
 const emit=defineEmits(['submit'])
 const person=ref(),opened=ref(false),assigned=ref(false),member=ref(),empty=ref([])
 const original=ref(''),date=ref(null)
@@ -85,7 +85,7 @@ defineExpose({edit,dirty,close:()=>{opened.value=false}})
     <template #footer>
       <slot/>
       <ElButton :disabled="locked" @click="cancel">取消</ElButton>
-      <ElButton type="primary" :disabled="locked||!!invalid||!dirty()" @click="emit('submit',proposed,person.account)">保存授权</ElButton>
+      <ElButton type="primary" :disabled="locked||!!invalid||!dirty()" @click="emit('submit',proposed,person.account)">{{legacy?'暂存调整':'保存授权'}}</ElButton>
     </template>
   </ElDrawer>
 </template>

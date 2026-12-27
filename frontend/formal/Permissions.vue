@@ -9,7 +9,7 @@ import 'element-plus/dist/index.css'
 import '../src/auth/auth.css'
 import '../src/auth/roles.css'
 import './roleLayout.css'
-import {profiles,areas,operations,permissionApi,supports,applicable,needsReview} from '../../backend/src/permission'
+import {profiles,areas,operations,permissionApi,supports,applicable,needsReview,onlyLegacyRemoval} from '../../backend/src/permission'
 import RoleMember from './RoleMember.vue'
 import RoleScope from './RoleScope.vue'
 const props=defineProps(['actor','call','mode'])
@@ -65,13 +65,15 @@ const scopeName=key=>data.value.names.find(n=>n.key===key)?.label||'名称待核
 const prior=computed(()=>data.value?.roles.find(r=>r.id===draft.value?.id))
 const held=computed(()=>prior.value?.members.filter(m=>needsReview(prior.value.defaults,m.limit))||[])
 const legacy=computed(()=>held.value.length>0)
+const removal=computed(()=>legacy.value&&onlyLegacyRemoval(prior.value,draft.value))
+const memberLocked=computed(()=>owns.value||(!legacy.value&&(dirty()||!!invalid.value)))
 const owns=computed(()=>[...draft.value.members,...(prior.value?.members||[])].some(m=>m.person===props.actor.person))
 const invalid=computed(()=>{
   if(empty.value.length)return '已选择限定，请选择具体对象'
   const r=draft.value
   const before=prior.value
   const keys=[...r.defaults,...r.members.flatMap(m=>m.limit),...before?.defaults||[],...before?.members.flatMap(m=>m.limit)||[]]
-  if(keys.some(k=>!data.value.names.some(n=>n.key===k)))return '原范围名称待核对，不得静默放宽'
+  if(!removal.value&&keys.some(k=>!data.value.names.some(n=>n.key===k)))return '原范围名称待核对，不得静默放宽'
   if(incompatible.value.length)return '原操作不适用或缺少前置权限，请先核对'
   return ''
 })
@@ -98,7 +100,7 @@ const memberChange=computed(()=>{
 })
 const candidates=computed(()=>people.value.filter(p=>matches(p,candidate.value)&&!draft.value.members.some(m=>m.account===p.account)))
 function beginMember(p,m){
-  if(dirty()||owns.value||!p||p.ambiguous||p.person===props.actor.person)return
+  if(memberLocked.value||!p||p.ambiguous||p.person===props.actor.person)return
   adding.value=false
   editor.value.edit(p,m)
 }
@@ -117,6 +119,15 @@ function applyName(){
   naming.value=false
 }
 function confirmRole(role,account){
+  if(account&&legacy.value){
+    draft.value.members=role.members
+    reviewed.value=false
+    target.value=role.members.some(m=>m.account===account)?account:role.members[0]?.account
+    tab.value='scope'
+    editor.value.close()
+    message.value='成员调整已暂存，请核对后保存配置。'
+    return
+  }
   changedAccount.value=account
   confirmedBy.value='';cover.value=undefined;message.value=''
   proposal.value=role
@@ -183,7 +194,7 @@ async function complete(id,notice){
   catch{failed.value=true;message.value=notice+'，列表刷新失败，请重新加载'}
 }
 function save(){return run(async()=>{
-  if(invalid.value||owns.value||legacy.value&&!reviewed.value)throw Error(invalid.value||'请先核对授权资格及范围')
+  if(invalid.value||owns.value||legacy.value&&!removal.value&&!reviewed.value)throw Error(invalid.value||'请先核对授权资格及范围')
   const parsed=permissionApi.configureRole.input.safeParse({role:proposal.value,confirmedBy:confirmedBy.value,reviewed:reviewed.value,
     cover:cover.value,key:props.actor.epoch+'.'+crypto.randomUUID()})
   if(!parsed.success)throw Error('请核对角色名称、确认人、范围和有效期')
@@ -251,7 +262,7 @@ onMounted(()=>run(()=>refresh()))
           <h2>{{draft.name||'请选择或新增角色'}}{{draft.profile==='pe'?' PE':''}}</h2>
           <ElButton v-if="draft.name" link :icon="EditPen" aria-label="编辑角色名称" :disabled="owns" @click="nameRole(false)"/>
           <ElButton v-if="dirty()" text @click="edit(prior||data.roles[0])">还原勾选</ElButton>
-          <ElButton type="primary" :disabled="!draft.name||!dirty()||owns||!!invalid||legacy&&!reviewed" @click="confirmRole(draft)">保存配置</ElButton>
+          <ElButton type="primary" :disabled="!draft.name||!dirty()||owns||!!invalid||legacy&&!removal&&!reviewed" @click="confirmRole(draft)">保存配置</ElButton>
         </div>
         <div class="auth-tabs permission-tabs" :inert="!draft.name">
           <ElButton text :class="{active:tab==='features'}" @click="tab='features'">功能权限</ElButton>
@@ -259,7 +270,7 @@ onMounted(()=>run(()=>refresh()))
           <ElButton v-if="tab==='features'" link type="primary" @click="collapsed=collapsed.length?[]:groups.map(g=>g[0])">{{collapsed.length?'全部展开':'全部收起'}}</ElButton>
         </div>
         <RoleScope v-if="tab==='scope'" :key="draft.id" :role="draft" :names="data.names" :people="people" :call="call" :target="target" :held="held" :reviewed="reviewed"
-          :empty="empty" :invalid="invalid" @empty="v=>empty=v" @review="v=>reviewed=v" @target="v=>target=v"/>
+          :removal="removal" :empty="empty" :invalid="invalid" @empty="v=>empty=v" @review="v=>reviewed=v" @target="v=>target=v"/>
         <p class="empty-members" v-else-if="!draft.name">新增角色后配置权限，初始不授予任何功能。</p>
         <div v-else class="role-scroll auth-grants">
           <ElTable ref="tree" :data="rows" row-key="id" height="100%" :row-class-name="({row})=>row.group?'permission-group':'feature'">
@@ -307,12 +318,13 @@ onMounted(()=>run(()=>refresh()))
               <small v-if="otherRoles(m).length" class="also">兼任 {{otherRoles(m).join('、')}}</small>
             </div>
             <ElTag v-if="person(m.account)?.ambiguous" type="warning" size="small">同号待核对</ElTag>
-            <ElButton size="small" text :icon="EditPen" :disabled="dirty()||owns||person(m.account)?.ambiguous||!!invalid||legacy&&!reviewed"
+            <ElButton size="small" text :icon="EditPen" :disabled="memberLocked||person(m.account)?.ambiguous"
               :aria-label="'编辑'+name(m.person)+'的授权'" @click="beginMember(person(m.account),m)"/>
           </div>
           <p v-if="!members.length" class="empty-members">{{search?'未找到匹配成员':'此角色暂无成员'}}</p>
         </div>
-        <small v-if="dirty()" class="role-hint">请先保存或还原权限，再编辑成员。</small>
+        <small v-if="legacy" class="role-hint">可先修正或移除成员，再一次保存。</small>
+        <small v-else-if="dirty()" class="role-hint">请先保存或还原权限，再编辑成员。</small>
       </div>
     </div>
     <ElDrawer v-model="adding" title="添加角色成员" size="430px" destroy-on-close>
@@ -326,7 +338,7 @@ onMounted(()=>run(()=>refresh()))
       </div>
       <p v-if="!candidates.length" class="empty-members">未找到可添加人员</p>
     </ElDrawer>
-    <RoleMember v-if="draft&&mode==='roles'" ref="editor" :role="draft" :names="data.names" :call="call" :locked="busy||approval||!!waiting" @submit="confirmRole">
+    <RoleMember v-if="draft&&mode==='roles'" ref="editor" :role="draft" :legacy="legacy" :names="data.names" :call="call" :locked="busy||approval||!!waiting" @submit="confirmRole">
       <div v-if="waiting">授权结果待核对　{{message}}
         <ElButton :loading="busy" @click="lookup(false)">查询授权结果</ElButton>
         <ElButton :disabled="busy" @click="lookup(true)">作废未提交请求</ElButton>
@@ -347,6 +359,7 @@ onMounted(()=>run(()=>refresh()))
     <ElDialog v-model="approval" class="role-dialog" title="保存配置" width="460px" draggable :show-close="!busy" :close-on-click-modal="false" :close-on-press-escape="!busy" destroy-on-close>
       <template v-if="proposal">
         <p v-if="memberChange"><b>{{memberChange}}</b></p>
+        <p v-if="removal">仅移除指定成员，其余待核对授权继续暂停。</p>
         <p>「{{proposal.name}}」保存后包含 {{count(proposal)}} 名成员、{{proposal.members.length}} 个授权账号。办理仍须满足实际职责和单据条件。</p>
         <label>品质经理确认人
           <ElSelect v-model="confirmedBy" :disabled="busy" placeholder="请选择确认人">
