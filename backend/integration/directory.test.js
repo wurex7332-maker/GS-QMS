@@ -60,7 +60,7 @@ test('AUTH-01 正式管理员会话导入、取消、重导和回执隔离',asyn
   assert.equal(await count(),3)
   await expect(p.getByRole('row').filter({hasText:'员工丙'})).toContainText('未建号')
   await expect(p.getByRole('row').filter({hasText:'员工丙'})).toContainText('未授权')
-  await expect(p.locator('.people-view aside')).toContainText('来料检验组')
+  await expect(p.locator('.auth-box .org')).toContainText('来料检验组')
   if(process.env.AUTH_CAPTURE)await p.screenshot({path:'tmp/people.png',animations:'disabled'})
   await post('logout',{},admin)
   assert.equal((await call(admin,'imports/lookup',ref)).statusCode,403)

@@ -2,7 +2,9 @@
 import {computed,ref,onMounted,shallowRef} from 'vue'
 import {ElButton,ElTable,ElTableColumn,ElInput,ElSelect,ElOption,ElTag} from 'element-plus'
 import {Search,Folder,OfficeBuilding} from '@element-plus/icons-vue'
-import DirectoryImport from '../src/auth/DirectoryImport.vue'
+import '../src/auth/auth.css'
+import '../src/auth/roles.css'
+import DirectoryImport from './DirectoryImport.vue'
 const props=defineProps(['actor','rows','call','busy','labels'])
 const emit=defineEmits(['reload','select','expired'])
 const departments=shallowRef(new Map())
@@ -30,73 +32,56 @@ async function load(){
 onMounted(load)
 function refresh(){emit('reload');load()}
 const status=p=>!p.account?'未建号':p.enabled?'已启用':'已停用'
-const paths=p=>departments.value.get(p.person)||['部门待核对']
-const groups=computed(()=>{
+const people=computed(()=>{
   const map=new Map()
   for(const row of props.rows){
-    for(const path of paths(row)){
-      const parts=path.split('/')
-      for(let i=0;i<parts.length;i++){
-        const id=parts.slice(0,i+1).join('/')
-        if(!map.has(id))map.set(id,new Set())
-        map.get(id).add(row.person)
-      }
-    }
+    if(!map.has(row.person))map.set(row.person,{...row,id:row.external,dept:departments.value.get(row.person)||[],accounts:[]})
+    if(row.account)map.get(row.person).accounts.push(row)
   }
-  return [...map.keys()].sort((a,b)=>a.localeCompare(b,'zh')).map(id=>({id,label:id.split('/').at(-1),depth:id.split('/').length,n:map.get(id).size}))
+  return [...map.values()]
 })
-const count=rows=>new Set(rows.map(p=>p.person)).size
-const assigned=p=>roles.value.filter(r=>r.members.some(m=>m.person===p.person&&m.account===p.account&&(!m.until||Date.parse(m.until)>Date.now())))
-const list=computed(()=>props.rows.filter(p=>
-  (!dept.value||paths(p).some(path=>path===dept.value||path.startsWith(dept.value+'/')))&&
-  (!role.value||assigned(p).some(r=>r.id===role.value))&&(!state.value||status(p)===state.value)&&
-  [p.org,p.name,p.external,p.masked,...paths(p)].some(t=>t?.toLowerCase().includes(term.value.trim().toLowerCase()))))
-function reset(){term.value=role.value=state.value=dept.value=''}
+const groups=computed(()=>['',...new Set(people.value.flatMap(p=>p.dept.flatMap(path=>path.split('/').map((_,i,a)=>a.slice(0,i+1).join('/')))))].sort((a,b)=>a.localeCompare(b,'zh')))
+const contains=(p,g)=>!g||p.dept.some(x=>x===g||x.startsWith(g+'/'))
+const assigned=(p,a)=>roles.value.filter(r=>r.members.some(m=>m.person===p.person&&(!a||a.account===m.account)&&(!m.until||Date.parse(m.until)>Date.now())))
+const list=computed(()=>people.value.filter(p=>contains(p,dept.value)&&
+  (p.accounts.length?p.accounts:[p]).some(a=>(!role.value||assigned(p,a).some(r=>r.id===role.value))&&
+    (!state.value||status(a)===state.value)&&[p.name,p.external,p.org,a.masked,...p.dept].some(s=>s?.includes(term.value.trim())))))
+const roleName=id=>roles.value.find(r=>r.id===id)?.name
 </script>
+
 <template>
-  <div class="people-view">
-    <div class="filter-row">
-      <ElInput v-model="term" placeholder="姓名、编号、部门或脱敏账号" clearable :prefix-icon="Search" style="width:245px"/>
-      <ElSelect v-model="role" placeholder="全部角色" clearable style="width:168px"><ElOption v-for="r in roles" :key="r.id" :label="r.name" :value="r.id"/></ElSelect>
-      <ElSelect v-model="state" placeholder="全部状态" clearable style="width:134px"><ElOption v-for="s in ['已启用','已停用','未建号']" :key="s" :value="s"/></ElSelect>
-      <ElButton @click="reset">重置筛选</ElButton>
-      <DirectoryImport :actor="actor" @saved="refresh" @expired="emit('expired')"/>
-      <ElButton :loading="busy" @click="refresh">刷新</ElButton>
+  <div class="auth-box toolbar">
+    <ElInput aria-label="搜索人员" v-model="term" placeholder="姓名、账号或人员编号" clearable :prefix-icon="Search" style="width:230px"/>
+    <ElSelect v-model="role" placeholder="全部角色" clearable style="width:168px"><ElOption v-for="r in roles.map(v=>v.id)" :key="r" :label="roleName(r)" :value="r"/></ElSelect>
+    <ElSelect v-model="state" placeholder="全部状态" clearable style="width:134px"><ElOption v-for="s in ['未建号','已启用','已停用']" :key="s" :value="s"/></ElSelect>
+    <ElButton @click="term=role=state=dept=''">重置筛选</ElButton>
+    <DirectoryImport :actor="actor" @saved="refresh" @expired="emit('expired')"/>
+    <span class="subtle"><ElButton :loading="busy" link @click="refresh">刷新</ElButton></span>
+  </div>
+  <div class="auth-box split">
+    <div class="org"><h2>组织架构</h2>
+      <ElButton v-for="g in groups" :key="g" :icon="g?Folder:OfficeBuilding" text :class="{selected:g===dept}" @click="dept=g">
+        {{g||'赛肯户外'}}　{{people.filter(p=>contains(p,g)).length}}
+      </ElButton>
     </div>
-    <p role="alert" v-if="error">{{error}}</p>
-    <div class="split">
-      <aside><h2>组织架构</h2>
-        <ElButton text :icon="OfficeBuilding" :class="{chosen:!dept}" @click="dept=''">全部人员　{{count(rows)}}</ElButton>
-        <ElButton v-for="g in groups" :key="g.id" :title="g.id" text :icon="Folder" :class="{chosen:dept===g.id}"
-          :style="{paddingLeft:Math.min(48,g.depth*14)+'px'}" @click="dept=g.id">{{g.label}}　{{g.n}}</ElButton>
-      </aside>
-      <main>
-        <h1 aria-label="组织人员">组织人员 <small>{{dept||'全部人员'}}　{{count(list)}} 人　{{list.filter(p=>p.account).length}} 个账号</small></h1>
-        <ElTable :data="list" max-height="calc(100dvh - 290px)" empty-text="无匹配人员">
-          <ElTableColumn label="姓名" width="115"><template #default="{row}"><b>{{row.name}}</b><small>{{row.external}}</small></template></ElTableColumn>
-          <ElTableColumn label="部门路径" min-width="150"><template #default="{row}">{{paths(row).join('、')}}<small>{{row.org}}</small></template></ElTableColumn>
-          <ElTableColumn label="登录账号" min-width="128"><template #default="{row}">{{row.masked||'未建号'}}</template></ElTableColumn>
-          <ElTableColumn label="业务角色" min-width="167"><template #default="{row}"><span v-if="error">待核对</span><span v-else-if="!assigned(row).length">未授权</span><ElTag v-for="r in assigned(row)" :key="r.id">{{r.name}}</ElTag></template></ElTableColumn>
-          <ElTableColumn label="状态" width="98"><template #default="{row}"><ElTag :type="row.enabled?'success':'info'">{{status(row)}}</ElTag></template></ElTableColumn>
-          <ElTableColumn label="操作" width="232" fixed="right"><template #default="{row}">
-            <span v-if="row.person===actor.person">本人请由另一位管理员办理</span>
-            <ElButton v-else v-for="op in (row.account?[row.enabled?'disable':'enable','reset','changePhone']:['create'])" :key="op" size="small" :disabled="busy" @click="emit('select',row,op)">{{labels[op]}}</ElButton>
-          </template></ElTableColumn>
-        </ElTable>
-      </main>
+    <div class="grow">
+      <h2 aria-label="组织人员">{{dept||'全部人员'}}　<small>{{list.length}} 人　{{list.reduce((n,p)=>n+p.accounts.length,0)}} 个账号</small></h2>
+      <ElTable :data="list" max-height="calc(100vh - 288px)" empty-text="没有符合条件的人员">
+        <ElTableColumn label="姓名" width="100"><template #default="{row}"><b>{{row.name}}</b><small>{{row.id}}</small></template></ElTableColumn>
+        <ElTableColumn label="部门 / 岗位" min-width="118"><template #default="{row}">{{row.dept.join('、')||'部门待核对'}}<small>{{row.org}}</small></template></ElTableColumn>
+        <ElTableColumn label="本地账号" min-width="110"><template #default="{row}"><div v-for="a in row.accounts" :key="a.account">{{a.masked}}</div><span v-if="!row.account">未建号</span></template></ElTableColumn>
+        <ElTableColumn label="业务角色" min-width="244">
+          <template #default="{row}">
+            <div v-if="assigned(row).length" class="role-badges">
+              <ElTag v-for="r in assigned(row).map(v=>v.id)" :key="r" :title="roleName(r)" class="role-badge" disable-transitions>{{roleName(r)}}</ElTag>
+            </div>
+            <small v-else>未授权</small>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="状态" width="96"><template #default="{row}"><div v-for="a in row.accounts.length?row.accounts:[row]" :key="a.account"><ElTag :type="a.enabled?'success':'info'">{{status(a)}}</ElTag></div></template></ElTableColumn>
+        <ElTableColumn label="操作" width="110"><template #default="{row}"><ElButton size="small" :disabled="busy" @click="emit('select',row)">{{row.account?'编辑授权':'开通账号'}}</ElButton></template></ElTableColumn>
+      </ElTable>
     </div>
   </div>
+  <p v-if="error" role="alert">{{error}}</p>
 </template>
-<style scoped>
-.filter-row,.split{display:flex;gap:12px;background:white;border:1px solid #dce6ef;border-radius:8px}
-.filter-row{flex-wrap:wrap;align-items:center;padding:14px 18px;margin-bottom:14px}
-.el-button+.el-button{margin:0}
-aside{flex:0 0 clamp(160px,18%,232px);border-right:1px solid #dce6ef;overflow:auto;max-height:calc(100dvh - 228px)}
-aside .el-button{width:94%;margin:4px 3%;justify-content:flex-start;white-space:normal;height:auto;min-height:38px;overflow-wrap:anywhere}
-aside .chosen{background:#def5f0;color:#087566;font-weight:bold}
-h1,h2{font-size:17px;margin:0;padding:14px 16px;border-bottom:1px solid #dce6ef}
-main{min-width:0;flex:1}
-small{color:#536d84;font-size:13px;font-weight:400}td small{display:block}
-.el-tag{margin:2px;min-width:80px;height:auto;white-space:normal;overflow-wrap:anywhere;line-height:22px}
-[role=alert]{color:#a53120}
-</style>

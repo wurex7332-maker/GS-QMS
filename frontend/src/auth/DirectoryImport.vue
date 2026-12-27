@@ -4,8 +4,6 @@ import { ElAlert, ElButton, ElCheckbox, ElDialog, ElTable, ElTableColumn, ElTag 
 import { pendingAction } from '../../formal/pending'
 import { readDirectory } from './directoryFile'
 
-const props=defineProps({actor:Object,storage:Object})
-const emit=defineEmits(['saved','expired'])
 const opened=ref(false), busy=ref(false), file=ref()
 const directory=shallowRef(null), preview=shallowRef(null)
 const error=ref(''), notice=ref(''), pending=ref(false), selected=ref([])
@@ -21,8 +19,7 @@ let tracker,rows
 async function call(path,body){
   const response=await fetch('/api/v1/directory/'+path,{
     method:body?'POST':'GET',cache:'no-store',signal:AbortSignal.timeout(15000),
-    headers:{...(body?{'content-type':'application/json'}:{}),...(props.actor?{'x-qms-client':'web','x-qms-csrf':props.actor.csrf}:{})},
-    ...(body?{body:JSON.stringify(body)}:{})
+    ...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})
   })
   if(!response.headers.get('content-type')?.includes('application/json'))
     throw Error('目录服务未连接，请在授权的隔离环境中操作')
@@ -47,19 +44,14 @@ async function run(action){
   notice.value=''
   try{await action()}
   catch(e){
-    if(e.status===403){directory.value=null;clear();if(props.actor)emit('expired')}
+    if(e.status===403){directory.value=null;clear()}
     error.value=e.message||'目录服务异常'
   }finally{busy.value=false}
 }
 
 async function refresh(){
   const data=await call('persons')
-  if(props.actor&&(props.actor.person!==data.person||props.actor.epoch!==data.epoch))throw Error('请重新核对当前账号')
-  tracker=pendingAction(props.storage??{
-    getItem:key=>history.state?.[key]??null,
-    setItem:(key,value)=>history.replaceState({...history.state,[key]:value},''),
-    removeItem:key=>{const state={...history.state};delete state[key];history.replaceState(state,'')}
-  },props.actor?data.person+'.'+props.actor.account+'.directory':data.person)
+  tracker=pendingAction(localStorage,data.person)
   pending.value=!!tracker.read()
   directory.value=data
 }
@@ -102,24 +94,23 @@ function finish(mode){
             })
     }catch(e){
       pending.value=!!tracker.read()
-      if(e.status===403) clear()
+      if(!pending.value) clear()
       throw e
     }
     unknown.value=result.state==='unknown'
     if(unknown.value) throw Error('尚未查到结果。可以继续查询，或作废未提交的请求。')
     clear()
     pending.value=false
-    await refresh()
     notice.value=result.state==='void'?'原请求未提交，已作废':
       '已新增 '+result.added+' 人，保存 '+result.relations+' 条部门关系，未写入 '+result.omitted+' 行'
-    if(result.state==='done')emit('saved')
+    await refresh()
   })
 }
 </script>
 
 <template>
   <ElButton type="primary" plain @click="open">导入名单</ElButton>
-  <ElDialog draggable v-model="opened" title="导入人员名单" width="min(960px, 94vw)" append-to-body destroy-on-close
+  <ElDialog v-model="opened" title="导入人员名单" width="min(960px, 94vw)" append-to-body destroy-on-close
     :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @closed="clear">
     <div class="import-area">
       <ElAlert v-if="error" type="error" :closable="false" :title="error"/>
@@ -139,7 +130,7 @@ function finish(mode){
           <ElTag v-for="(label,k) in labels" :key="k" :type="colors[k]">{{label}} {{count(k)}} 行</ElTag>
           <span>请核实部门路径。同名人员经人事核实后再勾选。</span>
         </div>
-        <strong v-else>已导入 {{total}} 人 · 仅维护目录，不自动建立账号</strong>
+        <strong v-else>已导入 {{total}} 人 · 与原型模拟账号分开管理</strong>
         <ElTable :data="preview?.rows||directory.people" max-height="45vh" empty-text="暂无人员，请选择名单预览">
           <ElTableColumn v-if="preview" label="保存" width="58" align="center">
             <template #default="{row}">
