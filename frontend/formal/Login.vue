@@ -122,9 +122,9 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       <form v-if="selected && !pending" @submit.prevent="submit" class="edit">
         <h3>{{labels[action]}}</h3><p v-if="error" role="alert">{{error}}</p>
         <p>{{selected.org}} / {{selected.external}}　{{selected.masked}}</p>
-        <label v-if="needsPhone">手机号<ElInput v-model="phone" placeholder="请输入手机号" autocomplete="off"/></label>
+        <label v-if="needsPhone">手机号<ElInput :disabled="busy" v-model="phone" placeholder="请输入手机号" autocomplete="off"/></label>
         <label>办理依据
-          <ElSelect v-model="basis" placeholder="请选择办理依据" @change="confirmedBy='';cover=undefined">
+          <ElSelect :disabled="busy" v-model="basis" placeholder="请选择办理依据" @change="confirmedBy='';cover=undefined">
             <template v-if="verifying">
               <ElOption value="inPerson" label="已当面核实本人"/><ElOption value="callback" label="已通过预先登记的可信渠道回拨核实"/>
             </template>
@@ -136,13 +136,13 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
           </ElSelect>
         </label>
         <template v-if="approval">
-          <label>确认人<ElSelect v-model="confirmedBy" placeholder="请选择确认人">
+          <label>确认人<ElSelect :disabled="busy" v-model="confirmedBy" placeholder="请选择确认人">
             <ElOption v-for="o in officers" :key="o.person" :label="o.name" :value="o.person"/>
           </ElSelect></label>
-          <label>确认的生效时间<input v-model="effective" type="datetime-local" required/></label>
+          <label>确认的生效时间<input :disabled="busy" v-model="effective" type="datetime-local" required/></label>
           <small>请在生效时办理。离职通知逾期收到时立即停用。</small>
         </template>
-        <label v-if="actor.duty==='backup'">代办原因<ElSelect v-model="cover" placeholder="请选择代办原因">
+        <label v-if="actor.duty==='backup'">代办原因<ElSelect :disabled="busy" v-model="cover" placeholder="请选择代办原因">
           <ElOption v-for="(label,k) in coverNames" :key="k" :value="k" :label="label"
             :disabled="k==='risk'&&basis!=='risk'||k==='peer'&&!(selected.admin&&verifying)"/>
         </ElSelect></label>

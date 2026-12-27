@@ -143,7 +143,28 @@ test('AUTH-02 real HTTPS, admin lifecycle, revocation and account isolation',{ti
   await p.getByText('请选择确认人',{exact:true}).click()
   await p.getByRole('option',{name:'测试3'}).click()
   await p.locator('input[type=datetime-local]').fill('2025-01-02T10:00')
-  await click('确认启用')
+  const hold=async(expected)=>{
+    const entered=Promise.withResolvers(),release=Promise.withResolvers()
+    await p.route('**/api/v1/auth/manage',async route=>{
+      entered.resolve()
+      await release.promise
+      await route.continue()
+    },{times:1})
+    const response=p.waitForResponse(r=>r.url().endsWith('/auth/manage'))
+    await click('确认启用')
+    await entered.promise
+    try{
+      await expect(p.locator('input[type=datetime-local]')).toBeDisabled()
+      await expect(p.locator('.edit .el-select__wrapper.is-disabled')).toHaveCount(2)
+    }finally{release.resolve()}
+    assert.equal((await response).status(),expected)
+  }
+  await p.locator('input[type=datetime-local]').fill('2099-01-01T10:00')
+  await hold(403)
+  await expect(p.locator('input[type=datetime-local]')).toBeEnabled()
+  await expect(p.locator('input[type=datetime-local]')).toHaveValue('2099-01-01T10:00')
+  await p.locator('input[type=datetime-local]').fill('2025-01-02T10:00')
+  await hold(200)
   await expect(row2).toContainText('已启用')
   await p.reload()
   const sibling=await context.newPage()
