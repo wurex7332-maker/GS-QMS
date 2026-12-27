@@ -48,13 +48,13 @@ async function run(action){
   try{await action()}
   catch(e){
     if(e.status===403){directory.value=null;clear();if(props.actor)emit('expired')}
-    error.value=e.message||'目录服务异常'
+    error.value=e instanceof TypeError||e.name==='TimeoutError'?'目录服务连接失败，请核对处理结果':e.message||'目录服务异常'
   }finally{busy.value=false}
 }
 
 async function refresh(){
   const data=await call('persons')
-  if(props.actor&&(props.actor.person!==data.person||props.actor.epoch!==data.epoch))throw Error('请重新核对当前账号')
+  if(props.actor.person!==data.person||props.actor.epoch!==data.epoch)throw Object.assign(Error('请重新核对当前账号'),{status:403})
   tracker=pendingAction({
     getItem:key=>history.state?.[key]??null,
     setItem:(key,value)=>history.replaceState({...history.state,[key]:value},''),
@@ -109,9 +109,15 @@ function finish(mode){
     if(unknown.value) throw Error('尚未查到结果。可以继续查询，或作废未提交的请求。')
     clear()
     pending.value=false
-    await refresh()
     notice.value=result.state==='void'?'原请求未提交，已作废':
       '已新增 '+result.added+' 人，保存 '+result.relations+' 条部门关系，未写入 '+result.omitted+' 行'
+    // A read failure cannot undo the confirmed import. Do not display old counts.
+    directory.value=null
+    try{await refresh()}
+    catch(e){
+      if(e.status===403)throw e
+      error.value='名单刷新失败，请关闭后重新打开核对'
+    }
     if(result.state==='done')emit('saved')
   })
 }
@@ -119,7 +125,7 @@ function finish(mode){
 
 <template>
   <ElButton type="primary" plain @click="open">导入名单</ElButton>
-  <ElDialog draggable v-model="opened" title="导入人员名单" width="min(960px, 94vw)" append-to-body destroy-on-close
+  <ElDialog class="directory-import" draggable v-model="opened" title="导入人员名单" width="min(960px, 94vw)" append-to-body destroy-on-close
     :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @closed="clear">
     <div class="import-area">
       <ElAlert v-if="error" type="error" :closable="false" :title="error"/>
@@ -169,8 +175,21 @@ function finish(mode){
 </template>
 
 <style scoped>
+:global(.directory-import.el-dialog){font:14px "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+:global(.directory-import > .el-dialog__header){background:#132c45;padding:0 0 16px;border:0;font-weight:400}
+:global(.directory-import .el-dialog__title){color:white}
+:global(.directory-import > .el-dialog__footer){margin:18px 0 30px;font-size:13px;line-height:1.6}
+:global(.directory-import > .el-dialog__footer span){margin-inline:6px}
 .import-area{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
-.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:var(--el-text-color-regular)}
+.import-area .el-table{--el-table-header-bg-color:#f5f8fc;--el-table-header-text-color:#465e76;--el-table-border-color:#dfe7ef;--el-table-text-color:#354c63}
+.import-area :deep(th.el-table__cell){height:46px;font-weight:600}
+.import-area :deep(th .cell){white-space:nowrap}
+.import-area :deep(td.el-table__cell){height:72px}
+.import-area :deep(td:first-child .cell),.import-area :deep(th:first-child .cell){padding-left:24px}
+.import-area :deep(th:first-child .cell){padding-right:4px}
+.import-area :deep(tr:last-child td.el-table__cell){border-bottom:0}
+.import-area :deep(.el-table__inner-wrapper::before){display:none}
+.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-left:auto;color:var(--el-text-color-regular)}
 .actions .el-button{margin:0}
 .summary{margin-right:auto}
 </style>

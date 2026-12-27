@@ -40,7 +40,9 @@ async function load(){
     const end=Math.min(...result.roles.flatMap(r=>r.members.filter(m=>m.until).map(m=>Date.parse(m.until))))
     if(Number.isFinite(end))expiry=setTimeout(load,Math.min(2147483647,Math.max(100,end-Date.now())))
   }
-  catch(e){if(token===revision)error.value=e.message}
+  catch(e){
+    if(token===revision)error.value=e.status?e.message:'部门或角色加载失败，请刷新后核对'
+  }
 }
 watch(()=>props.rows,load,{immediate:true})
 window.addEventListener('focus',load)
@@ -81,7 +83,7 @@ const roleName=id=>roles.value.find(r=>r.id===id)?.name
     </div>
     <div class="grow">
       <h2 aria-label="组织人员">{{dept||'全部人员'}}　<small>{{list.length}} 人　{{list.reduce((n,p)=>n+p.accounts.length,0)}} 个账号</small></h2>
-      <ElTable :data="list" max-height="calc(100vh - 288px)" empty-text="没有符合条件的人员">
+      <ElTable :data="list" max-height="calc(100vh - 288px)" :empty-text="role&&!ready?(error||'正在核对角色'):'没有符合条件的人员'">
         <ElTableColumn label="姓名" width="100"><template #default="{row}"><b>{{row.name}}</b><small>{{row.id}}</small></template></ElTableColumn>
         <ElTableColumn label="部门 / 岗位" min-width="118"><template #default="{row}">{{row.dept.join('、')||'部门待核对'}}<small>{{row.org}} · 岗位待核对</small></template></ElTableColumn>
         <ElTableColumn label="本地账号" min-width="110"><template #default="{row}"><div v-for="a in row.accounts" :key="a.account">{{a.masked}}</div><span v-if="!row.account">未建号</span></template></ElTableColumn>
