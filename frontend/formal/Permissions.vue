@@ -12,7 +12,7 @@ import './roleLayout.css'
 import {profiles,areas,operations,permissionApi,supports,applicable,needsReview,onlyLegacyRemoval} from '../../backend/src/permission'
 import RoleMember from './RoleMember.vue'
 import RoleScope from './RoleScope.vue'
-const props=defineProps(['actor','call','mode'])
+const props=defineProps(['actor','call','mode','restoreUi'])
 const data=shallowRef(),draft=ref(),confirmedBy=ref(''),cover=ref(),message=ref(''),busy=ref(false)
 const search=ref(''),candidate=ref(''),adding=ref(false),tab=ref('features'),collapsed=ref([]),target=ref(),empty=ref([]),reviewed=ref(false)
 const groups=[
@@ -57,7 +57,10 @@ const person=id=>people.value.find(p=>p.account===id)
 const count=r=>new Set(r.members.map(m=>m.person)).size
 const matches=(p,text)=>[p.label,p.dept,p.external,p.org].some(s=>s?.toLowerCase().includes(text.trim().toLowerCase()))
 const members=computed(()=>draft.value.members.filter(m=>matches(person(m.account)||{label:'账号待核对'},search.value)))
-const otherRoles=m=>data.value.roles.filter(r=>r.id!==draft.value.id&&r.members.some(a=>a.account===m.account)).map(r=>r.name)
+const otherRoles=m=>data.value.roles.filter(r=>r.id!==draft.value.id&&r.members.some(a=>a.account===m.account)).map(r=>{
+  const binding=r.members.find(a=>a.account===m.account)
+  return r.name+(needsReview(r.defaults,binding.limit)?'（待核对，未生效）':'')
+})
 const slot='role.'+props.actor.account
 const waiting=ref(history.state?.[slot])
 const name=id=>data.value.people.find(p=>p.person===id)?.name||data.value.managers.find(p=>p.person===id)?.name||'历史人员待核对'
@@ -147,7 +150,10 @@ async function canLeave(){
 }
 function beforeUnload(e){if(busy.value||dirty()||editor.value?.dirty()){e.preventDefault();e.returnValue=true}}
 onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
-onUnmounted(()=>window.removeEventListener('beforeunload',beforeUnload))
+onUnmounted(()=>{
+  window.removeEventListener('beforeunload',beforeUnload)
+  if(props.mode==='roles'&&draft.value?.version)Object.assign(props.restoreUi,{id:draft.value.id,search:search.value,tab:tab.value,account:target.value})
+})
 defineExpose({canLeave})
 async function choose(r){if(r?.id!==draft.value?.id&&await canLeave())edit(r)}
 function edit(role){
@@ -181,7 +187,14 @@ async function refresh(id){
   options.roles.sort((a,b)=>order.indexOf(a.profile)-order.indexOf(b.profile)||a.name.localeCompare(b.name,'zh'))
   failed.value=false
   data.value=options
-  edit(options.roles.find(r=>r.id===id)||options.roles.find(r=>r.profile==='qe')||options.roles[0])
+  const remembered=props.restoreUi
+  const previous=!id&&props.mode==='roles'&&options.roles.find(r=>r.id===remembered.id)
+  edit(previous||options.roles.find(r=>r.id===id)||options.roles.find(r=>r.profile==='qe')||options.roles[0])
+  if(previous){
+    search.value=remembered.search
+    tab.value=remembered.tab
+    if(previous.members.some(m=>m.account===remembered.account))target.value=remembered.account
+  }
 }
 function pending(key){
   waiting.value=key

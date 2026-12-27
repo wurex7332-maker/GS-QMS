@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { publicFiles } from './publish.ts'
-import { authService } from './authService.ts'
+import { authService,directoryAccess } from './authService.ts'
 import { config,service } from './service.ts'
 
 async function verifyStorage(directory:string) {
@@ -35,7 +35,8 @@ export async function start(env:NodeJS.ProcessEnv){
   const app=service(async()=>{
     await pool.query('SELECT 1')
     await verifyStorage(c.QMS_ATTACHMENTS)
-  },tls,undefined,writer&&c.QMS_EPOCH?authService(pool,writer,c.QMS_EPOCH,c.QMS_ATTACHMENTS):undefined)
+  },tls,writer&&c.QMS_EPOCH?directoryAccess(pool,writer,c.QMS_EPOCH):undefined,
+    writer&&c.QMS_EPOCH?authService(pool,writer,c.QMS_EPOCH,c.QMS_ATTACHMENTS):undefined)
   if(writer) app.addHook('onClose',async()=>writer.end())
   app.addHook('onClose',async()=>pool.end())
   for(const {name,data,type} of files){

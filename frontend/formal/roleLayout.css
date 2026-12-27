@@ -3,7 +3,7 @@
 .auth-shell,.auth-form{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums;line-height:normal}
 .auth-shell h2,.auth-form h2{margin:0}
 .auth-shell .auth-head h1{font-size:22px}
-section.auth-shell.role-page{min-height:0;max-width:none;border-radius:0;margin:0;background:#f1f5fa}
+div.auth-shell > .role-page{min-height:0;max-width:none;border-radius:0;margin:0;background:#f1f5fa}
 .auth-shell .auth-grants .el-table .cell{padding:0 14px}
 .auth-grants .el-table__inner-wrapper:before{display:none}
 .auth-grants .el-table .el-checkbox__label{line-height:20px}
@@ -38,3 +38,5 @@ section.auth-shell.role-page{min-height:0;max-width:none;border-radius:0;margin:
   .role-page .role-preview .preview-line{grid-template-columns:1fr}
   .role-page .role-notice{max-height:110px;overflow:auto}
 }
+
+.auth-shell .role-page{padding:16px 20px}

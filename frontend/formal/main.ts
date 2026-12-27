@@ -3,6 +3,7 @@ import { ElInput,ElButton } from 'element-plus'
 import 'element-plus/theme-chalk/base.css'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-input.css'
+import 'element-plus/dist/index.css'
 import './style.css'
 import { paths,statuses,failure } from '../../backend/src/contract.ts'
 

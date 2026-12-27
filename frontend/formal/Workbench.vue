@@ -11,14 +11,17 @@ import {Setting,User,Key,Clock,SwitchButton} from '@element-plus/icons-vue'
 import Layout from '../src/AppFrameLayout.vue'
 import logo from '../public/gs.svg?inline'
 import {areas,operations,profiles} from '../../backend/src/permission'
-const props=defineProps(['actor','call','busy','error','locked','canLeave','adminMode'])
+const props=defineProps(['actor','call','busy','error','locked','canLeave','adminMode','pendingAccount'])
 const emit=defineEmits(['logout','adminTab'])
 const adminPages=[{id:'accounts',title:'组织人员',icon:User},{id:'roles',title:'角色管理',icon:Key},{id:'history',title:'授权记录',icon:Clock}]
 async function navigate(id){
   if(!props.actor.duty||!adminPages.some(p=>p.id===id))return load(id)
   if(props.busy||props.locked||loading.value)return
-  if(view.value!=='admin')await load('admin')
-  if(view.value==='admin')emit('adminTab',id)
+  if(props.pendingAccount)id='accounts'
+  if(view.value==='admin')return emit('adminTab',id)
+  // Select the destination while the previous tab is still unmounted.
+  emit('adminTab',id,true)
+  await load('admin')
 }
 async function exit(){if(await props.canLeave())emit('logout')}
 const data=shallowRef(),rows=shallowRef([]),view=ref('home'),show=ref(false),loading=ref(false),problem=ref('')
@@ -38,7 +41,7 @@ const menu=computed(()=>{
   }
   return result
 })
-const effective=shallowRef([])
+const effective=shallowRef([]), masked=ref("")
 function operationsText(r){
   return r.ops.filter(k=>k!=='view').map(k=>operations[k]).join('、')||(r.count?'仅查看':'暂无')
 }
@@ -64,7 +67,7 @@ async function drill(id){
   finally{if(n===serial)loading.value=false}
 }
 async function load(next=view.value,open=false,keepPage=0){
-  if(props.locked && next!=='admin')return
+  if((props.locked||props.pendingAccount&&view.value==='admin') && next!=='admin')return
   if(view.value==='admin'&&next!=='admin'&&!await props.canLeave())return
   const n=++serial
   loading.value=true;problem.value='';clearTimeout(timer)
@@ -75,6 +78,7 @@ async function load(next=view.value,open=false,keepPage=0){
     const rights=open?await props.call('myAccess'):null
     if(n!==serial)return
     effective.value=rights?.items||[]
+    masked.value=rights?.masked||''
     if(!(next==='admin'&&props.actor.duty)&&next!=='home'&&!d.menu.includes(next)) next='home'
     const result=next==='home'||next==='admin'?null:
       previous && next===previous.filter.area && (open||keepPage)
@@ -99,7 +103,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
         <h1>用户与权限</h1>
         <span class="auth-avatar">{{actor.name[0]}}</span><b>{{actor.name}}</b>
         <span>{{actor.duty==='primary'?'主管理员':'备用管理员'}}</span>
-        <ElButton :disabled="locked||busy" @click="load('home')">返回工作台</ElButton>
+        <ElButton :disabled="locked||busy||pendingAccount" @click="load('home')">返回工作台</ElButton>
         <ElButton :disabled="busy" text :icon="SwitchButton" @click="exit">退出登录</ElButton>
       </div>
     </div>
@@ -159,7 +163,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       </template>
     </ElDrawer>
     <ElDrawer v-model="show" title="我的权限" size="min(900px,94vw)" destroy-on-close>
-      <h2>{{actor.name}}　<ElTag>仅查看</ElTag></h2>
+      <h2>{{actor.name}}　{{masked}}　<ElTag>仅查看</ElTag></h2>
       <ElTable :data="effective" border empty-text="当前没有生效的业务权限">
         <ElTableColumn label="业务 / 项目" min-width="130"><template #default="{row}">{{areas[row.area]}}</template></ElTableColumn>
         <ElTableColumn label="可查看" min-width="150"><template #default="{row}">{{row.range}} · 可查 {{row.count}} 条</template></ElTableColumn>

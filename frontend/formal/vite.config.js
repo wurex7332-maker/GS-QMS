@@ -3,7 +3,17 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   publicDir:false,
   envDir:false,
-  plugins:[vue(),{
+  plugins:[{
+    // Vue derives scoped CSS IDs from source bytes. Match the LF acceptance
+    // inputs even when an earlier PR has already checked out CRLF on Windows.
+    name:'formal-sfc-lines',
+    enforce:'pre',
+    transform(code,id){
+      if(id.replaceAll('\\','/').includes('/frontend/formal/')&&id.endsWith('.vue')&&code.includes('\r')){
+        return {code:code.replaceAll('\r\n','\n'),map:null}
+      }
+    }
+  },vue(),{
     name:'formal-imports',
     generateBundle(_,bundle){
       for(const chunk of Object.values(bundle)){
@@ -13,7 +23,7 @@ export default defineConfig({
           if(path.includes('/node_modules/') || path.includes('/frontend/formal/') ||
              path.endsWith('/backend/src/contract.ts') || path.endsWith('/backend/src/authContract.ts') || path.endsWith('/backend/src/permission.ts') || path.endsWith('/backend/src/fileContract.ts') || path.endsWith('/backend/src/snapshotContract.ts') || path.startsWith('\0')) continue
           const component=path.split('?')[0]
-          if(component.endsWith('/frontend/src/auth/auth.css')||component.endsWith('/frontend/src/auth/roles.css')||
+          if(component.endsWith('/frontend/src/auth/auth.css')||component.endsWith('/frontend/src/auth/roles.css')||component.endsWith('/frontend/src/auth/directoryFile.ts')||
              path.endsWith('/frontend/public/gs.svg?inline')||component.endsWith('/frontend/src/AppFrameLayout.vue')||
              component.endsWith('/frontend/src/quality/IqcNavigation.vue')) continue
           this.error('正式入口不允许引入 '+path)
