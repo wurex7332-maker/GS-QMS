@@ -102,7 +102,19 @@ function historical(item,code=filter.value){
     filter.value=code
   })
 }
+function unresolved(){
+  if(!question.value&&!note.value)return false
+  warn(active.value?'请先由组长记录核实依据':'请先交组长核实，或明确撤销本次说明')
+  panel.value?.querySelector('.question input')?.focus()
+  return true
+}
+async function dismissQuestion(){
+  if(!await mayDiscard(!!note.value,'来源说明'))return
+  question.value=false
+  note.value=error.value=''
+}
 async function checkChanges(){
+  if(unresolved())return
   const data=form.value
   for(const [key,label] of Object.entries({code:'料号',name:'品名',drawing:'检验依据',revision:'依据版本'})){
     if(!data[key]){
@@ -175,8 +187,9 @@ async function lookup(cancel){
   run(async()=>complete(await tracker.lookup(({key})=>props.call('templateReceipt',{key,cancel}))))
 }
 function save(){
+  if(unresolved())return
   if(!checked.value)return warn('请先勾选确认已核对标准和影响范围')
-  submit('templatePublish',{...form.value,verified:true,confirmation:checks.value[0]?.id})
+  submit('templatePublish',{...form.value,verified:true,confirmation:access.value.confirmation??undefined})
 }
 async function checkSource(){
   if(!form.value.code)return warn('请先填写料号')
@@ -237,7 +250,7 @@ function codeChanged(){
             <span>{{record.basis}} {{record.drawing}} · {{record.revision}}</span>
             <span>{{record.by}} · {{new Date(record.time).toLocaleString()}}</span>
           </div>
-          <p><b>{{record.code}} · {{record.name}} · {{version(record.version)}}</b>　{{record.copy?'复制自 '+record.copy.code+' '+version(record.copy.version):record.mode==='sync'?'本批同步':'模板管理'}}　{{record.reason}}</p>
+          <p><b>{{record.code}} · {{record.name}} · {{version(record.version)}}</b>　{{record.copy?'复制自 '+record.copy.code+' '+version(record.copy.version):record.mode==='copy'?'复制模板 · 来源受限':record.mode==='sync'?'本批同步':'模板管理'}}　{{record.reason}}</p>
           <p v-if="record.confirmation">采用的核实依据 · {{snapshot.checks.find(c=>c.id===record.confirmation)?.note}}</p>
           <TemplateChanges :items="differences(snapshot.prior,record)"/>
           <StandardPoints :form="record" readonly history/>
@@ -247,7 +260,7 @@ function codeChanged(){
           <div class="review">
             <b>{{form.code}} · {{form.name}}　{{form.basis}} {{form.drawing}} · {{form.revision}}　→ {{version(form.version+1)}}</b>
             <p>{{mode==='copy'?'复制自 '+selected+'，原模板保留。':mode==='sync'?'只同步检验标准，不带入本批业务数据。':''}}全公司同料号的后续检验使用新版。已开始的检验、草稿和正式报告不变。</p>
-            <p v-if="checks.length">最近核实 · {{checks[0].by}}　{{checks[0].note}}</p>
+            <p v-if="access.confirmation">本次核实 · {{checks[0].by}}　{{checks[0].note}}</p>
             <span>{{form.reason}}</span>
           </div>
           <TemplateChanges :items="changes"/>
@@ -267,7 +280,7 @@ function codeChanged(){
             <small v-if="active">来源待组长核实 · {{active.note}}</small>
             <small v-else-if="mode==='sync'">本次编辑仅用于核对，关闭时不创建纸单或草稿。</small>
             <small v-else>依据受控图纸或 SIP 核对，有歧义时请交组长核实。</small>
-            <ElButton size="small" @click="checkSource">{{active?'查看来源歧义':'来源有歧义'}}</ElButton>
+            <ElButton v-if="!question" size="small" @click="checkSource">{{active?'查看来源歧义':'来源有歧义'}}</ElButton>
           </div>
           <div v-if="question" class="question">
             <p v-if="active">{{active.by}} · {{active.note}}</p>
@@ -275,7 +288,7 @@ function codeChanged(){
               <ElInput v-model.trim="note" class="space" maxlength="500" :placeholder="active?'填写核实依据、受控编号和版本':'说明料号或图纸版本的歧义'"/>
               <ElButton type="primary" plain @click="recordCheck">{{active?'确认核实依据':'交组长核实'}}</ElButton>
             </div>
-            <ElButton size="small" @click="question=false;note=''">收起</ElButton>
+            <ElButton size="small" @click="dismissQuestion">{{note?'撤销本次说明':'收起'}}</ElButton>
           </div>
           <StandardPoints ref="table" :form="form" :base="mode==='copy'?null:current" :readonly="!editable"/>
           <template v-if="editable">

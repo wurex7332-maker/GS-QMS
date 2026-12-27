@@ -45,7 +45,24 @@ async function read(db:Client,active:Active,code:string,version?:number){
   const checks=(await db.query(`
     select id,code,issue,note,request_id as "requestId",author as by,recorded_at as time
     from iqc_source_check where code_key=$1 order by seq desc`,[key])).rows.map(row=>({...row,time:row.time.toISOString()}))
-  return {record,prior,checks,write,lead}
+  // A resolution belongs only to the first publication after that check.
+  // Keep it in the timeline, never describe it as approval of a later drawing.
+  const resolved=checks[0]?.issue?checks[0].id:null
+  const used=resolved&&record&&(await db.query(`select 1 from iqc_revision
+    where material=$1 and body->>'confirmation'=$2 limit 1`,[record.material,resolved])).rowCount
+  return {record,prior,checks,write,lead,confirmation:used?null:resolved}
+}
+
+// Keep stored provenance intact. Project BOTH snapshots under today's rights.
+function visible(active:Active,row:Revision|null){
+  if(!row)return null
+  const copy=row.copy&&authority(active,row.copy.code).read?row.copy:null
+  const points=row.points.map(p=>{
+    if(!p.imported||authority(active,p.imported.sourceCode||row.code).read)return p
+    const {imported:_,...rest}=p
+    return rest
+  })
+  return {...row,copy,points}
 }
 
 function revision(data:Standard,current:Revision|null){
@@ -62,9 +79,10 @@ function revision(data:Standard,current:Revision|null){
     if(p.previous&&!old)deny(409)
     if(!old&&p.match!=='new'||old&&(p.match==='new'||needsMatch(old,p)&&p.match==='keep'))deny(422)
     // jsonb key order is not part of the workbook provenance.
-    if(old&&!isDeepStrictEqual(p.imported,old.imported))deny(422)
+    if(old&&p.imported&&!isDeepStrictEqual(p.imported,old.imported))deny(422)
     if(old)available.delete(old.id)
-    return {...p,id:randomUUID(),feature:old&&p.match!=='separate'?old.feature:randomUUID()}
+    const imported=old?.imported??p.imported
+    return {...p,imported,id:randomUUID(),feature:old&&p.match!=='separate'?old.feature:randomUUID()}
   })
   return {...data,points}
 }
@@ -86,7 +104,8 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
   }
   if(kind==='templateRead'){
     const {code,version}=api.templateRead.input.parse(input)
-    return read(db,active,code,version)
+    const data=await read(db,active,code,version)
+    return {...data,record:visible(active,data.record),prior:visible(active,data.prior)}
   }
   const command=api[kind].input.parse(input)
   const {key}=command
@@ -118,7 +137,7 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
     keys.push(normalize(source.code))
   }
   for(const k of keys.sort())await lockRequest(db,['iqc-material',k])
-  const {record,checks}=await read(db,active,command.code)
+  const {record,checks,confirmation}=await read(db,active,command.code)
   const pending=checks[0]?.issue===null?checks[0].id:null
   const id=randomUUID()
   const audit=[requestId,actor.person,actor.account,writer.id,writer.version,actor.name]
@@ -130,7 +149,7 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[id,materialKey,command.code,command.issue,command.note,...audit])
     action=command.issue?'resolve':'raise'
   }else{
-    if(pending||command.confirmation!==checks[0]?.id)deny(409)
+    if(pending||(command.confirmation??null)!==confirmation)deny(409)
     let copied=null
     if(source){
       const from=await read(db,active,source.code)

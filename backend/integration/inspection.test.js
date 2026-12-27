@@ -93,6 +93,17 @@ test('IN-01 正式登录、原工作台、录入及刷新',async t=>{
   await p.getByLabel('尺寸标准',{exact:true}).blur()
   await expect(p.getByLabel('上限',{exact:true})).toHaveValue('0.02')
   await click('添加检验点')
+  await click('来源有歧义')
+  const ambiguity=p.getByPlaceholder('说明料号或图纸版本的歧义')
+  await ambiguity.fill('待核实项目')
+  await click('核对变更')
+  await expect(p.getByRole('dialog',{name:'检验模板管理'})).toContainText('请先交组长核实')
+  await expect(ambiguity).toHaveValue('待核实项目')
+  await click('撤销本次说明')
+  await click('继续编辑')
+  await expect(ambiguity).toHaveValue('待核实项目')
+  await click('撤销本次说明')
+  await click('放弃修改')
   await click('核对变更')
   await p.getByText('已核对料号、依据版本和检验标准',{exact:true}).click()
   await click('保存并立即生效')
@@ -102,6 +113,16 @@ test('IN-01 正式登录、原工作台、录入及刷新',async t=>{
   await expect(p.getByLabel('模板料号')).toHaveValue('IN-123')
   await click('变更履历')
   await expect(p.getByRole('dialog')).toContainText('检验甲')
+  async function assertImmutableHistory(page){
+    const history=page.getByRole('dialog',{name:'模板变更履历'})
+    await expect(history).toBeVisible()
+    await expect(history.getByRole('button',{name:/编辑|新增检验点|导入检验点/})).toHaveCount(0)
+    const {record}=await post('templateRead',{code:'IN-123'},d.session)
+    await expect(history).toContainText('跨版标识 / 本版点位')
+    await expect(history).toContainText(record.points[0].feature)
+    await expect(history).toContainText(record.points[0].id)
+  }
+  await assertImmutableHistory(p)
   await click('返回模板管理')
   const count=async()=>Number((await query('select count(*) from iqc_revision')).rows[0].count)
   const verify=async(label='核对变更')=>{
@@ -122,6 +143,8 @@ test('IN-01 正式登录、原工作台、录入及刷新',async t=>{
   const readonly=await other(d)
   await expect(readonly.getByLabel('模板品名')).toBeDisabled()
   await expect(readonly.getByText('新增检验点')).toHaveCount(0)
+  await readonly.getByRole('button',{name:'变更履历'}).click()
+  await assertImmutableHistory(readonly)
   const second=await other(b)
   await click('本批调整')
   await click('编辑')
@@ -290,4 +313,48 @@ test('IN-01 组长核实版本、作废回执、回滚、审计与权限投影',
   assert.equal((await caps(a)).read,false)
   await post('templateHistory',{},a.session,403)
   await post('templateReceipt',{key:data.key,cancel:false},a.session,403)
+})
+
+test('IN-01 R02 收窄权限后现行、旧版和前版均不返回无权查看的跨料来源',async t=>{
+  const {accounts:[a,b],post,create,save,key,object}=await inspectionSetup(t)
+  const data=create()
+  data.points[0].imported={sourceCode:data.code,line:5,sheet:'样例',digest:'a'.repeat(64)}
+  await post('templatePublish',data,a.session)
+  const target={...data,code:'IN-200',key:key(),mode:'copy',copy:{code:data.code,version:1}}
+  await post('templatePublish',target,a.session)
+  const read=(user,version)=>post('templateRead',{code:target.code,version},user.session)
+  const unrestricted=await read(a)
+  assert.equal(unrestricted.record.copy.code,data.code)
+  await object({progress:'甲厂'},{keys:['item:IN-200'],names:{'item:IN-200':'IN-200'}})
+  const restricted={...a.role,members:[{...a.role.members[0],limit:['item:IN-200']}]}
+  await save(restricted)
+  await post('templateRead',{code:data.code},a.session,403)
+  const view=await read(a)
+  assert.equal(view.record.copy,null)
+  assert.equal(view.record.points[0].imported,undefined)
+  const next={...target,version:1,revision:'B',mode:'edit',copy:null,key:key(),
+    points:[{...data.points[0],imported:undefined,match:'keep',previous:view.record.points[0].id}]}
+  await post('templatePublish',next,a.session)
+  for(const response of [await read(a),await read(a,1)])assert.doesNotMatch(JSON.stringify(response),/IN-100/)
+  const full=await read(b)
+  assert.equal(full.prior.copy.code,data.code)
+  assert.equal(full.record.points[0].imported.sourceCode,data.code)
+})
+
+test('IN-01 组长核实只关联对应发布，后续换图不沿用旧依据',async t=>{
+  const {post,accounts:[a,,lead],create,key}=await inspectionSetup(t)
+  const data=create()
+  const {id}=await post('templateCheck',{key:key(),issue:null,code:data.code,note:'需确认版次'},a.session)
+  const decision=await post('templateCheck',{key:key(),issue:id,code:data.code,note:'受控图纸 A'},lead.session)
+  await post('templatePublish',{...data,confirmation:decision.id},a.session)
+  const read=()=>post('templateRead',{code:data.code},a.session)
+  const first=await read()
+  const change={...data,version:1,revision:'B',mode:'edit',key:key(),
+    points:[{...data.points[0],match:'keep',previous:first.record.points[0].id}]}
+  await post('templatePublish',{...change,confirmation:decision.id},a.session,409)
+  await post('templatePublish',change,a.session)
+  const second=await read()
+  assert.equal(second.prior.confirmation,decision.id)
+  assert.equal(second.record.confirmation,undefined)
+  assert.equal(second.checks[0].id,decision.id)
 })

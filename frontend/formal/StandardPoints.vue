@@ -11,7 +11,7 @@ import {pointIssue} from '../../backend/src/inspectionContract'
 import {standard,title,requirement,matchNeeded,unitOf} from './standards'
 import StandardImport from './StandardImport.vue'
 
-const props=defineProps(['form','base','readonly','history'])
+const props=defineProps({form:{type:Object,required:true},base:Object,readonly:Boolean,history:Boolean})
 const draft=ref(),index=ref(-1),error=ref(''),initial=ref(''),importing=ref(false)
 const previous=computed(()=>props.base?.points.find(p=>p.id===draft.value?.previous))
 const table=ref(),add=ref()
