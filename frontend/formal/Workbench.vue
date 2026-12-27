@@ -16,7 +16,9 @@ const emit=defineEmits(['logout','adminTab'])
 const adminPages=[{id:'accounts',title:'组织人员',icon:User},{id:'roles',title:'角色管理',icon:Key},{id:'history',title:'授权记录',icon:Clock}]
 async function navigate(id){
   if(!props.actor.duty||!adminPages.some(p=>p.id===id))return load(id)
-  if(props.busy||props.locked||loading.value)return
+  // An enabled admin entry can supersede the initial home request.
+  // load() discards late responses using its request serial.
+  if(props.busy||props.locked||(view.value==='admin'&&loading.value))return
   if(props.pendingAccount)id='accounts'
   if(view.value==='admin')return emit('adminTab',id)
   // Select the destination while the previous tab is still unmounted.

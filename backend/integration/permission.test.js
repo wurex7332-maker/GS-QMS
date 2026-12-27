@@ -281,8 +281,21 @@ test('D1 account binding, self-escalation, expiry, field filtering and revocatio
   await p.getByPlaceholder('请输入手机号').fill(primary)
   await p.getByPlaceholder('请输入密码').fill(pw)
   const click=name=>p.getByRole('button',{name,exact:true}).click()
-  await click('登录')
-  await click('账号管理')
+  // Deliver the first workbench response only after the administrator has
+  // clicked the enabled entry. A late response must not drop that click.
+  const release=Promise.withResolvers()
+  await p.route('**/api/v1/auth/workbench',async route=>{
+    const response=await route.fetch()
+    await release.promise
+    await route.fulfill({response})
+  },{times:1})
+  const first=p.waitForRequest(r=>r.url().endsWith('/auth/workbench'))
+  try{
+    await click('登录')
+    await first
+    await click('账号管理')
+  }finally{release.resolve()}
+  await expect(p.getByRole('heading',{name:'组织人员'})).toBeVisible()
   await click('角色管理')
   await expect(p.getByRole('button',{name:role.name,exact:true})).toBeVisible()
   await click('新增角色')
