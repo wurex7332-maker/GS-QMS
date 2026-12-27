@@ -23,6 +23,9 @@ export default defineConfig({
           if(path.includes('/node_modules/') || path.includes('/frontend/formal/') ||
              path.endsWith('/backend/src/contract.ts') || path.endsWith('/backend/src/authContract.ts') || path.endsWith('/backend/src/permission.ts') || path.endsWith('/backend/src/fileContract.ts') || path.endsWith('/backend/src/snapshotContract.ts') || path.startsWith('\0')) continue
           const component=path.split('?')[0]
+          // UI-T06 pure navigation definitions and the original workspace styles only.
+          if(['/frontend/src/quality/iqcMenus.js','/frontend/src/quality/quality.css','/frontend/src/qe/desk.css']
+            .some(file=>component.endsWith(file))) continue
           if(component.endsWith('/frontend/src/auth/auth.css')||component.endsWith('/frontend/src/auth/roles.css')||component.endsWith('/frontend/src/auth/directoryFile.ts')||
              path.endsWith('/frontend/public/gs.svg?inline')||component.endsWith('/frontend/src/AppFrameLayout.vue')||
              component.endsWith('/frontend/src/quality/IqcNavigation.vue')) continue
