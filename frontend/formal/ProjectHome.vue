@@ -1,0 +1,121 @@
+<script setup>
+import {computed} from 'vue'
+import {ElButton,ElIcon,ElTable,ElTableColumn} from 'element-plus'
+import {FolderOpened,Tickets,Warning,Finished,Clock,ArrowRight,Plus} from '@element-plus/icons-vue'
+import '../src/qe/desk.css'
+
+// Preserve QeDesk sections. A visible record is not evidence of a stage,
+// urgency, completion, assignment or verification result.
+const props=defineProps(['data','lists','selected','emptyReason'])
+defineEmits(['open','inspect'])
+const cards=computed(()=>props.lists.projects??[])
+const projectCount=computed(()=>!cards.value.length&&props.emptyReason('projects')==='暂无接入记录'?'—':cards.value.length)
+const phases=['FOT','试产','销售样','量产']
+const colors=['#3678dc','#089989','#865dcc','#d98a19']
+const canSee=area=>props.data.menu.includes(area)
+const indicators=[
+  ['我的项目','projects',FolderOpened,'#3678dc'],['未结案','issues',Tickets,'#526477'],
+  ['A 级未结','issues',Warning,'#cf423e'],['当前待验证','verify',Finished,'#078677'],
+  ['待确认结案','verify',Finished,'#197a58'],['暂时控制','issues',Clock,'#b66b08']
+]
+const stats=computed(()=>indicators.filter(([,area])=>canSee(area)))
+const tasks=computed(()=>new Set(props.data.tasks.map(row=>row.id)))
+const follow=computed(()=>[...(props.lists.issues??[])].sort((a,b)=>Number(tasks.value.has(b.id))-Number(tasks.value.has(a.id))))
+</script>
+<template>
+<div class="qdesk">
+  <main>
+    <div class="qstats" v-if="stats.length">
+      <button v-for="[name,area,ic,color] in stats" :key="name" :style="{'--accent':color}" :disabled="area!=='projects'"
+        :aria-label="name" @click="$emit('open',area)">
+        <ElIcon><component :is="ic"/></ElIcon>
+        <span>{{name}}<b v-if="area==='projects'">{{projectCount}}</b><small v-else>暂未接入</small></span>
+        <ElIcon><ArrowRight/></ElIcon>
+      </button>
+    </div>
+    <template v-if="canSee('projects')">
+      <div class="qlabel qflex"><h2>我的项目</h2><small>项目阶段与进度统计暂未接入</small>
+        <div class="qright qflex">
+          <ElButton link type="primary" @click="$emit('open','projects')">全部项目 {{projectCount}} ›</ElButton>
+          <ElButton v-if="data.rights.some(r=>r.area==='projects'&&r.ops.includes('add'))" type="primary" :icon="Plus" disabled>建立项目 · 暂未接入</ElButton>
+        </div>
+      </div>
+      <div class="qcards">
+        <div v-for="(phase,i) in phases" :key="phase" class="qe-lane" :style="{'--accent':colors[i]}">
+          <div class="lane-label"><b>{{phase}}</b></div>
+          <div class="lane-empty">暂未接入</div>
+        </div>
+      </div>
+      <div class="qcards">
+        <div class="unstaged" style="--accent:#3678dc">
+          <div class="qe-lane-body compact">
+            <small v-if="!cards.length" class="lane-empty">{{emptyReason('projects')}}</small>
+            <section v-for="s in cards" :key="s.id" :class="{selected:s.id===selected}">
+              <div class="qflex"><h2><i></i>{{s.progress||'项目进度待核对'}}</h2></div>
+              <div class="qflex"><small>{{s.result||'阶段待核对'}}</small><span class="qright">已结案　— / —</span></div>
+              <div class="qflex qfoot"><small>{{tasks.has(s.id)?'本人待办':'授权查阅'}}</small>
+                <ElButton class="qright" type="primary" size="small" @click="$emit('inspect',s)">查看明细 ›</ElButton>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </template>
+    <div class="qwork">
+      <section v-if="canSee('issues')">
+        <div class="qflex qstrip"><h2>优先跟进</h2><small>本人待办优先</small>
+          <ElButton class="qright" type="primary" link @click="$emit('open','issues')">问题台账</ElButton>
+        </div>
+        <ElTable :data="follow" :max-height="340" scrollbar-always-on row-key="id" :empty-text="emptyReason('issues')"
+          :row-class-name="({row})=>row.id===selected?'current-row':''">
+          <ElTableColumn label="问题描述" min-width="180"><template #default="{row}"><b>{{row.defect||row.progress||'暂无描述'}}</b></template></ElTableColumn>
+          <ElTableColumn label="当前状态" min-width="132"><template #default="{row}">{{row.result||'—'}}<small v-if="tasks.has(row.id)">本人待办</small></template></ElTableColumn>
+          <ElTableColumn label="操作" width="116" fixed="right"><template #default="{row}"><ElButton size="small" @click="$emit('inspect',row)">查看明细</ElButton></template></ElTableColumn>
+        </ElTable>
+      </section>
+      <section v-if="canSee('verify')">
+        <div class="qflex qstrip"><h2>验证安排</h2>
+          <ElButton type="primary" link class="qright" @click="$emit('open','verify')">验证清单</ElButton>
+        </div>
+        <small class="lane-empty" v-if="!lists.verify?.length">{{emptyReason('verify')}}</small>
+        <button v-for="row in lists.verify" :key="row.id" class="qcheck" @click="$emit('inspect',row)">
+          <b>{{tasks.has(row.id)?'本人待办':'授权查阅'}}</b><span>{{row.progress||row.defect||'查看明细'}}</span>
+          <ElIcon><ArrowRight/></ElIcon>
+        </button>
+      </section>
+    </div>
+  </main>
+</div>
+</template>
+<style scoped>
+.qdesk .qcards{display:flex;align-items:stretch;overflow-x:auto;padding-bottom:5px}
+.qe-lane{flex:1 0 250px;min-width:0;border:1px solid #dce6f2;border-radius:9px;background:#eaf1f9;overflow:hidden}
+.lane-label{display:flex;align-items:center;gap:8px;padding:8px 12px;color:#234363}
+.lane-label:before{content:'';width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.lane-label span{margin-left:auto;color:#587292;font-size:12px}
+.qe-lane-body{max-height:calc(100vh - 175px);overflow:auto;padding:0 6px;scrollbar-width:thin}
+.qe-lane-body.compact{max-height:183px}
+.unstaged{width:100%;min-width:0}
+.lane-empty{display:block;text-align:center;padding:12px 0;color:#596f86;font-size:13px}
+.qe-lane .lane-empty{padding:0 0 10px 12px;text-align:left}
+.qdesk .qcards .qe-lane{flex:1 0 165px}
+.qe-lane-body section{margin-bottom:7px}
+.qe-lane-body h2{font-size:14px}
+.qdesk .qstats{grid-template-columns:repeat(6,minmax(0,1fr))}
+@container qe (max-width:1120px){.qdesk .qstats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container qe (max-width:640px){.qdesk .qstats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.qdesk .qcheck b{width:85px;font-size:12px}
+.qdesk{min-height:0}
+.qdesk h2{margin:0}
+.qdesk :deep(.el-table){--el-table-header-bg-color:#f3f7fb;--el-table-text-color:#193851;--el-table-header-text-color:#445e76}
+.qdesk .qstats button:disabled .el-icon:last-child{visibility:hidden}
+.qdesk section{max-width:none;margin:0;padding:0;min-width:0}
+.qdesk .qwork>section:only-child{grid-column:1/-1}
+.qdesk .qe-lane-body{display:grid;padding:0;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:10px}
+.qdesk .qe-lane-body .lane-empty{grid-column:1/-1}
+.qdesk .qcards section{margin-bottom:7px;padding:12px 16px 3px;overflow-wrap:anywhere}
+.qdesk .qcards .selected{background:#ecf5ff}
+.qdesk .qstats button:disabled{cursor:not-allowed;border-color:#dce5ef}
+.qdesk .qstats button small{display:block;line-height:34px}
+.qdesk .qlabel{height:auto;min-height:46px;flex-wrap:wrap}
+</style>
