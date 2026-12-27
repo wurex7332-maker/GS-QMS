@@ -4,7 +4,7 @@ import type {Client} from 'pg'
 import {hash} from 'node:crypto'
 import {deny} from './authRoutes.ts'
 import type {Session} from './authContract.ts'
-import {permissionApi as api,configuredRole,applicable,needsReview,onlyLegacyRemoval,type ConfiguredRole,facts,project,type Role,type Area,type Op} from './permission.ts'
+import {permissionApi as api,configuredRole,applicable,needsReview,onlyLegacyRemoval,type ConfiguredRole,type Assignment,facts,project,type Role,type Area,type Op} from './permission.ts'
 
 async function templates(db:Client){
   return (await db.query('select body from role_template order by id')).rows.map(r=>configuredRole.parse(r.body))
@@ -55,11 +55,61 @@ async function directory(db:Client){
   const roles=(await templates(db)).map(r=>({...r,members:r.members.filter(m=>live(m)&&active.has(m.binding))}))
   const managers=(await db.query(`select person,name from auth_officer join directory_person
     on person_id=person where kind='quality' and not inactive`)).rows
+  // A personnel save is one audited request. Expand its parallel version
+  // arrays for the existing per-role history view, retaining the request ID.
   const history=(await db.query(`select actor,account,confirmed_by as "confirmedBy",cover,
     recorded_at as at,prior as before,updated as after,request_id as "requestId"
-    from role_history order by recorded_at desc`)).rows.map(r=>({...r,at:r.at.toISOString()}))
+    from role_history order by recorded_at desc`)).rows.flatMap(r=>{
+      const at=r.at.toISOString()
+      if(!Array.isArray(r.after))return [{...r,at}]
+      return r.after.map((after:ConfiguredRole,i:number)=>({...r,at,before:r.before[i],after}))
+    })
   return {people,roles,managers,history}
 }
+// Derive changes from locked templates, never from client-supplied scopes or members.
+async function propose(db:Client,actor:Session,cmd:Assignment){
+  if(cmd.person===actor.person)deny(403)
+  if(!unique(cmd.changes.map(c=>c.id)))deny(400)
+  const users=await eligible(db)
+  const target=users.find(p=>p.person===cmd.person&&p.account===cmd.account&&p.binding===cmd.binding)
+  if(!target||users.some(p=>p.person===cmd.person&&p.account!==cmd.account&&p.masked===target.masked))deny(409)
+  const roles=await templates(db)
+  const rows=await objects(db)
+  const names=scopeNames(rows)
+  const updates=cmd.changes.map(c=>{
+    const prior=roles.find(r=>r.id===c.id)
+    if(!prior||prior.version!==c.version)deny(409)
+    const current=prior.members.filter(m=>live(m)&&users.some(p=>p.binding===m.binding))
+    if(current.some(m=>m.person===actor.person))deny(403)
+    const old=current.find(m=>m.account===cmd.account)
+    if(!!old!==c.wasAssigned)deny(409)
+    if(!c.assigned&&(!old||c.until!==null))deny(400)
+    if(c.assigned){
+      if(!prior.features.length||current.some(m=>needsReview(prior.defaults,m.limit)))deny(409)
+      if([...(prior.defaults??[]),...(old?.limit??[])].some(k=>!names.has(k)))deny(409)
+    }
+    const members=current.filter(m=>m.account!==cmd.account)
+    if(c.assigned)members.push({account:cmd.account,person:cmd.person,binding:cmd.binding,
+      limit:old?.limit??[],until:c.until})
+    const updated={...prior,members,version:prior.version+1}
+    if(members.length>500)deny(400)
+    if(c.assigned)validate(updated)
+    return {prior,updated}
+  })
+  return {roles,updates,rows}
+}
+
+async function previewChanges(db:Client,actor:Session,cmd:Assignment){
+  const {roles,updates,rows}=await propose(db,actor,cmd)
+  const grants=roles.flatMap(r=>{
+    const role=updates.find(u=>u.updated.id===r.id)?.updated??r
+    return role.members.filter(m=>m.account===cmd.account&&m.person===cmd.person&&m.binding===cmd.binding&&live(m))
+      .map(m=>({...role,limit:m.limit,until:m.until}))
+  })
+  const items=explain(cmd.person,grants,rows)
+  return {items,reasons:items.length?[]:['当前账号没有有效功能授权']}
+}
+
 export async function access(db:Client,actor:Session,kind:keyof typeof api,input:unknown,requestId:string){
   if(kind==='myAccess'){
     const rows=await objects(db)
@@ -107,8 +157,10 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
     const legacy=({defaults:_,...r}:ConfiguredRole)=>r
     return {...d,roles:d.roles.map(legacy),history:d.history.map(h=>({...h,before:h.before?legacy(h.before):null,after:legacy(h.after)}))}
   }
+  if(kind==='previewAssignments')return previewChanges(db,actor,api.previewAssignments.input.parse(input))
+  const batch=kind==='assignRoles'?api.assignRoles.input.parse(input):null
   const scoped=kind==='configureRole'?api.configureRole.input.parse(input):null
-  const cmd=scoped??(kind==='saveRole'?api.saveRole.input.parse(input):null)
+  const cmd=batch??scoped??(kind==='saveRole'?api.saveRole.input.parse(input):null)
   const ref=cmd??api.roleReceipt.input.parse(input)
   if(ref.key.split('.')[0]!==actor.epoch) deny(409)
   const digest=hash('sha256',JSON.stringify(cmd))
@@ -117,7 +169,8 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
   if(old){
     if(old.account!==actor.account) deny(403)
     if(cmd && digest!==old.digest) deny(409)
-    return {id:old.updated.id,version:old.updated.version,requestId:old.request_id}
+    const first=Array.isArray(old.updated)?old.updated[0]:old.updated
+    return {id:first.id,version:first.version,requestId:old.request_id}
   }
   if((await db.query("select 1 from operation_receipt where person=$1 and operation='role' and request_key=$2",tuple)).rowCount){
     if(cmd) deny(409)
@@ -128,9 +181,25 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
     await db.query("insert into operation_receipt(person,operation,request_key,state) values($1,'role',$2,'void')",tuple)
     return {state:'void'}
   }
-  const {confirmedBy,cover,role:next}=cmd
+  const {confirmedBy,cover}=cmd
   if(!(await db.query(`select 1 from auth_officer join directory_person on person_id=person
     where person=$1 and kind='quality' and not inactive`,[confirmedBy])).rowCount) deny(403)
+  if('changes' in cmd){
+    if(actor.duty==='backup'){
+      if(!cover)deny(403)
+      if(cover==='peer'&&!(await db.query("select 1 from auth_account where duty='primary' and person=$1",[cmd.person])).rowCount)deny(403)
+    }else if(cover)deny(400)
+    const {updates}=await propose(db,actor,cmd)
+    for(const {updated} of updates){
+      await db.query('update role_template set body=$2 where id=$1',[updated.id,updated])
+    }
+    await db.query(`insert into role_history(request_id,actor,account,request_key,digest,confirmed_by,cover,prior,updated)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[requestId,actor.person,actor.account,cmd.key,digest,confirmedBy,cover,
+        JSON.stringify(updates.map(u=>u.prior)),JSON.stringify(updates.map(u=>u.updated))])
+    const {id,version}=updates[0].updated
+    return {id,version,requestId}
+  }
+  const next=cmd.role
   const current=await templates(db)
   const prior=current.find(r=>r.id===next.id)
   if((prior?.version??0)!==next.version) deny(409)

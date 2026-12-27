@@ -10,6 +10,7 @@ import {computed,ref,watch,onUnmounted} from 'vue'
 import logo from '../public/gs.svg?inline'
 import {User,Key,Clock,Lock,Tickets,Document,Finished,DataAnalysis} from '@element-plus/icons-vue'
 import Workbench from './Workbench.vue'
+import AccountRoles from './AccountRoles.vue'
 import PreviewAccess from './PreviewAccess.vue'
 import People from './People.vue'
 import Permissions from './Permissions.vue'
@@ -25,24 +26,65 @@ watch(actor,()=>{person.value=undefined;target.value=undefined;ui.value=emptyUi(
 watch(target,id=>{if(id&&person.value)ui.value.accounts[person.value.person]=id})
 const active=computed(()=>person.value?.accounts.find(a=>a.account===target.value)||person.value)
 const ambiguous=a=>person.value.accounts.some(b=>a.account!==b.account&&a.masked===b.masked)
+const editor=ref(),saving=ref(false),waiting=ref(),roleError=ref('')
+const slot=user=>'qms.assign.'+user.person+'.'+user.account
+watch(actor,user=>{
+  const pendingKey=user?.duty&&history.state?.[slot(user)]
+  waiting.value=pendingKey?.startsWith(user.epoch+'.')?pendingKey:undefined
+  roleError.value=pendingKey&&!waiting.value?'原授权请求属于旧恢复批次，请先核对授权记录，勿重复提交。原请求 '+pendingKey:''
+  saving.value=false
+})
+watch(target,()=>{roleError.value=''})
+const blocked=computed(()=>saving.value||!!waiting.value)
+const editing=computed(()=>blocked.value||editor.value?.dirty||editor.value?.approval)
+const editable=computed(()=>active.value?.account&&active.value.enabled&&!selected.value&&
+  actor.value.person!==person.value.person&&!ambiguous(active.value))
+function remember(user,key){
+  history.replaceState({...history.state,[slot(user)]:key},'')
+  waiting.value=key
+}
+async function authorize(payload,cancelRequest=false){
+  const user=actor.value
+  if(busy.value||saving.value||(payload?waiting.value:!waiting.value))return
+  saving.value=true
+  roleError.value=''
+  const key=waiting.value||user.epoch+'.'+crypto.randomUUID()
+  try{
+    if(payload)remember(user,key)
+    const result=payload?await call('assignRoles',{...payload,key}):await call('roleReceipt',{key,cancel:cancelRequest})
+    if(actor.value!==user)return
+    if(result.state==='unknown'){roleError.value='尚未确认保存，请继续核对或作废未提交请求';return}
+    remember(user,null)
+    if(result.state==='void'){roleError.value='未提交请求已作废';return}
+    person.value=undefined
+    await reload()
+    if(actor.value===user)notice.value='授权已保存 · '+result.requestId
+  }catch(e){
+    if(actor.value!==user)return
+    if(payload&&[400,403,409].includes(e.status))remember(user,null)
+    roleError.value=e.status?e.message:'连接中断，请查询授权结果'
+  }finally{if(actor.value===user)saving.value=false}
+}
 function edit(row){
+  roleError.value=''
   person.value=row
   const previous=ui.value.accounts[row.person]
   target.value=row.accounts.find(a=>a.account===previous&&!ambiguous(a))?.account??row.accounts.find(a=>!ambiguous(a))?.account??row.account
   if(!row.account)select(row,'create')
 }
-const dirty=computed(()=>selected.value&&!!(phone.value||confirmedBy.value||cover.value||effective.value||basis.value!==(verifying.value?undefined:'quality')))
+const dirty=computed(()=>editor.value?.dirty||selected.value&&!!(phone.value||confirmedBy.value||cover.value||effective.value||basis.value!==(verifying.value?undefined:'quality')))
 async function cancel(){
-  if(busy.value)return false
+  if(busy.value||blocked.value||editor.value?.approval)return false
   if(dirty.value){
     try{await ElMessageBox.confirm('未保存的账号修改将丢失。','放弃修改？',{draggable:true,confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'})}
     catch{return false}
   }
   selected.value=person.value=undefined
+  roleError.value=''
   phone.value=error.value=''
   return true
 }
-function guard(e){if(dirty.value||busy.value&&person.value){e.preventDefault();e.returnValue=true}}
+function guard(e){if(dirty.value||saving.value||busy.value&&person.value){e.preventDefault();e.returnValue=true}}
 window.addEventListener('beforeunload',guard)
 onUnmounted(()=>window.removeEventListener('beforeunload',guard))
 async function submit(){
@@ -50,11 +92,11 @@ async function submit(){
   if(!selected.value||pending.value)person.value=undefined
 }
 async function canLeave(){
-  if(person.value&&!await cancel())return false
+  if(saving.value||person.value&&!await cancel())return false
   return permissions.value?await permissions.value.canLeave():true
 }
 async function switchTab(k,entering=false){
-  if(entering&&pending.value)k='accounts'
+  if(entering&&(pending.value||waiting.value))k='accounts'
   if(!entering&&(pending.value||k===mode.value||!await canLeave()))return
   mode.value=k;notice.value='';error.value=''
   if(k==='accounts'&&!pending.value)reload()
@@ -92,7 +134,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       <p v-else>忘记密码或更换手机号，请联系系统管理员核实办理。</p>
     </div>
   </div>
-  <Workbench v-else :admin-mode="mode" @admin-tab="switchTab" :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :pending-account="pending" :locked="!!((selected&&!pending)||issued?.temporary)" :error="error" @logout="logout">
+  <Workbench v-else :admin-mode="mode" @admin-tab="switchTab" :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :pending-account="pending||blocked" :locked="!!((selected&&!pending)||issued?.temporary)" :error="error" @logout="logout">
     <div class="auth-shell permission-host"><div class="auth-body" :class="{'role-page':mode!=='accounts'}">
       <p v-if="error" role="alert">{{error}}</p>
       <p v-if="notice" class="ok">{{notice}}</p>
@@ -103,19 +145,24 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       </div>
       <div v-if="pending" class="bar">保存结果待核对<ElButton :loading="busy" @click="lookup()">查询保存结果</ElButton>
         <ElButton :disabled="busy" @click="lookup(true)">作废未提交请求</ElButton></div>
+      <div v-if="!person&&waiting" class="bar">授权结果待核对　{{roleError}}
+        <ElButton :loading="saving" @click="authorize()">查询授权结果</ElButton>
+        <ElButton :disabled="saving" @click="authorize(null,true)">作废未提交请求</ElButton>
+      </div>
+      <p v-else-if="!person&&roleError" role="alert">{{roleError}}</p>
       <div class="auth-tabs" v-if="actor.duty">
         <ElButton v-for="(label,k) in {accounts:'组织人员',roles:'角色管理',history:'授权记录'}" :key="k"
-          :disabled="busy||pending||!!issued?.temporary" :icon="({accounts:User,roles:Key,history:Clock})[k]" text :class="{active:mode===k}" @click="switchTab(k)">{{label}}</ElButton>
+          :disabled="busy||pending||blocked||!!issued?.temporary" :icon="({accounts:User,roles:Key,history:Clock})[k]" text :class="{active:mode===k}" @click="switchTab(k)">{{label}}</ElButton>
       </div>
       <Permissions :restore-ui="ui.role" ref="permissions" v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
-      <People v-else :filters="ui.filters" :rows="directory?.rows" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||!!issued?.temporary"
+      <People v-else :filters="ui.filters" :rows="directory?.rows" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||blocked||!!issued?.temporary"
         @reload="reload" @expired="clear" @select="edit"/>
-      <ElDrawer v-if="person" :show-close="!busy" :model-value="true" title="账号与角色" size="530px" :close-on-click-modal="false" :before-close="cancel" destroy-on-close>
+      <ElDrawer v-if="person" :show-close="!busy&&!blocked" :model-value="true" title="账号与角色" size="530px" :close-on-click-modal="false" :before-close="cancel" destroy-on-close>
         <div class="auth-form">
           <h2>{{person.name}}　{{person.external}}</h2>
           <p>{{person.dept.join('、')||'部门待核对'}}</p>
           <div class="auth-line">本地账号
-            <ElSelect v-if="person.accounts.length>1" v-model="target" :disabled="!!selected" aria-label="选择账号" style="width:220px">
+            <ElSelect v-if="person.accounts.length>1" v-model="target" :disabled="!!selected||!!editing" aria-label="选择账号" style="width:220px">
               <ElOption v-for="a in person.accounts" :key="a.account" :value="a.account" :disabled="ambiguous(a)" :label="a.masked+' · '+(a.enabled?'已启用':'已停用')"/>
             </ElSelect>
             <b v-else>{{active.masked||'未建号'}}</b>
@@ -124,10 +171,12 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
           <p v-if="active.account&&ambiguous(active)">同人脱敏账号重复，请先核对。</p>
           <p v-else-if="actor.person===person.person">本人账号请由另一位管理员办理。</p>
           <div class="auth-line" v-else-if="!selected">
-            <ElButton v-for="op in [active.enabled?'disable':'enable','reset','changePhone']" :key="op" @click="select(active,op)">{{labels[op]}}</ElButton>
-            <ElButton @click="select({...person,account:null,version:0,masked:null},'create')">建立账号</ElButton>
+            <ElButton v-for="op in [active.enabled?'disable':'enable','reset','changePhone']" :key="op" :disabled="!!editing" @click="select(active,op)">{{labels[op]}}</ElButton>
+            <ElButton :disabled="!!editing" @click="select({...person,account:null,version:0,masked:null},'create')">建立账号</ElButton>
           </div>
-          <PreviewAccess v-if="active.account&&!selected&&!ambiguous(active)" :key="active.account" :account="active.account" :person="person.person" :call="call" :blocked="active.enabled?'':'账号已停用，当前没有生效权限'"/>
+          <AccountRoles v-if="editable" :key="active.account" ref="editor" :call="call" :actor="actor" :account="active" :person="person.person"
+            :waiting="waiting" :busy="saving" :error="roleError" @submit="authorize" @lookup="v=>authorize(null,v)"/>
+          <PreviewAccess v-else-if="active.account&&!selected&&!ambiguous(active)" :key="active.account" :account="active.account" :person="person.person" :call="call" :blocked="active.enabled?'':'账号已停用，当前没有生效权限'"/>
       <form v-if="selected && !pending" @submit.prevent="submit" class="edit">
         <h3>{{labels[action]}}</h3><p v-if="error" role="alert">{{error}}</p>
         <p>{{selected.org}} / {{selected.external}}　{{selected.masked}}</p>
@@ -160,7 +209,8 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
         <ElButton type="primary" native-type="submit" :loading="busy">确认{{labels[action]}}</ElButton>
       </form>
         </div>
-        <template #footer v-if="!selected"><ElButton @click="cancel">关闭</ElButton></template>
+        <template #footer v-if="!selected"><ElButton :disabled="blocked" @click="cancel">{{editor?.dirty?'取消':'关闭'}}</ElButton>
+          <ElButton v-if="editable" type="primary" :disabled="!editor?.ready||blocked" :loading="saving" @click="editor.confirm()">保存授权</ElButton></template>
       </ElDrawer>
     </div></div>
   </Workbench>
