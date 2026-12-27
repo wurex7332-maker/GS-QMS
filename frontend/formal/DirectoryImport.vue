@@ -179,7 +179,7 @@ function finish(mode){
 :global(.directory-import > .el-dialog__header){background:#132c45;padding:0 0 16px;border:0;font-weight:400}
 :global(.directory-import .el-dialog__title){color:white}
 :global(.directory-import > .el-dialog__footer){margin:18px 0 30px;font-size:13px;line-height:1.6}
-:global(.directory-import > .el-dialog__footer span){margin-inline:6px}
+:global(.directory-import > .el-dialog__footer button span){margin-inline:6px}
 .import-area{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 .import-area .el-table{--el-table-header-bg-color:#f5f8fc;--el-table-header-text-color:#465e76;--el-table-border-color:#dfe7ef;--el-table-text-color:#354c63}
 .import-area :deep(th.el-table__cell){height:46px;font-weight:600}
@@ -191,5 +191,5 @@ function finish(mode){
 .import-area :deep(.el-table__inner-wrapper::before){display:none}
 .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-left:auto;color:var(--el-text-color-regular)}
 .actions .el-button{margin:0}
-.summary{margin-right:auto}
+.summary{margin:0 auto 0 6px}
 </style>
