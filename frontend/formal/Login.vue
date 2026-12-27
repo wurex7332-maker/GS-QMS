@@ -1,19 +1,44 @@
 <script setup>
-import { ElInput,ElButton,ElTable,ElTableColumn,ElSelect,ElOption,ElTag } from 'element-plus'
+import { ElInput,ElButton,ElDrawer,ElMessageBox,ElSelect,ElOption,ElTag } from 'element-plus'
 import 'element-plus/theme-chalk/el-table.css'
 import 'element-plus/theme-chalk/el-select.css'
 import 'element-plus/theme-chalk/el-option.css'
 import 'element-plus/theme-chalk/el-popper.css'
 import 'element-plus/theme-chalk/el-scrollbar.css'
 import 'element-plus/theme-chalk/el-tag.css'
-import {ref} from 'vue'
+import {computed,ref,watch} from 'vue'
+import {User,Key,Clock} from '@element-plus/icons-vue'
 import Workbench from './Workbench.vue'
+import People from './People.vue'
 import Permissions from './Permissions.vue'
 import { useAccount } from './account'
-const {call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
+const {directory,clear,call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
   action,basis,confirmedBy,effective,cover,rows,officers,verifying,needsPhone,approval,login,
   change,logout,select,save,lookup,reload}=useAccount()
-const permissions=ref()
+const permissions=ref(),person=ref(),target=ref()
+const emptyUi=()=>({filters:{term:'',role:'',state:'',dept:''}})
+const ui=ref(emptyUi())
+watch(actor,()=>{person.value=undefined;target.value=undefined;ui.value=emptyUi()})
+const active=computed(()=>person.value?.accounts.find(a=>a.account===target.value)||person.value)
+function edit(row){
+  person.value=row
+  target.value=row.account
+  if(!row.account)select(row,'create')
+}
+const dirty=computed(()=>selected.value&&!!(phone.value||confirmedBy.value||cover.value||effective.value||basis.value!==(verifying.value?undefined:'quality')))
+async function cancel(){
+  if(busy.value)return
+  if(dirty.value){
+    try{await ElMessageBox.confirm('未保存的账号修改将丢失。','放弃修改？',{draggable:true,confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'})}
+    catch{return}
+  }
+  selected.value=person.value=undefined
+  phone.value=error.value=''
+}
+async function submit(){
+  await save()
+  if(!selected.value||pending.value)person.value=undefined
+}
 async function canLeave(){return permissions.value?await permissions.value.canLeave():true}
 async function switchTab(k){
   if(k===mode.value || !await canLeave())return
@@ -49,7 +74,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
     </form>
   </div>
   <Workbench v-else :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :locked="!!(selected||issued?.temporary)" :error="error" @logout="logout">
-    <section :class="{directory:actor.duty}">
+    <div class="auth-shell"><div class="auth-body">
       <p v-if="error" role="alert">{{error}}</p>
       <p v-if="notice" class="ok">{{notice}}</p>
       <div v-if="issued?.temporary" class="handoff">
@@ -59,13 +84,31 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       </div>
       <div v-if="pending" class="bar">保存结果待核对<ElButton :loading="busy" @click="lookup()">查询保存结果</ElButton>
         <ElButton :disabled="busy" @click="lookup(true)">作废未提交请求</ElButton></div>
-      <div class="bar" v-if="actor.duty&&!selected&&!pending&&!issued?.temporary">
+      <div class="auth-tabs" v-if="actor.duty">
         <ElButton v-for="(label,k) in {accounts:'组织人员',roles:'角色管理',history:'授权记录'}" :key="k"
-          :disabled="busy" :type="mode===k?'primary':'default'" @click="switchTab(k)">{{label}}</ElButton>
+          :disabled="busy||pending||!!issued?.temporary" :icon="({accounts:User,roles:Key,history:Clock})[k]" text :class="{active:mode===k}" @click="switchTab(k)">{{label}}</ElButton>
       </div>
       <Permissions ref="permissions" v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
-      <form v-else-if="selected && !pending" @submit.prevent="save" class="edit">
-        <h1>{{labels[action]}} · {{selected.name}}</h1>
+      <People v-else :filters="ui.filters" :rows="directory?.rows" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||!!issued?.temporary"
+        @reload="reload" @expired="clear" @select="edit"/>
+      <ElDrawer v-if="person" :model-value="true" title="账号与角色" size="530px" :close-on-click-modal="false" :before-close="cancel" destroy-on-close>
+        <div class="auth-form">
+          <h2>{{person.name}}　{{person.external}}</h2>
+          <p>{{person.dept.join('、')||'部门待核对'}}</p>
+          <div class="auth-line">本地账号
+            <ElSelect v-if="person.accounts.length>1" v-model="target" :disabled="!!selected" aria-label="选择账号" style="width:220px">
+              <ElOption v-for="a in person.accounts" :key="a.account" :value="a.account" :label="a.masked+' · '+(a.enabled?'已启用':'已停用')"/>
+            </ElSelect>
+            <b v-else>{{active.masked||'未建号'}}</b>
+          </div>
+          <div v-if="active.account" class="auth-line">账号状态　<ElTag :type="active.enabled?'success':'info'">{{active.enabled?'已启用':'已停用'}}</ElTag></div>
+          <p v-if="actor.person===person.person">本人账号请由另一位管理员办理。</p>
+          <div class="auth-line" v-else-if="!selected">
+            <ElButton v-for="op in [active.enabled?'disable':'enable','reset','changePhone']" :key="op" @click="select(active,op)">{{labels[op]}}</ElButton>
+            <ElButton @click="select({...person,account:null,version:0,masked:null},'create')">建立账号</ElButton>
+          </div>
+      <form v-if="selected && !pending" @submit.prevent="submit" class="edit">
+        <h3>{{labels[action]}}</h3><p v-if="error" role="alert">{{error}}</p>
         <p>{{selected.org}} / {{selected.external}}　{{selected.masked}}</p>
         <label v-if="needsPhone">手机号<ElInput v-model="phone" placeholder="请输入手机号" autocomplete="off"/></label>
         <label>办理依据
@@ -92,27 +135,13 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
             :disabled="k==='risk'&&basis!=='risk'||k==='peer'&&!(selected.admin&&verifying)"/>
         </ElSelect></label>
         <p>{{ action==='create'?'建号后需另行启用，临时密码只显示一次。':action==='enable'?'启用不会恢复权限或旧会话。':'保存后该账号所有设备上的旧会话立即失效。' }}</p>
-        <ElButton :disabled="busy" @click="selected=undefined;phone='';error=''">取消</ElButton>
+        <ElButton :disabled="busy" @click="cancel()">取消</ElButton>
         <ElButton type="primary" native-type="submit" :loading="busy">确认{{labels[action]}}</ElButton>
       </form>
-      <template v-else>
-        <div class="bar"><h1>组织人员</h1><ElInput v-model="filter" clearable placeholder="姓名、组织或人员编号"/><ElButton :loading="busy" @click="reload">刷新</ElButton></div>
-        <ElTable :data="rows" max-height="65vh">
-          <ElTableColumn prop="org" label="来源组织"/><ElTableColumn prop="external" label="人员编号"/>
-          <ElTableColumn prop="name" label="姓名"/><ElTableColumn prop="masked" label="登录账号" min-width="125"/>
-          <ElTableColumn label="状态" width="100"><template #default="{row}">{{row.enabled?'已启用':row.account?'已停用':'未建号'}}</template></ElTableColumn>
-          <ElTableColumn label="账号管理" min-width="245">
-            <template #default="{row}">
-              <span v-if="row.person===actor.person">本人请由另一位管理员办理</span>
-              <template v-else>
-                <ElButton v-for="op in (row.account?[row.enabled?'disable':'enable','reset','changePhone']:['create'])"
-                  :key="op" size="small" :disabled="busy||pending||!!issued?.temporary" @click="select(row,op)">{{labels[op]}}</ElButton>
-              </template>
-            </template>
-          </ElTableColumn>
-        </ElTable>
-      </template>
-    </section>
+        </div>
+        <template #footer v-if="!selected"><ElButton @click="cancel">关闭</ElButton></template>
+      </ElDrawer>
+    </div></div>
   </Workbench>
 </template>
 <style scoped>
@@ -127,7 +156,7 @@ label{display:grid;gap:6px;margin:16px 0}
 p,small{color:var(--el-text-color-regular)}
 [role=alert]{color:var(--el-color-danger)}
 .ok{color:#287343}
-.directory{max-width:1200px;margin:24px auto}
+.directory{max-width:none;margin:16px 20px;padding:0;background:none}
 .edit{max-width:480px;margin:auto}
 .bar,.handoff{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
 .bar strong,.bar h1{margin-right:auto}
