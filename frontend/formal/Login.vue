@@ -1,13 +1,14 @@
 <script setup>
-import { ElInput,ElButton,ElDrawer,ElMessageBox,ElSelect,ElOption,ElTag } from 'element-plus'
+import { ElForm,ElFormItem,ElIcon,ElInput,ElButton,ElDrawer,ElMessageBox,ElSelect,ElOption,ElTag } from 'element-plus'
 import 'element-plus/theme-chalk/el-table.css'
 import 'element-plus/theme-chalk/el-select.css'
 import 'element-plus/theme-chalk/el-option.css'
 import 'element-plus/theme-chalk/el-popper.css'
 import 'element-plus/theme-chalk/el-scrollbar.css'
 import 'element-plus/theme-chalk/el-tag.css'
-import {computed,ref,watch} from 'vue'
-import {User,Key,Clock} from '@element-plus/icons-vue'
+import {computed,ref,watch,onUnmounted} from 'vue'
+import logo from '../public/gs.svg?inline'
+import {User,Key,Clock,Lock,Tickets,Document,Finished,DataAnalysis} from '@element-plus/icons-vue'
 import Workbench from './Workbench.vue'
 import People from './People.vue'
 import Permissions from './Permissions.vue'
@@ -15,6 +16,7 @@ import { useAccount } from './account'
 const {directory,clear,call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
   action,basis,confirmedBy,effective,cover,rows,officers,verifying,needsPhone,approval,login,
   change,logout,select,save,lookup,reload}=useAccount()
+const features=[[Tickets,'我的工作台','查看待办与入口'],[Document,'组织人员','人员与账号管理'],[Finished,'角色授权','功能与数据范围'],[DataAnalysis,'我的权限','查看权限来源']]
 const permissions=ref(),person=ref(),target=ref()
 watch(actor,()=>{person.value=undefined})
 const active=computed(()=>person.value?.accounts.find(a=>a.account===target.value)||person.value)
@@ -25,19 +27,26 @@ function edit(row){
 }
 const dirty=computed(()=>selected.value&&!!(phone.value||confirmedBy.value||cover.value||effective.value||basis.value!==(verifying.value?undefined:'quality')))
 async function cancel(){
-  if(busy.value)return
+  if(busy.value)return false
   if(dirty.value){
     try{await ElMessageBox.confirm('未保存的账号修改将丢失。','放弃修改？',{draggable:true,confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'})}
-    catch{return}
+    catch{return false}
   }
   selected.value=person.value=undefined
   phone.value=error.value=''
+  return true
 }
+function guard(e){if(dirty.value||busy.value&&person.value){e.preventDefault();e.returnValue=true}}
+window.addEventListener('beforeunload',guard)
+onUnmounted(()=>window.removeEventListener('beforeunload',guard))
 async function submit(){
   await save()
   if(!selected.value||pending.value)person.value=undefined
 }
-async function canLeave(){return permissions.value?await permissions.value.canLeave():true}
+async function canLeave(){
+  if(person.value&&!await cancel())return false
+  return permissions.value?await permissions.value.canLeave():true
+}
 async function switchTab(k){
   if(k===mode.value || !await canLeave())return
   mode.value=k;notice.value='';error.value=''
@@ -47,29 +56,34 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
 </script>
 <template>
   <div v-if="!ready" class="waiting">正在核对会话…</div>
-  <div v-else-if="!actor || actor.restricted" class="login">
+  <div v-else-if="!actor || actor.restricted" class="auth-login">
     <div class="ocean">
-      <strong>Globalsino　｜　广东赛肯户外运动器械有限公司</strong>
-      <h1>GS 品质管理系统</h1>
-      <div>QUALITY MANAGEMENT SYSTEM</div>
+      <div class="wordmark"><img :src="logo" width="38" alt="">Globalsino <span>广东赛肯户外运动器械有限公司</span></div>
+      <h1>GS 品质管理系统</h1><div class="subtitle">QUALITY MANAGEMENT SYSTEM</div>
+      <div class="features">
+        <div v-for="[icon,title,text] in features" :key="title">
+          <ElIcon :size="25"><component :is="icon"/></ElIcon><b>{{ title }}</b>{{ text }}
+        </div>
+      </div>
     </div>
-    <form class="credentials" @submit.prevent="actor ? change() : login()">
+    <div class="login-form">
       <ElTag type="success">内网登录</ElTag>
-      <h2>{{ actor ? '设置新密码' : '账号登录' }}</h2>
-      <template v-if="!actor">
-        <label>手机号<ElInput v-model="phone" size="large" placeholder="请输入手机号" autocomplete="username"/></label>
-        <label>QMS 密码<ElInput v-model="password" size="large" placeholder="请输入密码" type="password" show-password autocomplete="current-password"/></label>
-      </template>
-      <template v-else>
-        <p>{{ actor.name }}，请设置至少 15 位的新密码。设置后需重新登录。</p>
-        <label>新密码<ElInput v-model="password" type="password" autocomplete="new-password" show-password/></label>
-        <label>再次输入<ElInput v-model="repeat" type="password" autocomplete="new-password"/></label>
-      </template>
-      <p v-if="error" role="alert">{{ error }}</p><p v-if="notice">{{ notice }}</p>
-      <ElButton type="primary" native-type="submit" size="large" :loading="busy">{{ actor ? '保存新密码' : '登录' }}</ElButton>
+      <h2>{{actor?'设置新密码':'账号登录'}}</h2><p>{{actor?actor.name+'，请设置至少 15 位的新密码。设置后需重新登录。':'使用 QMS 本地账号进入「我的工作台」'}}</p>
+      <ElForm label-position="top" size="large" @submit.prevent="actor ? change() : login()">
+        <template v-if="!actor"><ElFormItem label="手机号"><ElInput v-model="phone" :prefix-icon="User" autocomplete="username" placeholder="请输入手机号"/></ElFormItem>
+        <ElFormItem label="QMS 密码"><ElInput v-model="password" type="password" :prefix-icon="Lock" autocomplete="current-password" show-password placeholder="请输入密码"/></ElFormItem>
+        </template>
+        <template v-else>
+          <ElFormItem label="新密码"><ElInput v-model="password" :prefix-icon="Lock" type="password" autocomplete="new-password" show-password/></ElFormItem>
+          <ElFormItem label="再次输入"><ElInput v-model="repeat" :prefix-icon="Lock" type="password" autocomplete="new-password" show-password/></ElFormItem>
+        </template>
+        <p v-if="notice">{{notice}}</p>
+        <div v-if="error" role="alert">{{ error }}</div>
+        <ElButton type="primary" native-type="submit" :loading="busy">{{actor?'保存新密码':'登录'}}</ElButton>
+      </ElForm>
       <ElButton v-if="actor" :disabled="busy" text @click="logout">退出登录</ElButton>
       <p v-else>忘记密码或更换手机号，请联系系统管理员核实办理。</p>
-    </form>
+    </div>
   </div>
   <Workbench v-else :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :locked="!!(selected||issued?.temporary)" :error="error" @logout="logout">
     <div class="auth-shell"><div class="auth-body">
@@ -89,7 +103,7 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       <Permissions ref="permissions" v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
       <People v-else :rows="directory?.rows||[]" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||!!issued?.temporary"
         @reload="reload" @expired="clear" @select="edit"/>
-      <ElDrawer v-if="person" :model-value="true" title="账号与角色" size="530px" :close-on-click-modal="false" :before-close="cancel" destroy-on-close>
+      <ElDrawer v-if="person" :show-close="!busy" :model-value="true" title="账号与角色" size="530px" :close-on-click-modal="false" :before-close="cancel" destroy-on-close>
         <div class="auth-form">
           <h2>{{person.name}}　{{person.external}}</h2>
           <p>{{person.dept.join('、')||'部门待核对'}}</p>
@@ -143,14 +157,25 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
   </Workbench>
 </template>
 <style scoped>
-.login{display:grid;grid-template-columns:55.55% 1fr;min-height:100vh;background:white;align-items:center}
-.ocean{align-self:stretch;background:#061f36 url('../src/auth/wave.png?inline') center 65% / cover;color:white;padding:6vh 4vw;letter-spacing:1px}
-.ocean h1{font-size:clamp(32px,3vw,49px);margin:6vh 0 6px}
-.ocean div{letter-spacing:3px;color:#9ad5ef}
-.credentials{width:min(380px,85%);margin:32px auto}
-.credentials h2{font-size:30px;margin:16px 0}
-.credentials .el-button{width:100%;margin:10px 0 0}
-label{display:grid;gap:6px;margin:16px 0}
+.auth-login,.auth-login *{box-sizing:border-box}
+.auth-login{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;display:grid;grid-template-columns:55.55% auto;min-height:100vh;background:white;align-items:center}
+.ocean{align-self:stretch;display:flex;flex-direction:column;background:#061f36 url('../src/auth/wave.png?inline') center 65% / cover no-repeat;color:#fff;padding:5.5vh 3.5vw}
+.wordmark{display:flex;align-items:center;gap:12px;font:700 25px Arial}
+.wordmark span{border-left:1px solid #61829a;padding-left:17px;font:15px "Microsoft YaHei";letter-spacing:1px;color:#dfebf7}
+.auth-login h1{font-size:clamp(34px,3vw,49px);margin:6vh 0 5px;letter-spacing:2px}
+.subtitle{font:14px Arial;letter-spacing:3.5px;color:#9ad5ef}
+.features{margin-top:auto;display:flex;gap:12px;justify-content:space-between;font-size:14px;color:#c3d6e8;padding-top:230px}
+.features div{flex:1}
+.features div+div{border-left:1px solid #365573;padding-left:1.6vw}
+.features b{display:block;color:white;margin:6px 0;font-size:17px}
+.features .el-icon{color:#60d7e7}
+.login-form{width:min(380px,85%);margin:32px auto}
+.auth-login h2{font-size:30px;margin-top:22px}
+.auth-login p{margin:8px 0 27px;font-size:15px}
+.auth-login form .el-button{margin-top:8px;width:100%;height:46px;font-size:17px;font-weight:600;background:#2377d3}
+[role=alert]{color:#b9372f;margin:6px 0}
+
+.edit label{display:grid;gap:6px;margin:16px 0}
 p,small{color:var(--el-text-color-regular)}
 [role=alert]{color:var(--el-color-danger)}
 .ok{color:#287343}
@@ -163,5 +188,5 @@ p,small{color:var(--el-text-color-regular)}
 code{font-size:16px;overflow-wrap:anywhere}
 input{font:inherit;padding:5px;border:1px solid var(--el-border-color);border-radius:4px}
 .waiting{text-align:center;margin:20vh auto}
-@media(max-width:850px){.login{display:block}.ocean{padding:24px}.ocean h1{margin:16px 0}}
+@media(max-width:1160px){.features{display:grid;grid-template-columns:1fr 1fr}.features div+div{padding-left:0;border:0}}
 </style>
