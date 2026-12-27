@@ -148,7 +148,7 @@ export function useAccount(){
     })
   })
   onUnmounted(()=>{channel.close();window.removeEventListener('pageshow',restored)})
-  return {call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
+  return {call,mode,actor,selected,directory,clear,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
     action,basis,confirmedBy,effective,cover,rows,officers,verifying,needsPhone,approval,login,
     change,logout,select,save,lookup,reload:()=>run(refresh)}
 }

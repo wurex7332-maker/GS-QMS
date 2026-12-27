@@ -5,6 +5,7 @@ import {Search,Folder,OfficeBuilding} from '@element-plus/icons-vue'
 import {directory,idsOf,status,nameOf} from './model.js'
 import AccountEditor from './AccountEditor.vue'
 import DirectoryImport from './DirectoryImport.vue'
+const pendingStorage=window.localStorage
 const props=defineProps({db:Object,save:Function})
 const dept=ref(''),term=ref(''),role=ref(''),state=ref('')
 const groups=['',...new Set(directory.map(p=>p.dept))]
@@ -20,7 +21,7 @@ const editor=ref()
     <ElSelect v-model="role" placeholder="全部角色" clearable style="width:168px"><ElOption v-for="r in idsOf(db)" :key="r" :label="nameOf(db,r)" :value="r"/></ElSelect>
     <ElSelect v-model="state" placeholder="全部状态" clearable style="width:134px"><ElOption v-for="s in ['未开通','已启用','已停用','已过期']" :key="s" :value="s"/></ElSelect>
     <ElButton @click="term=role=state=dept=''">重置筛选</ElButton>
-    <DirectoryImport/>
+    <DirectoryImport :storage="pendingStorage"/>
     <span class="subtle">模拟账号目录</span>
   </div>
   <div class="auth-box split">

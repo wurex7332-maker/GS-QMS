@@ -8,9 +8,10 @@ import 'element-plus/theme-chalk/el-scrollbar.css'
 import 'element-plus/theme-chalk/el-tag.css'
 import {ref} from 'vue'
 import Workbench from './Workbench.vue'
+import People from './People.vue'
 import Permissions from './Permissions.vue'
 import { useAccount } from './account'
-const {call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
+const {directory,clear,call,mode,actor,selected,phone,password,repeat,filter,error,notice,busy,pending,ready,issued,labels,
   action,basis,confirmedBy,effective,cover,rows,officers,verifying,needsPhone,approval,login,
   change,logout,select,save,lookup,reload}=useAccount()
 const permissions=ref()
@@ -95,23 +96,8 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
         <ElButton :disabled="busy" @click="selected=undefined;phone='';error=''">取消</ElButton>
         <ElButton type="primary" native-type="submit" :loading="busy">确认{{labels[action]}}</ElButton>
       </form>
-      <template v-else>
-        <div class="bar"><h1>组织人员</h1><ElInput v-model="filter" clearable placeholder="姓名、组织或人员编号"/><ElButton :loading="busy" @click="reload">刷新</ElButton></div>
-        <ElTable :data="rows" max-height="65vh">
-          <ElTableColumn prop="org" label="来源组织"/><ElTableColumn prop="external" label="人员编号"/>
-          <ElTableColumn prop="name" label="姓名"/><ElTableColumn prop="masked" label="登录账号" min-width="125"/>
-          <ElTableColumn label="状态" width="100"><template #default="{row}">{{row.enabled?'已启用':row.account?'已停用':'未建号'}}</template></ElTableColumn>
-          <ElTableColumn label="账号管理" min-width="245">
-            <template #default="{row}">
-              <span v-if="row.person===actor.person">本人请由另一位管理员办理</span>
-              <template v-else>
-                <ElButton v-for="op in (row.account?[row.enabled?'disable':'enable','reset','changePhone']:['create'])"
-                  :key="op" size="small" :disabled="busy||pending||!!issued?.temporary" @click="select(row,op)">{{labels[op]}}</ElButton>
-              </template>
-            </template>
-          </ElTableColumn>
-        </ElTable>
-      </template>
+      <People v-else :rows="directory?.rows||[]" :actor="actor" :labels="labels" :call="call" :busy="busy||pending||!!issued?.temporary"
+        @reload="reload" @expired="clear" @select="select"/>
     </section>
   </Workbench>
 </template>
@@ -127,7 +113,7 @@ label{display:grid;gap:6px;margin:16px 0}
 p,small{color:var(--el-text-color-regular)}
 [role=alert]{color:var(--el-color-danger)}
 .ok{color:#287343}
-.directory{max-width:1200px;margin:24px auto}
+.directory{max-width:none;margin:16px 20px;padding:0;background:none}
 .edit{max-width:480px;margin:auto}
 .bar,.handoff{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
 .bar strong,.bar h1{margin-right:auto}

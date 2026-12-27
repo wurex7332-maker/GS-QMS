@@ -7,13 +7,13 @@ import { classification,record } from './audit.ts'
 import { lockRequest } from './operations.ts'
 import { classify,directoryApi as api,directoryError,identityKey,type Stored } from './directory.ts'
 
-type Actor={person:string,epoch:string}
+type Actor={person:string,epoch:string,account?:string}
 type Connections={db:Client,audit:Client,release:()=>void}
 export interface DirectoryAccess {
   identify:(req:FastifyRequest)=>Promise<Actor|null>|Actor|null
   acquire:()=>Promise<Connections>
   // Must read current authority inside this transaction. The prototype is never trusted.
-  authorize:(db:Client,actor:Actor,purpose:keyof typeof api,batchId:string|null)=>Promise<boolean>
+  authorize:(db:Client,actor:Actor,purpose:keyof typeof api,batchId:string|null,req:FastifyRequest)=>Promise<boolean>
 }
 
 const digest=(data:unknown)=>hash('sha256',JSON.stringify(data))
@@ -100,7 +100,7 @@ export function directoryHandler(access?:DirectoryAccess){
       await lockRequest(db,[actor.person,'directory_import',key])
     }
     const purpose=Object.keys(api).find(key=>api[key as keyof typeof api].path===path) as keyof typeof api|undefined
-    if(!access || !purpose || await access.authorize(db,actor,purpose,null)!==true) fail(403,'无目录管理权限')
+    if(!access || !purpose || await access.authorize(db,actor,purpose,null,req)!==true) fail(403,'无目录管理权限')
     if(Object.keys(req.query as object).length) fail(400,'不接受查询参数')
     if(path===api.list.path) return api.list.output.parse({
       person:actor.person,epoch:actor.epoch,people:await people(db)
@@ -111,18 +111,20 @@ export function directoryHandler(access?:DirectoryAccess){
       const previewId=randomUUID()
       for(const [key,value] of previews) if(value.expires<=Date.now()) previews.delete(key)
       if(previews.size>=1000) fail(503,'预览繁忙，请稍后再试')
-      previews.set(previewId,{digest:digest([actor.person,actor.epoch,rows,current]),expires:Date.now()+600000})
+      previews.set(previewId,{digest:digest([actor.person,actor.account,actor.epoch,rows,current]),expires:Date.now()+600000})
       return api.preview.output.parse({previewId,rows:classify(rows,current)})
     }
     const body=write?parse(api.confirm.input,req.body):undefined
     const ref=body??parse(api.lookup.input,req.body)
     if(ref.key.split('.')[0]!==actor.epoch) fail(409,'恢复代次已变更，请核对原记录')
+    // The trusted account scopes the durable receipt and cancellation independently of the browser.
+    if(actor.account)ref.key=actor.account+'.'+ref.key
     const saved=(await db.query(`select batch_id as "batchId",digest,added,relations,omitted
       from directory_import where actor=$1 and request_key=$2`,[actor.person,ref.key])).rows[0]
     const fingerprint=body?digest([body.previewId,body.rows,[...body.lines].sort((a,b)=>a-b)]):''
     if(saved){
       // Returning an earlier result requires current read access to that batch.
-      if(await access.authorize(db,actor,'lookup',saved.batchId)!==true) fail(403,'无回执查阅权限')
+      if(await access.authorize(db,actor,'lookup',saved.batchId,req)!==true) fail(403,'无回执查阅权限')
       const {digest:stored,...summary}=saved
       if(body && fingerprint!==stored) fail(409,'请求键已对应其他内容')
       return api.confirm.output.parse({state:'done',...summary})
@@ -142,11 +144,11 @@ export function directoryHandler(access?:DirectoryAccess){
     if(!body) return api.lookup.output.parse({state:'unknown'})
     // Serialize manual imports, including different keys and concurrent first inserts.
     await lockRequest(db,['directory_import','publish'])
-    if(await access.authorize(db,actor,'confirm',null)!==true) fail(403,'无目录管理权限')
+    if(await access.authorize(db,actor,'confirm',null,req)!==true) fail(403,'无目录管理权限')
     const current=await people(db)
     const proof=previews.get(body.previewId)
     if(!proof || proof.expires<=Date.now() ||
-      proof.digest!==digest([actor.person,actor.epoch,body.rows,current]))
+      proof.digest!==digest([actor.person,actor.account,actor.epoch,body.rows,current]))
       fail(409,'预览已过期或内容、目录有变化，请重新预览')
     return append(db,actor.person,req.id,body,current,fingerprint)
   }
@@ -156,7 +158,8 @@ export function directoryHandler(access?:DirectoryAccess){
     try {
       const source=await access?.identify(req)
       if(!source || !access) fail(403,'未接入授权目录，请使用隔离联调环境')
-      const actor={person:z.uuid().parse(source.person).toLowerCase(),epoch:z.uuid().parse(source.epoch).toLowerCase()}
+      const actor={person:z.uuid().parse(source.person).toLowerCase(),epoch:z.uuid().parse(source.epoch).toLowerCase(),
+        account:z.uuid().optional().parse(source.account)}
       const id={person:actor.person,requestId:req.id}
       clients=await access.acquire()
       const {db,audit}=clients
@@ -165,7 +168,16 @@ export function directoryHandler(access?:DirectoryAccess){
       await record(audit,id,mode,'started')
       let data
       try {
-        data=await transaction(db,()=>execute(db,actor,req))
+        data=await transaction(db,async()=>{
+          const result=await execute(db,actor,req)
+          if(actor.account){
+            const purpose=Object.keys(api).find(k=>api[k as keyof typeof api].path===req.routeOptions.url) as keyof typeof api
+            if(!await access.authorize(db,actor,purpose,null,req))fail(403,'目录管理资格已失效')
+            await db.query('insert into auth_commit(request_id,actor,operator_account,operation) values($1,$2,$3,$4)',
+              [req.id,actor.person,actor.account,'directory.'+purpose])
+          }
+          return result
+        })
       }catch(err){
         await record(audit,id,mode,classification(err))
         throw err

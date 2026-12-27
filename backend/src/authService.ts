@@ -13,6 +13,8 @@ import { issue,management,roster } from './accountStore.ts'
 import { canLogin,matches,protect } from './accountPolicy.ts'
 import { transaction } from './data.ts'
 import { lockRequest } from './operations.ts'
+import {context} from './authRoutes.ts'
+import type {DirectoryAccess} from './directoryService.ts'
 
 const digest=(token?:string)=>hash('sha256',token??'')
 const uuid=(value:unknown)=>z.uuid().safeParse(value).data??null
@@ -61,6 +63,38 @@ function metadata(input:unknown):Attempt{
   }
   const {person,account,basis,cover}=parsed.data
   return {person:uuid(person),account:uuid(account),confirmedBy:parsed.data.confirmedBy,reason:[basis,cover].filter(Boolean).join('/')}
+}
+export function directoryAccess(pool:Pool,audit:Pool,epoch:string):DirectoryAccess{
+  return {
+    async identify(req){
+      const ctx=context(req)
+      if(!ctx.cookie)return null
+      const actor=(await pool.query<Session>(sessionSql,[digest(ctx.cookie),epoch])).rows[0]
+      return actor?{person:actor.person,account:actor.account,epoch}:null
+    },
+    async acquire(){
+      const db=await pool.connect()
+      try{
+        const writer=await audit.connect()
+        return {db,audit:writer,release(){writer.release();db.release()}}
+      }catch(e){db.release();throw e}
+    },
+    async authorize(db,actor,_purpose,_batch,req){
+      const ctx=context(req)
+      if(!ctx.cookie||req.headers['x-qms-client']!=='web'||
+        (req.method==='POST'&&(req.headers.origin!=='https://'+req.headers.host||
+          !req.headers['content-type']?.startsWith('application/json'))))return false
+      await lockRequest(db,['auth','administration'])
+      await lockRequest(db,['auth_session',digest(ctx.cookie)])
+      try{
+        const who=await current(db,ctx,epoch,'accounts')
+        return !!who.duty&&who.account===actor.account&&who.person===actor.person
+      }catch(e){
+        if((e as {authStatus?:number}).authStatus)return false
+        throw e
+      }
+    }
+  }
 }
 export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthProvider{
   const attempts=new Map<string,{n:number,end:number}>()

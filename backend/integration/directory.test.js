@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import {setup} from './access.js'
+import {signIn} from './workbenchSession.js'
+import {chromium} from '../../frontend/node_modules/playwright/test.mjs'
 import { isolatedDirectory,connectBrowser } from './directorySession.js'
 import { service } from '../dist/service.js'
 import { withApp } from '../../frontend/integration/app.js'
@@ -9,6 +12,59 @@ import * as XLSX from '../../frontend/node_modules/@e965/xlsx/xlsx.mjs'
 const entry=(external,name,path='品质部/来料检验组')=>({org:'ORG-DEMO',external,name,path})
 const first=[entry('0001','员工甲'),entry('0002','员工乙','工程部/项目组')]
 const next=[entry('0003','员工丙'),first[0],entry('0004','员工丁','品质部//检验组')]
+
+test('AUTH-01 正式管理员会话导入、取消、重导和回执隔离',async t=>{
+  const {origin,app,primary,pw,admin,peer,session,post,query,cleanups}=await setup(t)
+  const call=(actor,path='persons',body,from=origin)=>app.inject({url:'/api/v1/directory/'+path,
+    method:body?'POST':'GET',payload:body,headers:{host:new URL(origin).host,origin:from,'x-qms-client':'web',...actor}})
+  assert.equal((await call(session)).statusCode,403)
+  assert.equal((await call(peer)).statusCode,200)
+  assert.equal((await call({...admin,'x-qms-csrf':''})).statusCode,403)
+  assert.equal((await call(admin,'imports/preview',{rows:first},'https://other.invalid')).statusCode,403)
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  cleanups.unshift(()=>browser.close())
+  const p=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1440,height:768}})
+  await signIn(p,origin,primary,pw,'测试0')
+  const click=name=>p.getByRole('button',{name,exact:true}).click()
+  await click('账号管理')
+  const dialog=p.getByRole('dialog',{name:'导入人员名单'})
+  const upload=async list=>{
+    await expect(dialog.getByRole('button',{name:'选择 Excel 名单'})).toBeEnabled()
+    await dialog.locator('input[type=file]').setInputFiles(workbook(list))
+    await expect(dialog).toContainText('拟新增')
+  }
+  const count=async()=>Number((await query("select count(*) from directory_person where org='ORG-DEMO'")).rows[0].count)
+  const submit=()=>dialog.getByRole('button',{name:'确认保存'}).click()
+  await click('导入名单')
+  await upload(first)
+  await submit()
+  await expect(dialog).toContainText('已新增 2 人')
+  await upload(next)
+  await expect(dialog).toContainText('部门路径缺级')
+  await expect(dialog).toContainText('重复 1')
+  await click('取消')
+  await expect(dialog).toBeHidden()
+  assert.equal(await count(),2)
+  await click('导入名单')
+  await upload(next)
+  const request=p.waitForRequest(r=>r.url().endsWith('/imports/confirm'))
+  await submit()
+  await expect(dialog).toContainText('已新增 1 人')
+  const ref={key:(await request).postDataJSON().key,operation:'directory_import'}
+  assert.equal((await call(admin,'imports/lookup',ref)).json().state,'done')
+  assert.equal((await call(peer,'imports/lookup',ref)).json().state,'unknown')
+  await upload(next)
+  await expect(dialog).toContainText('拟新增 0')
+  await click('取消')
+  await expect(dialog).toBeHidden()
+  assert.equal(await count(),3)
+  await expect(p.getByRole('row').filter({hasText:'员工丙'})).toContainText('未建号')
+  await expect(p.getByRole('row').filter({hasText:'员工丙'})).toContainText('未授权')
+  await expect(p.locator('.people-view aside')).toContainText('来料检验组')
+  if(process.env.AUTH_CAPTURE)await p.screenshot({path:'tmp/people.png',animations:'disabled'})
+  await post('logout',{},admin)
+  assert.equal((await call(admin,'imports/lookup',ref)).statusCode,403)
+})
 
 async function fixture(t){
   const {db,actor,directory}=await isolatedDirectory(t)

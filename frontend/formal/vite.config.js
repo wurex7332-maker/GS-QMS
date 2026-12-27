@@ -13,7 +13,8 @@ export default defineConfig({
           if(path.includes('/node_modules/') || path.includes('/frontend/formal/') ||
              path.endsWith('/backend/src/contract.ts') || path.endsWith('/backend/src/authContract.ts') || path.endsWith('/backend/src/permission.ts') || path.endsWith('/backend/src/fileContract.ts') || path.endsWith('/backend/src/snapshotContract.ts') || path.startsWith('\0')) continue
           const component=path.split('?')[0]
-          if(path.endsWith('/frontend/public/gs.svg?inline')||component.endsWith('/frontend/src/AppFrameLayout.vue')||
+          if(component.endsWith('/frontend/src/auth/DirectoryImport.vue')||component.endsWith('/frontend/src/auth/directoryFile.ts')||
+             path.endsWith('/frontend/public/gs.svg?inline')||component.endsWith('/frontend/src/AppFrameLayout.vue')||
              component.endsWith('/frontend/src/quality/IqcNavigation.vue')) continue
           this.error('正式入口不允许引入 '+path)
         }
