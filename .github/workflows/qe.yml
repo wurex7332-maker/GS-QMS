@@ -1,7 +1,7 @@
 name: QE
 on:
   pull_request:
-    branches: [main, codex/qe-r9-s03-t23, codex/auth-01-repair, codex/auth-02-repair]
+    branches: [main, codex/qe-r9-s03-t23, codex/auth-01-repair, codex/auth-02-repair, codex/auth-03-scope]
   push:
     branches: [codex/qe-r9-s03-t23, codex/qe-r9-s04-t14]
 
