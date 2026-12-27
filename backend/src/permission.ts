@@ -18,12 +18,13 @@ const member=z.strictObject({person:id,account:id,binding:id,limit:z.array(scope
 export const role=z.strictObject({id,name:z.string().trim().min(1).max(32),version:z.int().min(0),
   profile:options(profiles),features:z.array(feature).max(9),members:z.array(member).max(500)})
 export type Role=z.infer<typeof role>
-export type Grant=Pick<Role,'profile'|'features'> & {limit:string[]}
+export type Grant=Pick<Role,'profile'|'features'> & {limit:string[],defaults?:string[]}
 const field=z.string().max(1024).optional()
 export const fields=z.strictObject({progress:field,decision:field,result:field,defect:field,picture:field,
   measure:field,opinion:field,performance:field})
 export const facts=z.strictObject({area,formal:z.boolean(),keys:z.array(scope),fields,
-  relations:z.record(id,z.partialRecord(options(profiles),z.array(z.string()))),signed:z.array(id).optional()})
+  relations:z.record(id,z.partialRecord(options(profiles),z.array(z.string()))),signed:z.array(id).optional(),
+  names:z.record(scope,z.string().trim().min(1).max(120)).optional()})
 export type Facts=z.infer<typeof facts>
 export const visible=z.strictObject({id,version:z.int().positive(),area,fields})
 export const objectRequest=z.strictObject({id,op})
@@ -38,11 +39,29 @@ export const deskOutput=z.strictObject({
     limit:z.array(scope),until:z.iso.datetime().nullable()})),
   tasks:z.array(z.strictObject({id,area,op,progress:z.string().optional()}))
 })
+// Additive endpoints keep the existing role/receipt wire format stable.
+export const configuredRole=role.extend({defaults:z.array(scope).max(50).optional()})
+export type ConfiguredRole=z.infer<typeof configuredRole>
+// Legacy templates have no defaults field. A reviewed role explicitly stores even an empty default.
+export function needsReview(defaults:string[]|undefined,limit:string[]){
+  return defaults===undefined&&new Set(limit.map(key=>key.split(':')[0])).size>1
+}
+const names=z.array(z.strictObject({key:scope,label:z.string()}))
+const explanation=z.strictObject({name:z.string(),profile:options(profiles),area,
+  until:z.iso.datetime().nullable(),range:z.string(),ops:z.array(op),reasons:z.array(z.string()),count:z.int()})
+const person=z.strictObject({person:id,account:id,binding:id,name:z.string(),org:z.string(),external:z.string(),masked:z.string()})
+const managers=z.array(z.strictObject({person:id,name:z.string()}))
 export const permissionApi={
+  roleOptions:{method:'POST',input:z.strictObject({}),output:z.strictObject({names,
+    people:z.array(person.extend({paths:z.array(z.string())})),managers,
+    roles:z.array(configuredRole),history:z.array(record.extend({before:configuredRole.nullable(),after:configuredRole}))})},
+  previewAccess:{method:'POST',input:z.strictObject({account:id,person:id,role:configuredRole.optional()}),
+    output:z.strictObject({items:z.array(explanation),reasons:z.array(z.string())})},
+  myAccess:{method:'POST',input:z.strictObject({}),output:z.strictObject({items:z.array(explanation),masked:z.string(),paths:z.array(z.string())})},
+  configureRole:{method:'POST',input:save.extend({role:configuredRole,reviewed:z.boolean()}),output:roleResult},
   workbench:{method:'POST',input:z.strictObject({}),output:deskOutput},
   roles:{method:'POST',input:z.strictObject({}),output:z.strictObject({roles:z.array(role),
-    people:z.array(z.strictObject({person:id,account:id,binding:id,name:z.string(),org:z.string(),external:z.string(),masked:z.string()})),
-    managers:z.array(z.strictObject({person:id,name:z.string()})),history:z.array(record)})},
+    people:z.array(person),managers,history:z.array(record)})},
   saveRole:{method:'POST',input:save,output:roleResult},
   roleReceipt:{method:'POST',input:save.pick({key:true}).extend({cancel:z.boolean()}),
     output:z.union([roleResult,z.strictObject({state:z.enum(['unknown','void'])})])},
@@ -55,10 +74,23 @@ export type Change=z.infer<typeof save>
 // Record-specific eligibility remains mandatory even when the area has no records yet.
 export function supports(profile:Role['profile'],area:Area,op:Op){
   if(profile==='pe'&&area!=='improvement') return false
-  if(op==='close') return profile==='qe'
-  if(op==='inspect') return profile==='iqc'||profile==='leader'
-  if(op==='measure') return !['plan','warehouse'].includes(profile)
-  return true
+  switch(op){
+    case 'view':return area!=='improvement'||profile==='pe'
+    case 'close':return area==='verify'&&profile==='qe'
+    case 'inspect':return (area==='ledger'||area==='reports')&&['iqc','leader'].includes(profile)
+    case 'measure':return area==='reports'&&['purchase','production'].includes(profile)
+    case 'download':case 'upload':return area==='reports'&&!['plan','warehouse'].includes(profile)
+    case 'print':case 'export':return area==='reports'||(area==='issues'&&['qe','supervisor'].includes(profile))
+    case 'sign':return area==='reports'&&['engineering','qe','iqc','leader'].includes(profile)
+    case 'add':case 'edit':return area==='improvement'&&profile==='pe'||area==='issues'&&profile==='qe'||
+      area==='projects'&&['qe','supervisor'].includes(profile)||area==='purchase'&&profile===(op==='add'?'purchase':'manager')
+  }
+}
+
+// Project assignment uses the issue ledger. Its prerequisite must come from this role.
+export function applicable(g:Pick<Grant,'profile'|'features'>,area:Area,op:Op){
+  return supports(g.profile,area,op)&&(area!=='projects'||op!=='edit'||
+    g.features.some(f=>f.area==='issues'&&f.ops.includes('view')))
 }
 
 // 仅核对本角色明确限定的维度。未限定供应商时，不影响按项目和职责查阅。
@@ -76,13 +108,13 @@ function matchesScope(limit:string[],keys:string[]){
 export function project(person:string,grants:Grant[],f:Facts,operation:Op){
   const out:z.infer<typeof fields>={}
   let allowed=false
-  for(const {profile,features,limit} of grants){
+  for(const {profile,features,limit,defaults=[]} of grants){
     // A duty in one post never supplies responsibility or action eligibility in another.
-    if(!supports(profile,f.area,operation)) continue
+    if(!applicable({profile,features},f.area,operation)) continue
     const rel=f.relations[person]?.[profile]??[]
     const feature=features.find(x=>x.area===f.area)
     if(!feature?.ops.includes('view') || !feature.ops.includes(operation)) continue
-    if(!matchesScope(limit,f.keys)) continue
+    if(!matchesScope(defaults,f.keys)||!matchesScope(limit,f.keys)) continue
     const technical=profile==='engineering'||profile==='design'
     const outside=technical||['purchase','production','plan','warehouse'].includes(profile)
     const manager=profile==='manager'

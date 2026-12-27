@@ -76,7 +76,9 @@ test('AUTH-05 version lock, immutable original, denied retry and concurrent clea
   assert.notEqual(next.file,one.file)
   assert.equal((await get(one.file)).data,data)
   const denied=await add(user,'10000000008')
-  await save({...sample(await member(user,'0008'),['view','download']),profile:'plan'})
+  const unsupported={...sample(await member(user,'0008'),['view','download']),profile:'plan'}
+  await save(unsupported,admin,400)
+  await save({...unsupported,features:[{area:'reports',ops:['view']}]})
   const restricted=await post('record',{id,op:'view'},denied.session)
   assert.equal(restricted.fields.defect,undefined)
   await get(one.file,denied.session,403)

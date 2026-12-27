@@ -1,4 +1,5 @@
 <script setup>
+import {condition as roleCondition} from './roleScope.js'
 import {computed,onMounted,onUnmounted,ref,shallowRef} from 'vue'
 import {ElButton,ElTag,ElDrawer,ElTable,ElTableColumn,ElEmpty} from 'element-plus'
 import 'element-plus/theme-chalk/el-drawer.css'
@@ -6,11 +7,19 @@ import 'element-plus/theme-chalk/el-overlay.css'
 import 'element-plus/theme-chalk/el-empty.css'
 import 'element-plus/theme-chalk/el-icon.css'
 import {HomeFilled,Tickets,FolderOpened,DataAnalysis,Document} from '@element-plus/icons-vue'
+import {Setting,User,Key,Clock,SwitchButton} from '@element-plus/icons-vue'
 import Layout from '../src/AppFrameLayout.vue'
 import logo from '../public/gs.svg?inline'
 import {areas,operations,profiles} from '../../backend/src/permission'
-const props=defineProps(['actor','call','busy','error','locked','canLeave'])
-const emit=defineEmits(['logout'])
+const props=defineProps(['actor','call','busy','error','locked','canLeave','adminMode'])
+const emit=defineEmits(['logout','adminTab'])
+const adminPages=[{id:'accounts',title:'组织人员',icon:User},{id:'roles',title:'角色管理',icon:Key},{id:'history',title:'授权记录',icon:Clock}]
+async function navigate(id){
+  if(!props.actor.duty||!adminPages.some(p=>p.id===id))return load(id)
+  if(props.busy||props.locked||loading.value)return
+  if(view.value!=='admin')await load('admin')
+  if(view.value==='admin')emit('adminTab',id)
+}
 async function exit(){if(await props.canLeave())emit('logout')}
 const data=shallowRef(),rows=shallowRef([]),view=ref('home'),show=ref(false),loading=ref(false),problem=ref('')
 const labels={progress:'检验进度',result:'结论',decision:'处置结果',defect:'不良描述',picture:'图片',measure:'实测数据',opinion:'签核意见',performance:'绩效'}
@@ -22,24 +31,19 @@ const groups=[
 ]
 const menu=computed(()=>{
   const result=[{id:'home',direct:'home',label:'工作台',icon:HomeFilled,sections:[{pages:[{id:'home'}]}]}]
+  if(props.actor.duty)result.push({id:'manage',label:'管理',title:'用户与权限',icon:Setting,sections:[{pages:adminPages}]})
   for(const [id,label,title,icon,items] of groups){
     const pages=items.filter(k=>data.value?.menu.includes(k)).map(k=>({id:k,title:areas[k],icon:Document}))
     if(pages.length)result.push({id,label,title,icon,sections:[{pages}]})
   }
   return result
 })
-function scopeText(r){
-  const scope=r.limit.join('、')||(r.profile==='manager'?'全公司品质记录':'本人职责范围')
-  const measurements=['purchase','production'].includes(r.profile)&&r.ops.includes('measure')?' · 含获准实测数据':''
-  return scope+measurements
-}
+const effective=shallowRef([])
 function operationsText(r){
-  return r.ops.filter(k=>!['view','measure'].includes(k)).map(k=>operations[k]).join('、')||'仅查看'
+  return r.ops.filter(k=>k!=='view').map(k=>operations[k]).join('、')||(r.count?'仅查看':'暂无')
 }
 function condition(r){
-  const role={manager:'按限定范围，办理另核资格',leader:'所辖班组及本人负责事项',supervisor:'所辖团队与项目',
-    pe:'本人在用措施',iqc:'本人职责，跨岗关联只读',qe:'项目职责，跨岗关联只读'}
-  return (role[r.profile]||'按本人职责及部门允许字段')+(r.until?' · 截至 '+new Date(r.until).toLocaleString():'')
+  return [roleCondition(r.profile),...r.reasons,r.until?'截至 '+new Date(r.until).toLocaleString():'长期有效'].join(' · ')
 }
 const snapshot=shallowRef(),detail=shallowRef(),showDetail=ref(false)
 let serial=0,timer
@@ -68,7 +72,9 @@ async function load(next=view.value,open=false,keepPage=0){
   rows.value=[];data.value=detail.value=snapshot.value=undefined;show.value=showDetail.value=false
   try{
     const d=await props.call('workbench')
+    const rights=open?await props.call('myAccess'):null
     if(n!==serial)return
+    effective.value=rights?.items||[]
     if(!(next==='admin'&&props.actor.duty)&&next!=='home'&&!d.menu.includes(next)) next='home'
     const result=next==='home'||next==='admin'?null:
       previous && next===previous.filter.area && (open||keepPage)
@@ -87,12 +93,21 @@ onMounted(()=>{load();window.addEventListener('focus',focused)})
 onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus',focused)})
 </script>
 <template>
-  <Layout label="工作台导航" :logo="logo" :view="view" :menus="menu" @select="id=>load(id)">
-    <header class="desk-bar">
+  <Layout label="工作台导航" :logo="logo" :view="view==='admin'?adminMode:view" :menus="menu" @select="navigate">
+    <div v-if="view==='admin' && actor.duty" class="auth-shell permission-host">
+      <div class="auth-head">
+        <h1>用户与权限</h1>
+        <span class="auth-avatar">{{actor.name[0]}}</span><b>{{actor.name}}</b>
+        <span>{{actor.duty==='primary'?'主管理员':'备用管理员'}}</span>
+        <ElButton :disabled="locked||busy" @click="load('home')">返回工作台</ElButton>
+        <ElButton :disabled="busy" text :icon="SwitchButton" @click="exit">退出登录</ElButton>
+      </div>
+    </div>
+    <header v-else class="desk-bar">
       <strong>GS 品质管理系统</strong>
       <span>{{actor.name}}　{{actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':''}}</span>
-      <ElButton v-if="actor.duty" :disabled="locked||busy" @click="view==='admin'?load('home'):load('admin')">{{view==='admin'?'返回工作台':'账号管理'}}</ElButton>
-      <ElButton v-if="view!=='admin'" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
+      <ElButton v-if="actor.duty" :disabled="locked||busy" @click="navigate('accounts')">账号管理</ElButton>
+      <ElButton :disabled="loading" @click="load(view,true)">我的权限</ElButton>
       <ElButton :disabled="busy" @click="exit">退出登录</ElButton>
     </header>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
@@ -145,12 +160,12 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
     </ElDrawer>
     <ElDrawer v-model="show" title="我的权限" size="min(900px,94vw)" destroy-on-close>
       <h2>{{actor.name}}　<ElTag>仅查看</ElTag></h2>
-      <ElTable :data="data?.rights||[]" border empty-text="当前没有生效的业务权限">
+      <ElTable :data="effective" border empty-text="当前没有生效的业务权限">
         <ElTableColumn label="业务 / 项目" min-width="130"><template #default="{row}">{{areas[row.area]}}</template></ElTableColumn>
-        <ElTableColumn label="可查看" min-width="150"><template #default="{row}">{{scopeText(row)}}</template></ElTableColumn>
+        <ElTableColumn label="可查看" min-width="150"><template #default="{row}">{{row.range}} · 可查 {{row.count}} 条</template></ElTableColumn>
         <ElTableColumn label="可操作" min-width="115"><template #default="{row}">{{operationsText(row)}}</template></ElTableColumn>
         <ElTableColumn label="操作条件" min-width="185"><template #default="{row}">{{condition(row)}}</template></ElTableColumn>
-        <ElTableColumn label="权限来源" min-width="145"><template #default="{row}">{{row.source}} · {{profiles[row.profile]}}</template></ElTableColumn>
+        <ElTableColumn label="权限来源" min-width="145"><template #default="{row}">{{row.name}} · {{profiles[row.profile]}}</template></ElTableColumn>
       </ElTable>
       <template #footer>查阅权限不包含修改、签核、结案或放行资格。<ElButton @click="show=false">关闭</ElButton></template>
     </ElDrawer>

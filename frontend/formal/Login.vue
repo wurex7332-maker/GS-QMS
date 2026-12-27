@@ -7,6 +7,7 @@ import 'element-plus/theme-chalk/el-popper.css'
 import 'element-plus/theme-chalk/el-scrollbar.css'
 import 'element-plus/theme-chalk/el-tag.css'
 import {ref} from 'vue'
+import {User,Key,Clock} from '@element-plus/icons-vue'
 import Workbench from './Workbench.vue'
 import Permissions from './Permissions.vue'
 import { useAccount } from './account'
@@ -48,8 +49,8 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       <p v-else>忘记密码或更换手机号，请联系系统管理员核实办理。</p>
     </form>
   </div>
-  <Workbench v-else :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :locked="!!(selected||issued?.temporary)" :error="error" @logout="logout">
-    <section :class="{directory:actor.duty}">
+  <Workbench v-else :actor="actor" :call="call" :busy="busy" :can-leave="canLeave" :admin-mode="mode" @admin-tab="switchTab" :locked="!!(selected||issued?.temporary||pending)" :error="error" @logout="logout">
+    <section :class="mode==='accounts'?'directory':'auth-shell auth-body role-page'">
       <p v-if="error" role="alert">{{error}}</p>
       <p v-if="notice" class="ok">{{notice}}</p>
       <div v-if="issued?.temporary" class="handoff">
@@ -59,9 +60,9 @@ const coverNames={absent:'主管理员缺席',unreachable:'紧急失联',risk:'�
       </div>
       <div v-if="pending" class="bar">保存结果待核对<ElButton :loading="busy" @click="lookup()">查询保存结果</ElButton>
         <ElButton :disabled="busy" @click="lookup(true)">作废未提交请求</ElButton></div>
-      <div class="bar" v-if="actor.duty&&!selected&&!pending&&!issued?.temporary">
+      <div class="auth-tabs" v-if="actor.duty&&!selected&&!pending&&!issued?.temporary">
         <ElButton v-for="(label,k) in {accounts:'组织人员',roles:'角色管理',history:'授权记录'}" :key="k"
-          :disabled="busy" :type="mode===k?'primary':'default'" @click="switchTab(k)">{{label}}</ElButton>
+          :disabled="busy" text :icon="({accounts:User,roles:Key,history:Clock})[k]" :class="{active:mode===k}" @click="switchTab(k)">{{label}}</ElButton>
       </div>
       <Permissions ref="permissions" v-if="actor.duty && mode!=='accounts'" :key="mode" :actor="actor" :call="call" :mode="mode"/>
       <form v-else-if="selected && !pending" @submit.prevent="save" class="edit">
