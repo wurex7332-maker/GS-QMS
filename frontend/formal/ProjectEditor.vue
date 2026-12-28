@@ -5,6 +5,7 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
 import {Plus,ArrowDown,Right} from '@element-plus/icons-vue'
 import {ElDialog} from '../src/iqcDialog'
 import {qeApi} from '../../backend/src/qeContract'
+import ProjectModels from './ProjectModels.vue'
 import ProjectRecord from './ProjectRecord.vue'
 import ProjectHistory from './ProjectHistory.vue'
 import {memberName} from './projectChanges'
@@ -44,7 +45,7 @@ const inactive=computed(()=>!optionsFailed.value&&!busy.value&&form.value&&!read
 const p=computed(()=>record.value?.project)
 const readOnly=computed(()=>!!record.value&&!record.value.edit)
 const first=computed(()=>p.value?p.value.current+1:0)
-const trial=computed(()=>nextTrial(form.value.phases,first.value))
+const modelBox=ref()
 const title=computed(()=>({create:'建立项目',advance:'进入下一阶段',history:'变更记录',edit:readOnly.value?'查看项目':'项目设置'})[mode.value])
 const dirty=()=>form.value&&JSON.stringify(form.value)!==initial.value
 function guard(e){if(opened.value&&(dirty()||busy.value))e.preventDefault()}
@@ -89,7 +90,7 @@ async function open(row,action){
     form.value={
       name:source?.name??'',spec:source?.spec??'',group:source?.group??'',engineer:source?.engineer??'',
       lead:source?.lead??(props.info.self?props.actor.person:''),assist:[...(source?.assist??[])],
-      models:source?.models.map(({id,name})=>({id,name}))??[],modelText:'',
+      models:source?.models.map(({id,name})=>({id,name}))??[],modelText:'',editIndex:null,
       catText:(source?.categories??['组装','可靠性测试','客户反馈','结构检查']).join('，'),
       phases:source?.phases.map(s=>({...s}))??['FOT','TR','SS','量产'].map(name=>({name,target:null}))
     }
@@ -152,10 +153,18 @@ function reconcile(info){
 }
 defineExpose({opened,open,reconcile,busy})
 
-function insert(index,name=''){
-  if(index<first.value)return
-  form.value.phases.splice(index,0,{name,target:null,uid:crypto.randomUUID()})
+function insert(){
+  const phases=form.value.phases
+  const blank=phases.findIndex(s=>!s.name.trim())
+  if(blank>=0)return focus('phase-'+blank)
+  const index=nextTrial(phases,first.value)?.index??phases.length
+  phases.splice(index,0,{name:'',target:null,uid:crypto.randomUUID()})
   focus('phase-'+index)
+}
+function suggestTrial(step,term,show){
+  const candidate=nextTrial(form.value.phases.filter(s=>s!==step),first.value)
+  const matches=candidate&&candidate.name.toLowerCase().startsWith(term.trim().toLowerCase())
+  show(matches?[{value:candidate.name}]:[])
 }
 function move(n,to){
   const phases=form.value.phases
@@ -181,24 +190,22 @@ async function focus(field){
 }
 function warn(field,reason){message.value=reason;focus(field)}
 function prepare(){
-  const {modelText,models:existing,catText,phases,...base}=form.value
+  if(!modelBox.value?.finish())return
+  const {name,spec,group,engineer,lead,assist,models,catText,phases}=form.value
   for(const [key,label] of Object.entries({name:'项目名称',spec:'规格',group:'项目组',lead:'主负责 QE',catText:'问题类别'})){
     if(!form.value[key]?.trim())return warn(key,'请填写'+label)
   }
-  if(base.assist.includes(base.lead))return warn('assist','主负责不能同时担任协助 QE')
+  if(assist.includes(lead))return warn('assist','主负责不能同时担任协助 QE')
   const seen=new Set()
   for(const [i,s] of phases.entries()){
     const name=s.name.trim()
     if(!name||seen.has(name))return warn('phase-'+i,'第 '+(i+1)+' 个阶段名称为空或重复')
     seen.add(name)
   }
-  const names=split(modelText)
-  if(!names.length&&!existing.length||existing.some(m=>!m.name.trim()))return warn('modelText','请填写适用型号')
+  if(!models.length)return warn('modelText','请填写适用型号')
   const categories=split(catText)
   if(!categories.length||new Set(categories).size!==categories.length)return warn('catText','请检查问题类别，不能为空或重复')
-  // Existing entries keep their own ID even if two labels are identical.
-  const models=[...existing,...names.map(name=>({name}))]
-  return {...base,engineer:base.engineer.trim(),models,categories,
+  return {name,spec,group,engineer:engineer.trim(),lead,assist,models,categories,
     phases:phases.map(({id,name,target})=>({id,name,target:target||null}))}
 }
 function success(result){
@@ -365,24 +372,21 @@ async function loadHistory(){
 
         </div>
         <ElAlert v-else-if="transferNote" class="qwide qe-feedback" type="warning" show-icon :closable="false" :title="transferNote"/>
-        <ElFormItem data-field="modelText" class="qwide" label="适用型号（多个用逗号分隔）" required><div class="qe-models">
-          <div v-for="(model,i) in form.models" :key="model.id" class="qflex">
-            <ElInput v-model="model.name" :aria-label="'适用型号 '+(i+1)"/>
-            <ElButton v-if="!readOnly" size="small" plain type="danger" @click="removeModel(i)">移除型号</ElButton>
-          </div>
-          <ElInput v-if="!readOnly" v-model="form.modelText" :placeholder="record?'新增型号，多个用逗号分隔':'例如 RX-100，RX-200'"/>
-        </div></ElFormItem>
+        <ElFormItem data-field="modelText" class="qwide" label="适用型号" required>
+          <template #label>适用型号　<small>回车或逗号添加，点击已有型号可改名</small></template>
+          <ProjectModels ref="modelBox" :draft="form" :disabled="busy||pending||optionsFailed||rechecking"
+            @remove="removeModel" @invalid="text=>warn('modelText',text)"/>
+        </ElFormItem>
         <div class="qwide qplan">
           <div class="qflex"><b>项目阶段与时间目标</b><small>已开始阶段保留名称和顺序</small>
-            <template v-if="!readOnly">
-              <ElButton v-if="trial" class="qright" type="primary" link :icon="Plus" @click="insert(trial.index,trial.name)">增加试产 {{trial.name}}</ElButton>
-              <ElButton :class="{qright:!trial}" type="primary" link :icon="Plus" @click="insert(form.phases.length)">增加阶段</ElButton>
-            </template>
+            <ElButton class="qright" type="primary" link :icon="Plus" @click="insert">增加阶段</ElButton>
           </div>
           <div class="qphase qphase-label"><span>顺序</span><span>阶段名称</span><span>目标完成日期</span><span>实际结束日期</span><span>操作</span></div>
           <div v-for="(s,n) in form.phases" :key="s.id||s.uid||n" class="qphase" :class="{current:p?.current===n}" :data-field="'phase-'+n">
             <span>{{n+1}}</span>
-            <ElInput v-model="s.name" :disabled="n<first||readOnly||busy||pending||optionsFailed" :aria-label="'阶段名称 '+(n+1)" size="small" placeholder="输入阶段名称"/>
+            <ElAutocomplete v-if="s.uid" v-model="s.name" :fetch-suggestions="(term,show)=>suggestTrial(s,term,show)"
+              :debounce="0" :aria-label="'阶段名称 '+(n+1)" size="small" placeholder="选择或输入阶段名称" :suffix-icon="ArrowDown"/>
+            <ElInput v-else v-model="s.name" :disabled="n<first||readOnly||busy||pending||optionsFailed" :aria-label="'阶段名称 '+(n+1)" size="small" placeholder="输入阶段名称"/>
             <ElDatePicker v-model="s.target" type="date" size="small" value-format="YYYY-MM-DD" :aria-label="s.name+' 目标完成日期'" placeholder="选择目标日期"/>
             <span>{{s.end||'—'}}</span>
             <div v-if="n>=first&&!readOnly" class="qphase-tools">
@@ -429,7 +433,6 @@ async function loadHistory(){
 </template>
 <style>
 .qe-check-hidden{visibility:hidden!important;pointer-events:none!important}
-.qe-formal .qe-models{display:grid;width:100%;gap:5px;grid-template-columns:repeat(auto-fit,minmax(225px,1fr))}
 .qe-formal .qphase{grid-template-columns:38px 1fr 155px 102px 147px}
 .qe-formal .qphase-tools{gap:4px}
 .qe-formal .qphase-tools .el-button{padding:0 7px}
@@ -442,7 +445,6 @@ async function loadHistory(){
 .qe-formal .qe-title>*{pointer-events:auto}
 .qe-formal .qe-title h2{margin:0;font-size:18px}
 .qe-formal .qflex{flex-wrap:wrap;gap:9px}
-.qe-formal .qe-models .qflex{flex-wrap:nowrap}
 .qe-formal .qe-footer{width:100%;max-height:30vh;overflow:auto}
 .qe-formal .el-form-item{min-width:0;margin-bottom:10px}
 .qe-formal .el-form-item__label{font-size:13px;line-height:18px;margin-bottom:5px}

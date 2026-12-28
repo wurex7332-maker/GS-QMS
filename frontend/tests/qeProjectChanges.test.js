@@ -32,6 +32,27 @@ test('QE-01 推进阶段同时显示实际结束日，新增试产轮次不误�
   const diff=projectChanges(one,{snapshot:next,members})
   assert.ok(diff.some(c=>c.field==='当前阶段'&&c.after==='TR'))
   assert.ok(diff.some(c=>c.field.includes('实际结束')&&c.after==='2026-12-28'))
-  assert.ok(diff.some(c=>c.field.includes('新增')&&c.after==='TR3'))
+  assert.ok(diff.some(c=>c.type==='新增'&&c.field==='项目阶段'&&c.after==='TR3（TR2 之后）'))
   assert.ok(!diff.some(c=>c.field==='阶段顺序'))
+})
+
+test('QE-01 变更分类和汇总按展示条目计算，空值与改名保留准确语义',()=>{
+  const next={...project,models:[{id:'left',name:'甲改'},{id:'x',name:'左手型'},{id:'y',name:'右手型'}],
+    phases:[phases[0],phases[1],{id:'new',name:'复测',target:'2027-01-12'},phases[3]]}
+  const row=versionRows([one,{...two,snapshot:next}])[0]
+  assert.deepEqual(row.counts,{新增:3,修改:1,删除:2})
+  assert.equal(row.changes.filter(c=>c.type==='新增'&&c.field==='适用型号')[0].after,'左手型、右手型')
+  assert.ok(row.changes.some(c=>c.type==='新增'&&c.after==='复测（TR 之后）'))
+  assert.ok(row.changes.some(c=>c.type==='修改'&&c.before==='甲'&&c.after==='甲改'))
+  assert.ok(row.changes.some(c=>c.type==='删除'&&c.before==='甲'))
+  assert.equal(row.changes.some(c=>c.field.endsWith('顺序')),false)
+})
+test('QE-01 清空日期与移除协助不误报为删除项目，调序只记录一次',()=>{
+  const snapshot={...project,engineer:'张工',phases:phases.map((s,i)=>i===2?{...s,target:'2027-01-15'}:s)}
+  const latest={...project,assist:[],phases:[phases[0],phases[1],phases[3],phases[2]]}
+  const changes=projectChanges({...one,snapshot},{...two,snapshot:latest})
+  assert.equal(changes.filter(c=>c.field==='阶段顺序').length,1)
+  assert.ok(changes.some(c=>c.field==='TR2 目标完成日期'&&c.type==='删除'))
+  assert.ok(changes.some(c=>c.field==='协助 QE'&&c.after==='无'))
+  assert.ok(changes.some(c=>c.field==='项目工程师'&&c.type==='删除'))
 })
