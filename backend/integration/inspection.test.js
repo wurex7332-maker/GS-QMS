@@ -352,8 +352,9 @@ test('IN-01 组长核实版本、作废回执、回滚、审计与权限投影',
   assert.equal((await caps(d)).write,false)
   await save({...b.role,members:[]})
   assert.equal((await caps(b)).read,false)
-  const access=await post('myAccess',{},a.session)
-  assert.match(access.items[0].range,/可维护共用模板/)
+  const access=await post('myAccessV2',{},a.session)
+  assert.deepEqual(access.items.find(r=>r.area==='templates').ops,['view','maintain','raise'])
+  assert.doesNotMatch(access.items.find(r=>r.area==='ledger').range,/模板/)
   await post('templateRead',{code:data.code},b.session,403)
   await object({progress:'限定测试'},{names:{'supplier:A':'虚构甲厂'}})
   const member=a.role.members[0]
@@ -424,7 +425,7 @@ test('IN-01 1A 复制必须由同一角色覆盖来源和目标',async t=>{
   for(const code of [d.code,dst])await object({progress:code},{keys:['item:'+code],names:{['item:'+code]:code}})
   const m=a.role.members[0]
   const member=code=>({...m,limit:['item:'+code]})
-  const src={...a.role,features:[{area:'ledger',ops:['view']}],members:[member(d.code)]}
+  const src={...a.role,features:[{area:'templates',ops:['view']}],members:[member(d.code)]}
   await save(src)
   const target={...sample(member(dst)),profile:'iqc',features:a.role.features}
   await save(target)

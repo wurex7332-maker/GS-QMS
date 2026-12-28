@@ -56,6 +56,8 @@ function assignmentAttempt(input:unknown):Attempt{
   const data=input as {person?:unknown,account?:unknown}|null
   return {...roleAttempt(input),person:uuid(data?.person),account:uuid(data?.account)}
 }
+const assignmentActions=new Set<Kind>(['assignRoles','assignRolesV2'])
+const roleActions=new Set<Kind>(['saveRole','configureRole','configureRoleV2'])
 function roleAttempt(input:unknown):Attempt{
   const value=input as {role?:{id?:unknown},confirmedBy?:unknown,cover?:unknown}|null
   const reason=z.enum(['absent','unreachable','peer']).safeParse(value?.cover).data
@@ -116,13 +118,13 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
   }
   return {
     async rejected(ctx,input,kind){
-      const info=kind==='assignRoles'?assignmentAttempt(input):kind==='saveRole'||kind==='configureRole'?roleAttempt(input):metadata(input)
+      const info=assignmentActions.has(kind)?assignmentAttempt(input):roleActions.has(kind)?roleAttempt(input):metadata(input)
       await identify(ctx,info)
       await log(ctx,kind,info,'denied')
     },
     async run(kind,ctx,input){
       const cmd=kind==='manage'?authApi.manage.input.parse(input):undefined
-      const info:Attempt=kind==='assignRoles'?assignmentAttempt(input):kind==='saveRole'||kind==='configureRole'?roleAttempt(input):metadata(cmd)
+      const info:Attempt=assignmentActions.has(kind)?assignmentAttempt(input):roleActions.has(kind)?roleAttempt(input):metadata(cmd)
       const operation=cmd?.action??kind
       if(kind!=='login') await identify(ctx,info)
       await log(ctx,operation,info,'started')

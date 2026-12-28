@@ -22,7 +22,7 @@ const record=input.extend({...event,material:id,version,points:z.array(point.ext
 const check=z.strictObject({code,note:text(500).min(1),issue:id.nullable()})
 const result=z.strictObject({state:z.literal('done'),action:z.enum(['publish','raise','resolve']),id,code,version:z.int().nonnegative(),requestId:id})
 const rights={write:z.boolean(),lead:z.boolean()}
-export const inspectionApi={
+const original={
   templateAccess:{method:'POST',input:z.strictObject({}),output:z.strictObject({read:z.boolean(),...rights})},
   templateHistory:{method:'POST',input:z.strictObject({}),output:z.strictObject({
     items:z.array(z.strictObject({...event,code,name:text(160),version}))})},
@@ -35,6 +35,11 @@ export const inspectionApi={
   templateCheck:{method:'POST',input:check.extend({key}),output:result},
   templateReceipt:{method:'POST',input:z.strictObject({key,cancel:z.boolean()}),
     output:z.union([result,z.strictObject({state:z.enum(['unknown','void'])})])}
+} as const
+export const inspectionApi={
+  ...original,
+  templateReadV2:{...original.templateRead,output:original.templateRead.output.extend({raise:z.boolean()})},
+  templateListV2:{...original.templateList,output:original.templateList.output.extend({raise:z.boolean()})}
 } as const
 export type Revision=z.infer<typeof record>
 export type Standard=z.infer<typeof input>

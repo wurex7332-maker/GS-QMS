@@ -4,7 +4,7 @@ import { authApi,authError,type Kind } from './authContract.ts'
 export type Context={cookie?:string,csrf?:string,id:string}
 export interface AuthProvider {
   run:(kind:Kind,ctx:Context,input:unknown)=>Promise<{data:unknown,cookie?:string|null}>
-  rejected?:(ctx:Context,input:unknown,kind:'manage'|'saveRole'|'configureRole'|'assignRoles'|'templatePublish'|'templateCheck'|'templateReceipt')=>Promise<void>
+  rejected?:(ctx:Context,input:unknown,kind:'manage'|'saveRole'|'configureRole'|'configureRoleV2'|'assignRoles'|'assignRolesV2'|'templatePublish'|'templateCheck'|'templateReceipt')=>Promise<void>
 }
 const errors={
   400:['INVALID_REQUEST','请检查填写内容与办理依据'],
@@ -28,10 +28,10 @@ export function context(req:FastifyRequest):Context{
 export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
   for(const kind of Object.keys(authApi) as Kind[]){
     const route=authApi[kind]
-    const audited=kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='assignRoles'||
+    const audited=kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='configureRoleV2'||kind==='assignRoles'||kind==='assignRolesV2'||
       kind==='templatePublish'||kind==='templateCheck'||kind==='templateReceipt'
     const bodyLimit=kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
-      ['saveRole','configureRole','previewAccess','assignRoles','previewAssignments'].includes(kind)?512*1024:4096
+      ['saveRole','configureRole','configureRoleV2','previewAccess','previewAccessV2','previewAssignmentsV2','assignRoles','assignRolesV2','previewAssignments'].includes(kind)?512*1024:4096
     app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit,
       async onError(req){
         if(audited) await provider?.rejected?.(context(req),null,kind)

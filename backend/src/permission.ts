@@ -2,14 +2,17 @@ import { z } from 'zod'
 
 export const profiles={iqc:'IQC 检验员',qe:'QE 工程师',pe:'项目工程',leader:'品质组长',supervisor:'品质主管',
   manager:'品质经理',purchase:'采购',plan:'计划部',engineering:'制工部',design:'设计开发部',production:'生产',warehouse:'仓库'}
-export const areas={ledger:'来料台账',reports:'历史报告',projects:'我的项目',issues:'问题台账',verify:'验证清单',
+const recordAreas={ledger:'来料台账',reports:'历史报告',projects:'我的项目',issues:'问题台账',verify:'验证清单',
   improvement:'本人改善',purchase:'采购特别申请',iqcBoard:'来料品质看板',qeBoard:'项目问题看板'}
-export const operations={view:'查看',add:'新增',edit:'编辑',inspect:'检验与处置',sign:'签核',close:'结案',
+const recordOperations={view:'查看',add:'新增',edit:'编辑',inspect:'检验与处置',sign:'签核',close:'结案',
   print:'打印',export:'导出',measure:'实测字段',upload:'关联附件',download:'下载附件'}
+export const areas={...recordAreas,templates:'检验模板'}
+export const operations={...recordOperations,maintain:'新建、编辑、复制',raise:'提交来源歧义',resolve:'核实来源歧义'}
 function options<T extends Record<string,string>>(o:T){return z.enum(Object.keys(o) as [keyof T & string,...(keyof T & string)[]])}
-const area=options(areas),op=options(operations)
-export type Op=z.infer<typeof op>
-export type Area=z.infer<typeof area>
+const area=options(recordAreas),op=options(recordOperations)
+const fullArea=options(areas),fullOp=options(operations)
+export type Op=z.infer<typeof fullOp>
+export type Area=z.infer<typeof fullArea>
 const feature=z.strictObject({area,ops:z.array(op).min(1).max(11)})
 export const scope=z.string().regex(/^(project|team|supplier|customer|item|batch|document|workshop|issue):[^\s:]{1,64}$/)
 const id=z.uuid().regex(/^[0-9a-f-]+$/)
@@ -17,7 +20,9 @@ const member=z.strictObject({person:id,account:id,binding:id,limit:z.array(scope
   until:z.iso.datetime().nullable()})
 export const role=z.strictObject({id,name:z.string().trim().min(1).max(32),version:z.int().min(0),
   profile:options(profiles),features:z.array(feature).max(9),members:z.array(member).max(500)})
-export type Role=z.infer<typeof role>
+const fullFeature=z.strictObject({area:fullArea,ops:z.array(fullOp).min(1).max(11)})
+const fullRole=role.extend({features:z.array(fullFeature).max(10)})
+export type Role=z.infer<typeof fullRole>
 export type Grant=Pick<Role,'profile'|'features'> & {limit:string[],defaults?:string[]}
 const field=z.string().max(1024).optional()
 export const fields=z.strictObject({progress:field,decision:field,result:field,defect:field,picture:field,
@@ -40,7 +45,8 @@ export const deskOutput=z.strictObject({
   tasks:z.array(z.strictObject({id,area,op,progress:z.string().optional()}))
 })
 // Additive endpoints keep the existing role/receipt wire format stable.
-export const configuredRole=role.extend({defaults:z.array(scope).max(50).optional()})
+const legacyConfigured=role.extend({defaults:z.array(scope).max(50).optional()})
+export const configuredRole=fullRole.extend({defaults:legacyConfigured.shape.defaults})
 export type ConfiguredRole=z.infer<typeof configuredRole>
 // Legacy templates have no defaults field. A reviewed role explicitly stores even an empty default.
 export function needsReview(defaults:string[]|undefined,limit:string[]){
@@ -69,16 +75,16 @@ const assignment=z.strictObject({person:id,account:id,binding:id,changes:z.array
   id,version:z.int().positive(),wasAssigned:z.boolean(),assigned:z.boolean(),until:member.shape.until
 })).min(1).max(500)})
 export type Assignment=z.infer<typeof assignment>
-export const permissionApi={
+const legacyApi={
   assignRoles:{method:'POST',input:assignment.extend(save.omit({role:true}).shape),output:roleResult},
   previewAssignments:{method:'POST',input:assignment,output:z.strictObject({items:z.array(explanation),reasons:z.array(z.string())})},
   roleOptions:{method:'POST',input:z.strictObject({}),output:z.strictObject({names,
     people:z.array(person.extend({paths:z.array(z.string())})),managers,
-    roles:z.array(configuredRole),history:z.array(record.extend({before:configuredRole.nullable(),after:configuredRole}))})},
-  previewAccess:{method:'POST',input:z.strictObject({account:id,person:id,role:configuredRole.optional()}),
+    roles:z.array(legacyConfigured),history:z.array(record.extend({before:legacyConfigured.nullable(),after:legacyConfigured}))})},
+  previewAccess:{method:'POST',input:z.strictObject({account:id,person:id,role:legacyConfigured.optional()}),
     output:z.strictObject({items:z.array(explanation),reasons:z.array(z.string())})},
   myAccess:{method:'POST',input:z.strictObject({}),output:z.strictObject({items:z.array(explanation),masked:z.string(),paths:z.array(z.string())})},
-  configureRole:{method:'POST',input:save.extend({role:configuredRole,reviewed:z.boolean()}),output:roleResult},
+  configureRole:{method:'POST',input:save.extend({role:legacyConfigured,reviewed:z.boolean()}),output:roleResult},
   workbench:{method:'POST',input:z.strictObject({}),output:deskOutput},
   roles:{method:'POST',input:z.strictObject({}),output:z.strictObject({roles:z.array(role),
     people:z.array(person),managers,history:z.array(record)})},
@@ -88,11 +94,30 @@ export const permissionApi={
   records:{method:'POST',input:z.strictObject({area}),output:z.strictObject({rows:z.array(visible)})},
   record:{method:'POST',input:objectRequest,output:visible}
 } as const
+// Clients that understand template permissions use the extended schemas.
+// Record, snapshot and attachment contracts remain limited to business records.
+const items=z.array(explanation.extend({area:fullArea,ops:z.array(fullOp)}))
+const preview=legacyApi.previewAccess.output.extend({items})
+export const permissionApi={
+  ...legacyApi,
+  assignRolesV2:legacyApi.assignRoles,
+  roleOptionsV2:{...legacyApi.roleOptions,output:legacyApi.roleOptions.output.extend({
+    roles:z.array(configuredRole),history:z.array(record.extend({before:configuredRole.nullable(),after:configuredRole}))})},
+  configureRoleV2:{...legacyApi.configureRole,input:legacyApi.configureRole.input.extend({role:configuredRole})},
+  previewAccessV2:{...legacyApi.previewAccess,input:legacyApi.previewAccess.input.extend({role:configuredRole.optional()}),output:preview},
+  previewAssignmentsV2:{...legacyApi.previewAssignments,output:preview},
+  myAccessV2:{...legacyApi.myAccess,output:legacyApi.myAccess.output.extend({items})},
+  workbenchV2:{...legacyApi.workbench,output:deskOutput.extend({menu:z.array(fullArea),
+    rights:z.array(deskOutput.shape.rights.element.extend({area:fullArea,ops:z.array(fullOp)}))})}
+} as const
 export type Change=z.infer<typeof save>
 
 // Exclude impossible post/feature combinations before explaining effective grants.
 // Record-specific eligibility remains mandatory even when the area has no records yet.
 export function supports(profile:Role['profile'],area:Area,op:Op){
+  if(area==='templates')return ['iqc','leader'].includes(profile)&&
+    (['view','maintain','raise'].includes(op)||op==='resolve'&&profile==='leader')
+  if(op==='maintain'||op==='raise'||op==='resolve')return false
   if(profile==='pe'&&area!=='improvement') return false
   switch(op){
     case 'view':return area!=='improvement'||profile==='pe'

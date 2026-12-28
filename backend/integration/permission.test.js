@@ -156,7 +156,7 @@ test('AUTH-03 UI-T04 role layout, permission dependencies, member cancellation a
   await expect(p.getByRole('dialog',{name:'保存配置'})).toContainText('移除成员　测试2 · 100****0003')
   await p.getByText('请选择确认人',{exact:true}).click()
   await p.getByRole('option',{name:'测试3'}).click()
-  await p.route('**/api/v1/auth/configureRole',route=>route.abort('failed'),{times:1})
+  await p.route('**/api/v1/auth/configureRoleV2',route=>route.abort('failed'),{times:1})
   await click('确认保存')
   await drawer.getByRole('button',{name:'作废未提交请求'}).click()
   await expect(drawer).toContainText('保存后移除此项授权')
@@ -191,7 +191,7 @@ test('AUTH-03 UI-T04 role layout, permission dependencies, member cancellation a
   const lookup=async()=>post('records',{area:'issues'},qe.session)
   assert.equal((await lookup()).rows.length,0)
   const writes=[]
-  p.on('request',r=>{if(r.url().endsWith('/auth/configureRole'))writes.push(r.postDataJSON().role)})
+  p.on('request',r=>{if(r.url().endsWith('/auth/configureRoleV2'))writes.push(r.postDataJSON().role)})
   await click('编辑测试5的授权')
   await drawer.locator('.el-checkbox').click()
   await click('暂存调整')
@@ -284,12 +284,12 @@ test('D1 account binding, self-escalation, expiry, field filtering and revocatio
   // Deliver the first workbench response only after the administrator has
   // clicked the enabled entry. A late response must not drop that click.
   const release=Promise.withResolvers()
-  await p.route('**/api/v1/auth/workbench',async route=>{
+  await p.route('**/api/v1/auth/workbenchV2',async route=>{
     const response=await route.fetch()
     await release.promise
     await route.fulfill({response})
   },{times:1})
-  const first=p.waitForRequest(r=>r.url().endsWith('/auth/workbench'))
+  const first=p.waitForRequest(r=>r.url().endsWith('/auth/workbenchV2'))
   try{
     await click('登录')
     await first

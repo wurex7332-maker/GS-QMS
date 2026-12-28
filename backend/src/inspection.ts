@@ -109,7 +109,10 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
     const {read,write,lead}=authority(active)
     return {read,write,lead}
   }
-  if(kind==='templateList')return list(db,active)
+  if(kind==='templateList'||kind==='templateListV2'){
+    const data=await list(db,active)
+    return kind==='templateList'?data:{...data,raise:authority(active).raise}
+  }
   if(kind==='templateHistory'){
     if(!authority(active).read)deny(403)
     const rows=await db.query(`
@@ -119,12 +122,12 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
       order by r.recorded_at desc,r.version desc,r.id`)
     return {items:rows.rows.filter(r=>authority(active,r.code).read).map(r=>({...r,time:r.time.toISOString()}))}
   }
-  if(kind==='templateRead'){
+  if(kind==='templateRead'||kind==='templateReadV2'){
     const {code,version,copyFrom}=api.templateRead.input.parse(input)
     const data=await read(db,active,code,version)
     const trace=data.record?await importGrants(db,active,data.record.material):[]
-    const {canCopy,write,lead}=authority(active,code,copyFrom?[copyFrom]:[])
-    return {...data,canCopy,write,lead,record:visible(active,data.record,trace),prior:visible(active,data.prior,trace)}
+    const {canCopy,write,lead,raise}=authority(active,code,copyFrom?[copyFrom]:[])
+    return {...data,...(kind==='templateReadV2'?{raise}:{}),canCopy,write,lead,record:visible(active,data.record,trace),prior:visible(active,data.prior,trace)}
   }
   const command=api[kind].input.parse(input)
   const {key}=command
@@ -139,11 +142,15 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
   if(saved?.result?.action==='publish'&&saved.revision!==saved.result.id)deny(403)
   const lookup='cancel' in command
   const code=lookup?saved?.result?.code:command.code
-  const resolving=lookup?saved?.result?.action==='resolve':'issue' in command&&!!command.issue
+  // Never trust a retry's operation to choose the permission for a stored receipt.
+  const actionRequired=saved?.result?.action??(lookup?'unknown':
+    'issue' in command?(command.issue?'resolve':'raise'):'publish')
   const source='copy' in command?command.copy:null
   const fromCode=saved?saved.source:source?.code
   const access=authority(active,code,fromCode?[fromCode]:[])
-  const writer=access.writers.find(g=>!resolving||g.profile==='leader')
+  const writer=actionRequired==='resolve'?access.resolvers[0]:
+    actionRequired==='raise'?access.raisers[0]:actionRequired==='publish'?access.writers[0]:
+    access.writers[0]??access.raisers[0]??access.resolvers[0]
   if(!writer)deny(403)
   const fingerprint=hash('sha256',JSON.stringify([kind,command]))
   if(saved){

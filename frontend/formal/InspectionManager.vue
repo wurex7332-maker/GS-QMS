@@ -18,10 +18,12 @@ const checks=ref([]),note=ref(''),question=ref(false),panel=ref(),table=ref()
 const access=ref({}),initial=ref(''),selected=ref(''),fresh=ref(false)
 const mode=computed(()=>form.value?.mode)
 const current=computed(()=>source.value?.record)
-const editable=computed(()=>mode.value==='new'||mode.value==='copy'?list.value.create:!!access.value.write)
+const editable=computed(()=>mode.value==='copy'||mode.value==='new'&&!selected.value?list.value.create:!!access.value.write)
 const changes=computed(()=>differences(mode.value==='copy'?null:current.value,form.value))
 const dirty=computed(()=>form.value&&initial.value!==JSON.stringify(form.value)||!!note.value)
 const active=computed(()=>checks.value[0]?.issue===null?checks.value[0]:null)
+const canQuestion=computed(()=>active.value||(
+  mode.value==='copy'||mode.value==='new'&&!selected.value?list.value.raise:access.value.raise))
 const record=computed(()=>snapshot.value?.record)
 const historicalChanges=computed(()=>differences(snapshot.value?.prior,record.value))
 const tracing=shallowRef()
@@ -36,6 +38,8 @@ const pending=ref(!!tracker.read())
 const reason=computed(()=>pending.value?'请先核对上次提交结果。':conflict.value?'请重新读取最新版本。':
   historyOpen.value?'历史版本只读，请返回模板管理后编辑。':
   mode.value==='sync'?'仅本次调整，未同步前共用模板不变。':review.value?'确认后立即用于全公司同料号的后续检验。':
+  active.value&&access.value.lead?'请核实来源歧义并填写确认依据。':
+  !editable.value&&access.value.raise?'模板内容只读，可提交来源歧义。':
   editable.value?'图纸和系统版本分别记录，保存后立即生效。':'当前为只读查阅。')
 function warn(message){
   error.value=message
@@ -67,9 +71,9 @@ function start(next,data){
   conflict.value=historyOpen.value=review.value=checked.value=question.value=false
 }
 async function load(code){
-  const result=await props.call('templateList')
+  const result=await props.call('templateListV2')
   const target=result.items.find(t=>t.code===code)||result.items[0]
-  const detail=target?await props.call('templateRead',{code:target.code}):null
+  const detail=target?await props.call('templateReadV2',{code:target.code}):null
   list.value=result
   start(detail?.record?'edit':'new',detail)
   fresh.value=true
@@ -99,14 +103,14 @@ async function showHistory(){
     const {items}=await props.call('templateHistory')
     filter.value=current.value.code
     timeline.value=items
-    snapshot.value=await props.call('templateRead',{code:current.value.code})
+    snapshot.value=await props.call('templateReadV2',{code:current.value.code})
     historyOpen.value=true
   })
 }
 function historical(item,code=filter.value){
   if(!item)return warn('该料号暂无版本，请重新打开履历')
   run(async()=>{
-    snapshot.value=await props.call('templateRead',{code:item.code,version:item.version})
+    snapshot.value=await props.call('templateReadV2',{code:item.code,version:item.version})
     filter.value=code
   })
 }
@@ -141,7 +145,7 @@ async function checkChanges(){
   if(!inspectionApi.templatePublish.input.safeParse({...data,verified:true,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
     return warn('请检查检验点数量、字段长度及导入内容')
   await run(async()=>{
-    const latest=await props.call('templateRead',{code:data.code,...(data.copy?{copyFrom:data.copy.code}:{})})
+    const latest=await props.call('templateReadV2',{code:data.code,...(data.copy?{copyFrom:data.copy.code}:{})})
     access.value=latest
     checks.value=latest.checks
     if(!latest.write)return warn(data.copy?'需由同一角色查阅来源料号并维护目标料号':'当前账号无此料号的维护权限')
@@ -160,12 +164,12 @@ async function complete(result){
     initial.value=JSON.stringify(form.value)
     await load(result.code)
   }else{
-    const detail=await props.call('templateRead',{code:result.code})
+    const detail=await props.call('templateReadV2',{code:result.code})
     if(form.value?.code===result.code){
       checks.value=detail.checks
       access.value=detail
     }
-    list.value=await props.call('templateList')
+    list.value=await props.call('templateListV2')
     note.value=''
     question.value=false
     ElMessage.success(result.action==='resolve'?'组长核实依据已记录，请核对标准后发布':'已记录歧义，待组长核实。模板未发布。')
@@ -202,15 +206,17 @@ function save(){
 async function checkSource(){
   if(!form.value.code)return warn('请先填写料号')
   await run(async()=>{
-    const detail=await props.call('templateRead',{code:form.value.code})
+    const detail=await props.call('templateReadV2',{code:form.value.code})
     access.value=detail
     checks.value=detail.checks
     question.value=true
+    if(!active.value&&!detail.raise)warn('当前角色不能为此料号提交来源歧义')
     await nextTick()
     panel.value.querySelector('.question')?.scrollIntoView({block:'nearest'})
   })
 }
 function recordCheck(){
+  if(active.value?!access.value.lead:!access.value.raise)return warn('请重新核对当前料号的来源权限')
   if(!note.value)return warn(active.value?'请填写核实依据':'请填写需组长核对的歧义')
   submit('templateCheck',{code:form.value.code,note:note.value,issue:active.value?.id??null})
 }
@@ -275,7 +281,7 @@ function codeChanged(){
           <VersionChanges :items="changes"/>
           <ElCheckbox v-model="checked">已核对料号、依据版本和检验标准</ElCheckbox>
         </template>
-        <template v-else-if="current||editable">
+        <template v-else-if="current||editable||active">
           <ElForm :disabled="!editable" label-position="top" class="fields" @submit.prevent>
             <ElFormItem :label="mode==='copy'?'新料号':'料号'" data-field="code">
               <ElInput v-model.trim="form.code" aria-label="模板料号" :disabled="!!form.version||!!note" maxlength="96" @input="codeChanged"/>
@@ -285,7 +291,7 @@ function codeChanged(){
             <ElFormItem label="检验依据" data-field="drawing"><ElInput v-model.trim="form.drawing" aria-label="模板检验依据" placeholder="受控图纸或 SIP 编号" maxlength="160"/></ElFormItem>
             <ElFormItem label="依据版本" data-field="revision"><ElInput v-model.trim="form.revision" maxlength="64" placeholder="如 A"/></ElFormItem>
           </ElForm>
-          <div v-if="editable" class="actions">
+          <div v-if="canQuestion" class="actions">
             <small v-if="active">来源待组长核实 · {{active.note}}</small>
             <small v-else-if="mode==='sync'">本次编辑仅用于核对，关闭时不创建纸单或草稿。</small>
             <small v-else>依据受控图纸或 SIP 核对，有歧义时请交组长核实。</small>
@@ -293,7 +299,7 @@ function codeChanged(){
           </div>
           <div v-if="question" class="question">
             <p v-if="active">{{active.by}} · {{active.note}}</p>
-            <div class="actions" v-if="access.write&&(!active||access.lead)">
+            <div class="actions" v-if="active?access.lead:access.raise">
               <ElInput v-model.trim="note" class="space" maxlength="500" :placeholder="active?'填写核实依据、受控编号和版本':'说明料号或图纸版本的歧义'"/>
               <ElButton type="primary" plain @click="recordCheck">{{active?'确认核实依据':'交组长核实'}}</ElButton>
             </div>
