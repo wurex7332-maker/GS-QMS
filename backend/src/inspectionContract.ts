@@ -29,8 +29,8 @@ export const inspectionApi={
   templateList:{method:'POST',input:z.strictObject({}),output:z.strictObject({
     items:z.array(z.strictObject({code,name:text(160),version:z.int().nonnegative(),pending:z.boolean(),...rights})),
     create:z.boolean(),lead:z.boolean()})},
-  templateRead:{method:'POST',input:z.strictObject({code,version:version.optional()}),output:z.strictObject({
-    record:record.nullable(),prior:record.nullable(),checks:z.array(check.extend(event)),confirmation:id.nullable(),...rights})},
+  templateRead:{method:'POST',input:z.strictObject({code,version:version.optional(),copyFrom:code.optional()}),output:z.strictObject({
+    record:record.nullable(),prior:record.nullable(),checks:z.array(check.extend(event)),confirmation:id.nullable(),canCopy:z.boolean(),...rights})},
   templatePublish:{method:'POST',input:input.extend({key}),output:result},
   templateCheck:{method:'POST',input:check.extend({key}),output:result},
   templateReceipt:{method:'POST',input:z.strictObject({key,cancel:z.boolean()}),

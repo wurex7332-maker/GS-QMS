@@ -41,3 +41,16 @@ test('IN-01 同一角色核对岗位、查看、检验与料号范围',async()=>
   assert.equal(authority([{...grant,defaults:['item:TEST-02']}],'TEST-01').read,false)
   assert.equal(authority([{...grant,profile:'leader',features:[{area:'ledger',ops:['view']}]},grant],'TEST-01').lead,false)
 })
+
+test('IN-01 复制来源和目标取同一角色，审计角色与排序无关',async()=>{
+  const {authority}=await import('../src/inspectionScope.ts')
+  const grant={profile:'iqc',features:[{area:'ledger',ops:['view','inspect']}],limit:['item:B']}
+  const source={...grant,limit:['item:A']}
+  const shared={...grant,limit:['item:A','item:b'],defaults:['item:a','item:B']}
+  assert.equal(authority([grant,source],'A').canCopy,false)
+  assert.equal(authority([grant,source],'B',['A']).write,false)
+  assert.equal(authority([{...shared,defaults:['item:A']}],'a').canCopy,false)
+  assert.equal(authority([shared],'a').canCopy,true)
+  for(const roles of [[grant,shared],[shared,grant]])
+    assert.deepEqual(authority(roles,'B',['a']).writers,[shared])
+})

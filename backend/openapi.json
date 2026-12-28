@@ -6942,6 +6942,12 @@
                     "type": "integer",
                     "exclusiveMinimum": 0,
                     "maximum": 2147483647
+                  },
+                  "copyFrom": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96,
+                    "pattern": "^[^\\u0000]*$"
                   }
                 },
                 "required": [
@@ -7721,6 +7727,9 @@
                         }
                       ]
                     },
+                    "canCopy": {
+                      "type": "boolean"
+                    },
                     "write": {
                       "type": "boolean"
                     },
@@ -7733,6 +7742,7 @@
                     "prior",
                     "checks",
                     "confirmation",
+                    "canCopy",
                     "write",
                     "lead"
                   ],

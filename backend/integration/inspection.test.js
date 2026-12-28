@@ -70,7 +70,7 @@ test('IN-01 D02/R01/R05 同一料号、受控来源、独立账号、并发和�
 })
 
 test('IN-01 正式登录、原工作台、录入及刷新',async t=>{
-  const {origin,accounts:[a,b,c,d],cleanups,post,query,save,create,key}=await inspectionSetup(t)
+  const {origin,accounts:[a,b,c,d],cleanups,post,query,save,create,key,object,sample}=await inspectionSetup(t)
   const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
   cleanups.unshift(()=>browser.close())
   const p=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1440,height:768}})
@@ -146,7 +146,12 @@ test('IN-01 正式登录、原工作台、录入及刷新',async t=>{
     await expect(q.getByLabel('模板料号')).toHaveValue('IN-123')
     return q
   }
+  // A separate write grant for another item must not enable copying this one.
+  await object({progress:'只维护另一料号'},{keys:['item:IN-777'],names:{'item:IN-777':'IN-777'}})
+  await save({...sample({...d.role.members[0],limit:['item:IN-777']}),profile:'iqc',features:a.role.features})
   const readonly=await other(d)
+  await expect(readonly.getByRole('button',{name:'新建模板'})).toBeVisible()
+  await expect(readonly.getByRole('button',{name:'复制模板'})).toHaveCount(0)
   await expect(readonly.getByLabel('模板品名')).toBeDisabled()
   await expect(readonly.getByText('新增检验点')).toHaveCount(0)
   await readonly.getByRole('button',{name:'变更履历'}).click()
@@ -409,4 +414,42 @@ test('IN-01 组长核实只关联对应发布，后续换图不沿用旧依据',
   assert.equal(second.prior.confirmation,decision.id)
   assert.equal(second.record.confirmation,undefined)
   assert.equal(second.checks[0].id,decision.id)
+})
+
+test('IN-01 1A 复制必须由同一角色覆盖来源和目标',async t=>{
+  const {accounts:[a],save,post,create,object,sample,key,query}=await inspectionSetup(t)
+  const d=create(), dst='IN-200'
+  d.points[0].imported={sourceCode:d.code,line:1,sheet:'来源',digest:'a'.repeat(64)}
+  await post('templatePublish',d,a.session)
+  for(const code of [d.code,dst])await object({progress:code},{keys:['item:'+code],names:{['item:'+code]:code}})
+  const m=a.role.members[0]
+  const member=code=>({...m,limit:['item:'+code]})
+  const src={...a.role,features:[{area:'ledger',ops:['view']}],members:[member(d.code)]}
+  await save(src)
+  const target={...sample(member(dst)),profile:'iqc',features:a.role.features}
+  await save(target)
+  assert.equal((await post('templateRead',{code:d.code},a.session)).write,false)
+  assert.equal((await post('templateRead',{code:dst},a.session)).write,true)
+  assert.equal((await post('templateRead',{code:d.code},a.session)).canCopy,false)
+  assert.equal((await post('templateRead',{code:dst,copyFrom:d.code},a.session)).write,false)
+  const payload={...d,key:key(),code:dst,mode:'copy',copy:{code:d.code,version:1}}
+  await post('templatePublish',payload,a.session,403)
+  assert.equal((await query('select count(*)::int as n from iqc_revision')).rows[0].n,1)
+  const both={...sample({...m,limit:['item:'+d.code,'item:'+dst]}),profile:'iqc',features:a.role.features}
+  await save(both)
+  assert.equal((await post('templateRead',{code:d.code},a.session)).canCopy,true)
+  assert.equal((await post('templateRead',{code:dst,copyFrom:d.code},a.session)).write,true)
+  const result=await post('templatePublish',payload,a.session)
+  const audit=(await query('select role_id from iqc_revision where id=$1',[result.id])).rows[0]
+  assert.equal(audit.role_id,both.id)
+  const lookup={key:payload.key,cancel:false}
+  assert.deepEqual(await post('templateReceipt',lookup,a.session),result)
+  await save({...both,version:1,members:[]})
+  await post('templatePublish',payload,a.session,403)
+  await post('templateReceipt',lookup,a.session,403)
+  await post('templateReceipt',{...lookup,cancel:true},a.session,403)
+  const restricted=await post('templateRead',{code:dst},a.session)
+  assert.equal(restricted.record.copy,null)
+  assert.equal(restricted.record.points[0].imported,undefined)
+  assert.equal((await query('select count(*)::int as n from iqc_revision')).rows[0].n,2)
 })

@@ -57,7 +57,7 @@ async function read(db:Client,active:Active,code:string,version?:number){
 // A workbook without a source-code header can still reveal its original material
 // in the sheet name. Follow the immutable copy links, including indirect copies
 // and later revisions that no longer carry a direct copy field.
-async function canTraceImports(db:Client,active:Active,material:string){
+async function importGrants(db:Client,active:Active,material:string){
   const ancestors=await db.query(`
     with recursive lineage(material) as (
       select $1::uuid
@@ -67,14 +67,15 @@ async function canTraceImports(db:Client,active:Active,material:string){
         join iqc_revision source on source.id=first_version.copied_from
     )
     select m.code from lineage l join iqc_material m on m.id=l.material`,[material])
-  return ancestors.rows.every(r=>authority(active,r.code).read)
+  const codes=ancestors.rows.map(r=>r.code)
+  return active.filter(grant=>authority([grant],undefined,codes).read)
 }
 
-function visible(active:Active,row:Revision|null,trace:boolean){
+function visible(active:Active,row:Revision|null,trace:Active){
   if(!row)return null
-  const copy=row.copy&&authority(active,row.copy.code).read?row.copy:null
+  const copy=row.copy&&authority(active,row.code,[row.copy.code]).read?row.copy:null
   const points=row.points.map(p=>{
-    if(!p.imported||trace&&(!p.imported.sourceCode||authority(active,p.imported.sourceCode).read))return p
+    if(!p.imported||trace.length&&(!p.imported.sourceCode||authority(trace,p.imported.sourceCode).read))return p
     const {imported:_,...rest}=p
     return rest
   })
@@ -119,21 +120,29 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
     return {items:rows.rows.filter(r=>authority(active,r.code).read).map(r=>({...r,time:r.time.toISOString()}))}
   }
   if(kind==='templateRead'){
-    const {code,version}=api.templateRead.input.parse(input)
+    const {code,version,copyFrom}=api.templateRead.input.parse(input)
     const data=await read(db,active,code,version)
-    const trace=data.record?await canTraceImports(db,active,data.record.material):false
-    return {...data,record:visible(active,data.record,trace),prior:visible(active,data.prior,trace)}
+    const trace=data.record?await importGrants(db,active,data.record.material):[]
+    const {canCopy,write,lead}=authority(active,code,copyFrom?[copyFrom]:[])
+    return {...data,canCopy,write,lead,record:visible(active,data.record,trace),prior:visible(active,data.prior,trace)}
   }
   const command=api[kind].input.parse(input)
   const {key}=command
   if(!key.startsWith(actor.epoch+'.'))deny(409)
   const who=[actor.person,actor.account,key]
   await lockRequest(db,['iqc-template',...who])
-  const saved=(await db.query('select digest,result from iqc_request where actor=$1 and account=$2 and request_key=$3',who)).rows[0]
+  // Recheck the persisted copy pair on replay and receipt lookup, even when
+  // the caller only supplies the idempotency key.
+  const saved=(await db.query(`select q.digest,q.result,r.id as revision,r.body->'copy'->>'code' as source
+    from iqc_request q left join iqc_revision r on r.request_id=q.request_id
+    where q.actor=$1 and q.account=$2 and q.request_key=$3`,who)).rows[0]
+  if(saved?.result?.action==='publish'&&saved.revision!==saved.result.id)deny(403)
   const lookup='cancel' in command
   const code=lookup?saved?.result?.code:command.code
   const resolving=lookup?saved?.result?.action==='resolve':'issue' in command&&!!command.issue
-  const access=authority(active,code)
+  const source='copy' in command?command.copy:null
+  const fromCode=saved?saved.source:source?.code
+  const access=authority(active,code,fromCode?[fromCode]:[])
   const writer=access.writers.find(g=>!resolving||g.profile==='leader')
   if(!writer)deny(403)
   const fingerprint=hash('sha256',JSON.stringify([kind,command]))
@@ -147,12 +156,8 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
     return {state:'void'}
   }
   const materialKey=normalize(command.code)
-  const source='copy' in command?command.copy:null
   const keys=[materialKey]
-  if(source){
-    if(!authority(active,source.code).read)deny(403)
-    keys.push(normalize(source.code))
-  }
+  if(source)keys.push(normalize(source.code))
   for(const k of keys.sort())await lockRequest(db,['iqc-material',k])
   const {record,checks,confirmation}=await read(db,active,command.code)
   const pending=checks[0]?.issue===null?checks[0].id:null

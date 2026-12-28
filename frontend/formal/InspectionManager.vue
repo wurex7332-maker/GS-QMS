@@ -141,10 +141,10 @@ async function checkChanges(){
   if(!inspectionApi.templatePublish.input.safeParse({...data,verified:true,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
     return warn('请检查检验点数量、字段长度及导入内容')
   await run(async()=>{
-    const latest=await props.call('templateRead',{code:data.code})
+    const latest=await props.call('templateRead',{code:data.code,...(data.copy?{copyFrom:data.copy.code}:{})})
     access.value=latest
     checks.value=latest.checks
-    if(!latest.write)return warn('当前账号无此料号的维护权限')
+    if(!latest.write)return warn(data.copy?'需由同一角色查阅来源料号并维护目标料号':'当前账号无此料号的维护权限')
     if((latest.record?.version??0)!==data.version){conflict.value=true;return warn('已有新版本，请重新读取核对')}
     if(active.value){question.value=true;return warn('来源待组长核实，暂不能发布')}
     checked.value=false
@@ -240,7 +240,7 @@ function codeChanged(){
           <template v-if="mode==='edit'">
             <ElButton :icon="Clock" @click="showHistory()">变更履历</ElButton>
             <ElButton v-if="editable" @click="change('sync')">本批调整</ElButton>
-            <ElButton v-if="list.create&&!active" :icon="CopyDocument" @click="change('copy')">复制模板</ElButton>
+            <ElButton v-if="source.canCopy&&!active" :icon="CopyDocument" @click="change('copy')">复制模板</ElButton>
           </template>
           <ElButton v-if="list.create&&(mode==='edit'||selected&&!current)" type="primary" plain :icon="Plus" @click="change('new')">新建模板</ElButton>
           <ElButton v-if="mode!=='edit'&&list.items.length" :icon="ArrowLeft" @click="change('edit',selected)">返回模板列表</ElButton>
