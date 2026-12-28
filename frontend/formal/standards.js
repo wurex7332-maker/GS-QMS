@@ -55,12 +55,22 @@ function value(p,k){
 }
 // Collapse only equivalent numeric edits. A new qualifier or unrelated
 // change in the source text must remain visible as a separate field.
+function decimalText(value){
+  if(!value)return ''
+  const [whole,part='']=value.replace(/^[+-]/,'').split('.')
+  const digits=whole.replace(/^0+/,'')||'0'
+  const fraction=part.replace(/0+$/,'')
+  const sign=value.startsWith('-')&&(digits!=='0'||fraction)?'-':''
+  return sign+digits+(fraction?'.'+fraction:'')
+}
 function mirrorsLimits(p){
   const [low,high]=limits(p.original,p.name)
-  return !!(low||high)&&low===p.low&&high===p.high
+  return !!(low||high)&&decimalText(low)===decimalText(p.low)&&decimalText(high)===decimalText(p.high)
 }
 function pairedOriginal(a,b,keys){
-  const pattern=s=>s.normalize('NFKC').replace(/\s/g,'').replace(/\d+(?:\.\d+)?/g,'#')
+  const pattern=s=>s.normalize('NFKC').replace(/\s/g,'').replace(/−/g,'-')
+    .replace(/(\d)-(?=[+-]?(?:\d|\.\d))/g,'$1~')
+    .replace(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)/g,'#')
   return keys.includes('original')&&keys.some(k=>k==='low'||k==='high')&&
     a.kind==='尺寸'&&b.kind==='尺寸'&&a.unit===b.unit&&
     pattern(a.original)===pattern(b.original)&&mirrorsLimits(a)&&mirrorsLimits(b)

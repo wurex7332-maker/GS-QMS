@@ -21,6 +21,23 @@ test('IN-01 R02 标准原文同义变化折叠，纯原文修改和其他变动�
   assert.deepEqual(standards.differences(old,update({low:'78',original:'表面 HRB78以上'})).map(r=>r.field).sort(),['下限','标准原文'].sort())
   assert.deepEqual(standards.differences(old,update({})),[])
 })
+test('IN-01 R02 同义限值以十进制精确匹配，展示保留原精度',()=>{
+  const base={...old,points:[{...point,low:'80.0'}]}
+  const rows=standards.differences(base,update({low:'78.00',original:'HRB78以上'}))
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].before,'80.0 HRB')
+  assert.equal(rows[0].after,'78.00 HRB')
+  assert.deepEqual(rows[0].original,['HRB80以上','HRB78以上'])
+  const zero={...old,points:[{...point,original:'≥0',low:'0'}]}
+  for(const low of ['-0.2','.2','+0.2','−0.2']){
+    const result=standards.differences(zero,update({low:low.replace('−','-'),original:'≥'+low}))
+    assert.equal(result.length,1)
+    assert.equal(result[0].field,'下限')
+  }
+  for(const low of ['78.000000000000000001','-78','']){
+    assert.equal(standards.differences(old,update({low,original:'HRB78以上'})).length,2)
+  }
+})
 test('IN-01 R01 多状态并列，不能凭同名同号串点',()=>{
   assert.equal(typeof standards.lineage,'function')
   const next=update({no:'03',name:'表面硬度',low:'0',match:'same'})
