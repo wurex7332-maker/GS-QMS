@@ -109,7 +109,7 @@ export function mount({target,token,choices},pick,forget){
         if(onSelect){dialog.close();onSelect(key);return}
         try{
           if(await anotherAdminPage()){
-            note.textContent='其他标签页正在管理账号，请先保存并返回工作台。'
+            note.textContent='其他标签页正在管理账号或办理业务，请先保存并返回工作台。'
             return
           }
         }catch{note.textContent='暂时无法核对其他标签页，请稍后再试。';return}
@@ -136,15 +136,20 @@ export function mount({target,token,choices},pick,forget){
     cancel.focus()
   }
   function toolbar(){
-    const exit=location.href===target&&[...document.querySelectorAll('.desk-bar button,.auth-head button,.join-top button')]
-      .find(b=>b.textContent.trim()==='退出登录')
-    trackAdmin(!!exit&&!!exit.closest('.auth-head'))
+    const exit=location.href===target&&(document.querySelector('button[data-qms-exit]')||
+      [...document.querySelectorAll('.desk-bar button,.auth-head button,.join-top button')]
+        .find(b=>b.textContent.trim()==='退出登录'))
+    trackAdmin(!!document.querySelector('.auth-head,.inspection,.el-overlay:not([style*="display: none"]) [role="dialog"]'))
     if(control?.isConnected&&control.nextElementSibling===exit){
       if(pendingChoice&&exit.disabled)pendingChoice.sent=true
       if(pendingChoice?.sent&&!exit.disabled)discard()
       if(control.disabled!==exit.disabled)control.disabled=exit.disabled
       return
     }
+    const notice=document.getElementById('qms-helper-status')
+    if(notice&&!exit&&!document.querySelector('.auth-login,.join-top')&&location.href===target){
+      if(!notice.textContent)notice.textContent='验收入口未就绪，请返回工作台或刷新页面'
+    }else if(notice?.textContent.startsWith('验收入口'))notice.textContent=''
     if(!exit&&!control)return
     panel?.remove()
     panel=undefined
@@ -153,7 +158,9 @@ export function mount({target,token,choices},pick,forget){
     if(!exit)return
     control=makeButton('切换账号')
     control.style.cssText='margin:0 0 0 5px;color:#007669;border-color:#9cdcd2;background:#effbf8;height:26px'
+    if(exit.hidden)control.style.marginLeft='auto'
     control.disabled=exit.disabled
+    control.title='请在切换前保存工作，保存和待核对回执期间不可切换'
     control.onclick=e=>{if(e.isTrusted)showMenu(exit)}
     exit.before(control)
   }
@@ -170,10 +177,10 @@ export function mount({target,token,choices},pick,forget){
 
   function sync(){
     toolbar()
-    const form=location.href===target&&document.querySelector('.auth-login .login-form form')
+    const form=location.href===target&&document.querySelector('form[data-qms-entry],.auth-login .login-form form')
     const number=form&&form.querySelector('input[autocomplete="username"]')
     const password=form&&form.querySelector('input[autocomplete="current-password"]')
-    if(previous&&previous.number===number&&previous.password===password){
+    if(previous&&previous.select.isConnected&&previous.number===number&&previous.password===password){
       // A rejected login clears Vue's model without replacing its inputs.
       if(previous.select.value&&!previous.select.dataset.pending&&!number.value&&!password.value)previous.reset()
       return
@@ -216,6 +223,7 @@ export function mount({target,token,choices},pick,forget){
       end.type='button'
       end.style.cssText='margin-left:8px;color:#506780;border:0;background:none;padding:0;cursor:pointer;font-size:12px'
       end.textContent='关闭辅助'
+      end.title='撤销此浏览器的验收授权，不改变正式账号与会话'
       end.addEventListener('click',forget)
       label.append(end)
     }

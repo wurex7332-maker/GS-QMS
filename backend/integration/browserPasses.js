@@ -16,7 +16,7 @@ export function checkTestTarget(env){
   return origin
 }
 
-export function browserPasses({phones,credential,approved,now=Date.now}){
+export function browserPasses({phones,credential,approved,devices,now=Date.now}){
   const pending=new Map(),sessions=new Map()
   const seats=new Map(Object.entries(phones))
   for(const [key,phone] of seats){
@@ -32,28 +32,42 @@ export function browserPasses({phones,credential,approved,now=Date.now}){
     const item=active(sessions,cookie)
     return item&&item.id===id?item:null
   }
+  function resume(id){
+    for(const [cookie,s] of sessions){
+      if(!active(sessions,cookie))continue
+      if(s.id===id){s.end=now()+8*3600000;return cookie}
+    }
+    if(sessions.size>=16)throw Error('验收浏览器数量达到上限')
+    const cookie=randomUUID()
+    sessions.set(cookie,{id,pages:new Map(),end:now()+8*3600000})
+    return cookie
+  }
   return {
+    resume,
     choices:[...seats.keys()].map(k=>[k,labels[k]]),
-    begin(){
+    begin(publicKey){
+      if(devices&&!devices.validKey(publicKey))return null
       for(const key of pending.keys())active(pending,key)
       if(pending.size>=32)return null
       const id=randomUUID(),code=randomUUID().slice(0,8).toUpperCase()
       if([...pending.values()].some(p=>p.code===code))return null
       const started=now()
-      pending.set(id,{code,started,end:started+120000})
+      pending.set(id,{publicKey,code,started,end:started+120000})
       return {id,code}
     },
     approve(id,previous){
       const entry=active(pending,id)
       if(!entry)return null
-      for(const key of sessions.keys())active(sessions,key)
+      for(const key of sessions.keys()){
+        const current=active(sessions,key)
+        if(current&&devices&&!devices.active(current.id))sessions.delete(key)
+      }
       if(sessions.size>=16&&!sessions.has(previous))throw Error('验收浏览器数量达到上限')
       if(!approved(entry.code,entry.started))return null
       pending.delete(id)
-      sessions.delete(previous)
-      const cookie=randomUUID()
-      sessions.set(cookie,{id,pages:new Map(),end:now()+8*3600000})
-      return cookie
+      if(devices)devices.enroll(id,entry.publicKey)
+      else sessions.delete(previous)
+      return resume(id)
     },
     status(id,cookie,page='default'){
       const owner=session(id,cookie)
@@ -77,12 +91,13 @@ export function browserPasses({phones,credential,approved,now=Date.now}){
     },
     redeem(cookie,{phone,password}){
       const owner=active(sessions,cookie)
-      if(!owner)return null
+      if(!owner||devices&&!devices.active(owner.id))return null
       const page=[...owner.pages.values()].find(p=>p.ticket?.password===password)
       if(!page?.ticket)return null
       const ticket=page.ticket
       delete page.ticket
       if(ticket.end<=now()||phone!==ticket.phone)return null
+      if(devices&&!devices.touch(owner.id))return null
       const record=credential(ticket.key)
       return record?.phone===phone&&typeof record.pw==='string'&&record.pw?record.pw:null
     }

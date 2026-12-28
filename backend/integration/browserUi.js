@@ -1,40 +1,101 @@
-// Use the same role menu and Vue form as the dedicated Edge launcher.
-// Only the pairing ID is shared between tabs of this origin. A separate HttpOnly cookie and a live
-// server-side approval are required; credentials never enter browser storage.
+// Serialized only by the local HTTPS harness. No phone, password or device
+// secret in the script. The private key remains a non-extractable CryptoKey.
 export function browserUi(mount){
   const target=location.origin+'/#/auth'
-  if(window!==top||typeof window.__qmsPick==='function')return
-  const slot='qms.acceptance.browser'
+  const banner=document.getElementById('qms-helper-status')
+  if(window!==top)return
   const page=crypto.randomUUID()
+  const signal='qms.acceptance.changed'
+  const channel=typeof BroadcastChannel==='function'?new BroadcastChannel(signal):null
+  const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)))
+  async function database(mode,value){
+    const wait=req=>new Promise((ok,no)=>{
+      req.onsuccess=()=>ok(req.result)
+      req.onerror=()=>no(req.error)
+      req.onblocked=()=>no(Error('blocked'))
+    })
+    const open=indexedDB.open('gs-qms-acceptance',1)
+    open.onupgradeneeded=()=>open.result.createObjectStore('devices')
+    const db=await wait(open)
+    try{
+      return await new Promise((ok,no)=>{
+        const tx=db.transaction('devices',mode==='get'?'readonly':'readwrite')
+        const store=tx.objectStore('devices')
+        const req=mode==='get'?store.get('current'):mode==='save'?store.put(value,'current'):store.delete('current')
+        tx.oncomplete=()=>ok(req.result)
+        tx.onabort=()=>no(tx.error)
+      })
+    }finally{db.close()}
+  }
   async function request(action,data){
     const response=await fetch('/_accept/'+action,{method:'POST',cache:'no-store',redirect:'error',
       headers:{'content-type':'application/json','x-qms-client':'web'},body:JSON.stringify({...data,page}),
-      signal:AbortSignal.timeout(6000)})
-    if(!response.ok)throw Error('本机确认已失效')
-    return response.json()
+      signal:AbortSignal.timeout(12000)})
+    const result=await response.json()
+    if(!response.ok||result.error)throw Error(result.error||'本机确认失败')
+    return result
   }
-  let current,dispose,expiry,checking=false
+  async function signed(device,action,params={}){
+    const {id,privateKey}=device
+    const {nonce}=await request('challenge',{id})
+    const message=JSON.stringify([location.origin,id,page,nonce,action,params.key??null,params.sequence??null])
+    const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privateKey,new TextEncoder().encode(message))
+    return request(action,{...params,id,nonce,signature:encode(sig)})
+  }
+  let box,dispose,working=false,revision=0,message=''
+  const locationOK=()=>location.href===target
   function detach(){
-    clearTimeout(expiry)
+    revision++
+    paired=undefined
     dispose?.()
     dispose=undefined
-    current?.remove()
-    current=undefined
+    box?.remove()
+    box=undefined
   }
-  function start(id,{choices,sequence,end}){
-    if(dispose||localStorage.getItem(slot)!==id)return
-    current?.remove()
-    current=undefined
-    const forget=async()=>{
-      if(localStorage.getItem(slot)===id)localStorage.removeItem(slot)
-      try{await request('forget',{id})}catch{/* Expired or offline. */}
-      location.reload()
+  function reset(reason=''){
+    detach()
+    message=reason
+    void sync()
+  }
+  function describe(e){
+    if(e?.message?.includes('撤销')||e?.message?.includes('过期')||e?.message?.includes('授权记录'))return e.message
+    if(e?.name==='TypeError'||e?.name==='TimeoutError')return '验收服务暂不可用，请重试或手动登录'
+    return '无法恢复设备授权，请检查浏览器存储并重新启用，或手动登录'
+  }
+  let paired
+  async function refreshStatus(){
+    const d=paired
+    if(!d||!dispose||!locationOK())return
+    try{await signed(d,'resume')}
+    catch(e){if(d===paired)reset(describe(e))}
+  }
+  function start(device,reply){
+    paired=device
+    let sequence=reply.sequence
+    box?.remove()
+    box=undefined
+    message=''
+    async function forget(){
+      try{
+        await signed(device,'forget')
+        await database('delete')
+        channel?.postMessage('revoked')
+        reset('已撤销本机验收授权，可手动登录或重新启用')
+      }catch(e){
+        if(banner)banner.textContent='撤销未确认，请重试或用本机撤销工具核对'
+      }
     }
     async function pick(_,key,requestId){
-      if(location.href!==target)return false
-      const result=await request('issue',{id,key,sequence:++sequence})
+      if(!locationOK())return false
+      let result
+      try{result=await signed(device,'issue',{key,sequence:++sequence})}
+      catch(e){
+        const current=document.querySelector('#qms-local-account')
+        if(current?.dataset.pending===requestId)reset(describe(e))
+        return false
+      }
       const picker=document.querySelector('#qms-local-account')
-      if(location.href!==target||picker?.value!==key||picker.dataset.pending!==requestId)return false
+      if(!locationOK()||picker?.value!==key||picker.dataset.pending!==requestId)return false
       const form=picker.closest('form')
       const user=form?.querySelector('input[autocomplete="username"]')
       const field=form?.querySelector('input[autocomplete="current-password"]')
@@ -45,73 +106,85 @@ export function browserUi(mount){
       }
       return true
     }
-    dispose=mount({target,choices},pick,forget)
-    expiry=setTimeout(()=>{
-      if(localStorage.getItem(slot)===id)localStorage.removeItem(slot)
-      detach()
-      sync()
-    },Math.max(1,end-Date.now()))
+    dispose=mount({target,choices:reply.choices},pick,forget)
   }
+  const host=()=>document.querySelector('[data-qms-entry],.auth-login .login-form form:has(input[autocomplete="current-password"]),.desk-bar,.auth-head,.join-top,.inspection .back-row')
   async function sync(){
-    if(location.href!==target||dispose||checking||current?.isConnected)return
-    const form=document.querySelector('.auth-login form:has(input[autocomplete="current-password"])')
-    const bar=document.querySelector('.desk-bar,.auth-head')
-    if(!form&&!bar)return
-    checking=true
+    if(!locationOK()){
+      const text=location.hash==='#/auth'?'请使用固定的本机验收地址，去掉额外参数':''
+      if(banner&&banner.textContent!==text)banner.textContent=text
+      return
+    }
+    if(dispose||working||box?.isConnected)return
+    const area=host()
+    if(!area){
+      if(banner&&!banner.textContent)banner.textContent='等待登录页或工作台，若未恢复请刷新'
+      return
+    }
+    if(banner)banner.textContent=''
+    const rev=revision
+    working=true
     try{
-      const id=localStorage.getItem(slot)
-      if(id){
-        const reply=await request('check',{id})
-        if(reply.choices){start(id,reply);return}
-        if(localStorage.getItem(slot)===id)localStorage.removeItem(slot)
+      const device=await database('get')
+      if(device&&!message){
+        const reply=await signed(device,'resume')
+        if(rev===revision&&locationOK())start(device,reply)
       }
-    }catch{/* Manual login remains available on storage or connection failure. */}
-    finally{checking=false}
-    if(dispose||location.href!==target)return
-    if(!(form||bar).isConnected){sync();return}
-    const box=current=document.createElement('div')
-    box.style.cssText='margin:0 0 16px;font-size:13px;color:#506780;line-height:1.7'
+    }catch(e){message=describe(e)}
+    finally{working=false}
+    if(rev!==revision||!area.isConnected){void sync();return}
+    if(dispose||!locationOK())return
+    const panel=box=document.createElement('div')
+    panel.style.cssText='margin:4px 0 10px;font-size:13px;color:#506780;line-height:1.7'
     const button=document.createElement('button')
     button.type='button'
     button.textContent='启用本机测试账号'
     button.style.cssText='color:#087868;font-size:14px;background:#e3f5f1;border:none;border-radius:5px;padding:6px 10px;cursor:pointer'
     const status=document.createElement('div')
     status.setAttribute('role','status')
-    box.append(button,status)
-    if(form)form.prepend(box)
-    else{
-      box.style.margin='0 0 0 auto'
-      bar.append(box)
+    status.textContent=message||'首次使用请在本机确认，可直接手动登录'
+    panel.append(button,status)
+    if(message){
+      const retry=document.createElement('button')
+      retry.type='button'
+      retry.textContent='重试恢复'
+      retry.onclick=()=>reset()
+      panel.append(retry)
     }
+    if(area.tagName==='FORM')area.prepend(panel)
+    else area.append(panel)
     button.onclick=async event=>{
-      if(!event.isTrusted)return
+      if(!event.isTrusted||button.disabled)return
       button.disabled=true
       try{
-        const {id,code}=await request('begin',{})
+        const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify'])
+        const publicKey=encode(await crypto.subtle.exportKey('spki',pair.publicKey))
+        const {id,code}=await request('begin',{publicKey})
         status.textContent='本机确认码 '+code+' · 请在「确认内置浏览器」中输入，2 分钟内有效。'
         const end=Date.now()+120000
-        while(Date.now()<end&&box.isConnected&&location.href===target){
-          const reply=await request('check',{id})
-          if(!box.isConnected||location.href!==target)return
-          if(reply.choices){
-            localStorage.setItem(slot,id)
-            start(id,reply)
+        while(Date.now()<end&&panel.isConnected&&locationOK()){
+          const result=await request('check',{id})
+          if(!panel.isConnected||!locationOK())return
+          if(result.approved){
+            const device={id,privateKey:pair.privateKey}
+            await database('save',device)
+            channel?.postMessage('paired')
+            reset()
             return
           }
-          await new Promise(resolve=>setTimeout(resolve,1200))
+          await new Promise(done=>setTimeout(done,1200))
         }
         status.textContent='确认已超时，请重新启用。'
-      }catch{status.textContent='本机确认不可用，请重试或手动登录。'}
+      }catch(e){status.textContent=describe(e)}
       finally{button.disabled=false}
     }
   }
-  const observer=new MutationObserver(sync)
-  observer.observe(document,{childList:true,subtree:true})
-  window.addEventListener('storage',event=>{
-    if(event.key!==slot&&event.key!==null)return
-    detach()
-    sync()
-  })
-  window.addEventListener('hashchange',sync)
-  sync()
+  if(channel)channel.onmessage=()=>reset()
+  new MutationObserver(sync).observe(document,{childList:true,subtree:true})
+  window.addEventListener('hashchange',()=>reset())
+  window.addEventListener('focus',refreshStatus)
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshStatus()})
+  window.addEventListener('online',()=>{if(!dispose)reset();else void refreshStatus()})
+  window.addEventListener('pageshow',e=>{if(e.persisted)reset()})
+  void sync()
 }
