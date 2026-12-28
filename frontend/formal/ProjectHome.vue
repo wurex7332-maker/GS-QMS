@@ -1,16 +1,25 @@
 <script setup>
+import {lanes} from './qePlan.js'
 import {computed} from 'vue'
-import {ElButton,ElIcon,ElTable,ElTableColumn} from 'element-plus'
+import {ElButton,ElIcon,ElTable,ElTableColumn,ElTag} from 'element-plus'
 import {FolderOpened,Tickets,Warning,Finished,Clock,ArrowRight,Plus} from '@element-plus/icons-vue'
 import '../src/qe/desk.css'
 
 // Preserve QeDesk sections. A visible record is not evidence of a stage,
 // urgency, completion, assignment or verification result.
-const props=defineProps(['data','lists','selected','emptyReason'])
-defineEmits(['open','inspect'])
+const props=defineProps({data:Object,lists:Object,selected:String,emptyReason:Function,actor:Object,scroll:Object,full:Boolean})
+defineEmits(['open','inspect','project'])
 const cards=computed(()=>props.lists.projects??[])
-const projectCount=computed(()=>!cards.value.length&&props.emptyReason('projects')==='暂无接入记录'?'—':cards.value.length)
-const phases=['FOT','试产','销售样','量产']
+const entries=computed(()=>props.data.qe?.rows??[])
+const projectCount=computed(()=>cards.value.length+entries.value.length)
+const current=({project:p})=>p.phases[p.current]
+const next=({project:p})=>p.phases[p.current+1]
+const leads=computed(()=>entries.value.filter(r=>r.project.lead===props.actor.person).length)
+const assists=computed(()=>entries.value.filter(r=>r.project.assist.includes(props.actor.person)).length)
+function duty({project:p}){
+  if(p.lead===props.actor.person)return '主负责 QE'
+  return p.assist.includes(props.actor.person)?'协助 QE':'授权查阅'
+}
 const colors=['#3678dc','#089989','#865dcc','#d98a19']
 const canSee=area=>props.data.menu.includes(area)
 const indicators=[
@@ -25,7 +34,7 @@ const follow=computed(()=>[...(props.lists.issues??[])].sort((a,b)=>Number(tasks
 <template>
 <div class="qdesk">
   <main>
-    <div class="qstats" v-if="stats.length">
+    <div class="qstats" v-if="!full&&stats.length">
       <button v-for="[name,area,ic,color] in stats" :key="name" :style="{'--accent':color}" :disabled="area!=='projects'"
         :aria-label="name" @click="$emit('open',area)">
         <ElIcon><component :is="ic"/></ElIcon>
@@ -34,19 +43,32 @@ const follow=computed(()=>[...(props.lists.issues??[])].sort((a,b)=>Number(tasks
       </button>
     </div>
     <template v-if="canSee('projects')">
-      <div class="qlabel qflex"><h2>我的项目</h2><small>项目阶段与进度统计暂未接入</small>
+      <div class="qlabel qflex"><h2>我的项目</h2><small>{{leads}} 个主负责　·　{{assists}} 个协助</small>
         <div class="qright qflex">
-          <ElButton link type="primary" @click="$emit('open','projects')">全部项目 {{projectCount}} ›</ElButton>
-          <ElButton v-if="data.rights.some(r=>r.area==='projects'&&r.ops.includes('add'))" type="primary" :icon="Plus" disabled>建立项目 · 暂未接入</ElButton>
+          <ElButton v-if="!full" link type="primary" @click="$emit('open','projects')">全部项目 {{projectCount}} ›</ElButton>
+          <ElButton v-if="data.qe?.self||data.qe?.assign" type="primary" :icon="Plus" @click="$emit('project',null,'create')">建立项目</ElButton>
         </div>
       </div>
-      <div class="qcards">
-        <div v-for="(phase,i) in phases" :key="phase" class="qe-lane" :style="{'--accent':colors[i]}">
-          <div class="lane-label"><b>{{phase}}</b></div>
-          <div class="lane-empty">暂未接入</div>
+      <div class="qcards" @scroll="scroll.left=$event.target.scrollLeft" @vue:mounted="v=>v.el.scrollLeft=scroll.left||0">
+        <div v-for="(lane,i) in lanes(entries)" :key="lane.name" class="qe-lane" :style="{'--accent':colors[i%4]}">
+          <div class="lane-label"><b>{{lane.name}}</b><span v-if="lane.items.length">{{lane.items.length}} 个项目</span></div>
+          <div class="qe-lane-body" :class="{compact:!full}" @scroll="scroll['lane:'+lane.name]=$event.target.scrollTop"
+            @vue:mounted="v=>v.el.scrollTop=scroll['lane:'+lane.name]||0">
+            <small v-if="!lane.items.length" class="lane-empty">暂无项目</small>
+            <section v-for="row in lane.items" :key="row.project.id" :class="{selected:row.project.id===selected}">
+              <div class="qflex"><h2>{{row.project.name}} · {{row.project.spec}}</h2><ElTag size="small">{{current(row).name}}</ElTag><small class="qright">{{duty(row)}}</small></div>
+              <div class="qflex"><small>{{row.project.group}}　{{row.project.engineer}}</small><small class="qright">主负责 {{row.members.find(m=>m.id===row.project.lead)?.name}}</small></div>
+              <div class="qflex"><small>本阶段目标 {{current(row).target||'未填写'}}</small></div>
+              <div class="qflex qfoot">
+                <ElButton size="small" @click="$emit('project',row,'history')">变更记录</ElButton>
+                <ElButton class="qright" size="small" @click="$emit('project',row,'edit')">{{row.edit?'项目设置':'查看项目'}}</ElButton>
+                <ElButton v-if="row.edit&&next(row)" size="small" type="primary" @click="$emit('project',row,'advance')">进入 {{next(row).name}}</ElButton>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
-      <div class="qcards">
+      <div v-if="cards.length" class="qcards">
         <div class="unstaged" style="--accent:#3678dc">
           <div class="qe-lane-body compact">
             <small v-if="!cards.length" class="lane-empty">{{emptyReason('projects')}}</small>
@@ -61,7 +83,7 @@ const follow=computed(()=>[...(props.lists.issues??[])].sort((a,b)=>Number(tasks
         </div>
       </div>
     </template>
-    <div class="qwork">
+    <div v-if="!full" class="qwork">
       <section v-if="canSee('issues')">
         <div class="qflex qstrip"><h2>优先跟进</h2><small>本人待办优先</small>
           <ElButton class="qright" type="primary" link @click="$emit('open','issues')">问题台账</ElButton>
@@ -111,11 +133,13 @@ const follow=computed(()=>[...(props.lists.issues??[])].sort((a,b)=>Number(tasks
 .qdesk .qstats button:disabled .el-icon:last-child{visibility:hidden}
 .qdesk section{max-width:none;margin:0;padding:0;min-width:0}
 .qdesk .qwork>section:only-child{grid-column:1/-1}
-.qdesk .qe-lane-body{display:grid;padding:0;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:10px}
+.qdesk .unstaged .qe-lane-body{display:grid;padding:0;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:10px}
 .qdesk .qe-lane-body .lane-empty{grid-column:1/-1}
 .qdesk .qcards section{margin-bottom:7px;padding:12px 16px 3px;overflow-wrap:anywhere}
 .qdesk .qcards .selected{background:#ecf5ff}
 .qdesk .qstats button:disabled{cursor:not-allowed;border-color:#dce5ef}
 .qdesk .qstats button small{display:block;line-height:34px}
+.qdesk .qe-lane{flex-basis:290px}
+.qdesk .qe-lane-body{display:block}
 .qdesk .qlabel{height:auto;min-height:46px;flex-wrap:wrap}
 </style>

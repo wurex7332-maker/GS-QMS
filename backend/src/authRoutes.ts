@@ -1,3 +1,4 @@
+import {qeApi,type QeAction} from './qeContract.ts'
 import {paperApi,type PaperAction} from './paperContract.ts'
 import type { FastifyInstance,FastifyRequest } from 'fastify'
 import { authApi,authError,type Kind } from './authContract.ts'
@@ -5,7 +6,7 @@ import { authApi,authError,type Kind } from './authContract.ts'
 export type Context={cookie?:string,csrf?:string,id:string}
 export interface AuthProvider {
   run:(kind:Kind,ctx:Context,input:unknown)=>Promise<{data:unknown,cookie?:string|null}>
-  rejected?:(ctx:Context,input:unknown,kind:PaperAction|'assignRolesV3'|'configureRoleV3'|'manage'|'saveRole'|'configureRole'|'configureRoleV2'|'assignRoles'|'assignRolesV2'|'templatePublish'|'templateCheck'|'templateReceipt')=>Promise<void>
+  rejected?:(ctx:Context,input:unknown,kind:QeAction|PaperAction|'assignRolesV3'|'configureRoleV3'|'manage'|'saveRole'|'configureRole'|'configureRoleV2'|'assignRoles'|'assignRolesV2'|'templatePublish'|'templateCheck'|'templateReceipt')=>Promise<void>
 }
 const errors={
   400:['INVALID_REQUEST','请检查填写内容与办理依据'],
@@ -29,9 +30,9 @@ export function context(req:FastifyRequest):Context{
 export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
   for(const kind of Object.keys(authApi) as Kind[]){
     const route=authApi[kind]
-    const audited=Object.hasOwn(paperApi,kind)||kind==='configureRoleV3'||kind==='assignRolesV3'||kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='configureRoleV2'||kind==='assignRoles'||kind==='assignRolesV2'||
+    const audited=Object.hasOwn(qeApi,kind)||Object.hasOwn(paperApi,kind)||kind==='configureRoleV3'||kind==='assignRolesV3'||kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='configureRoleV2'||kind==='assignRoles'||kind==='assignRolesV2'||
       kind==='templatePublish'||kind==='templateCheck'||kind==='templateReceipt'
-    const bodyLimit=kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
+    const bodyLimit=kind in qeApi?256*1024:kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
       ['paperCalendar','configureRoleV3','previewAccessV3','previewAssignmentsV3','assignRolesV3','saveRole','configureRole','configureRoleV2','previewAccess','previewAccessV2','previewAssignmentsV2','assignRoles','assignRolesV2','previewAssignments'].includes(kind)?512*1024:4096
     app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit,
       async onError(req){
@@ -60,7 +61,9 @@ export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
             try{await provider?.rejected?.(ctx,req.body,kind as Parameters<NonNullable<AuthProvider['rejected']>>[2])}catch{status=503}
           }
           const [code,standard]=errors[status]??errors[500]
-          const message=kind in paperApi&&status===422?'请核对纸单、模板、供应商和公司日历':
+          const message=kind in qeApi&&status===409?'项目版本、阶段引用或请求已变化，请刷新后核对':
+            kind in qeApi&&status===403?'项目职责、成员资格或授权范围不符，请重新核对':
+            kind in paperApi&&status===422?'请核对纸单、模板、供应商和公司日历':
             kind in paperApi&&status===409?'纸单状态或版本已变化，请重新查询，原记录未被覆盖':
             kind==='snapshotRead'&&(status===403||status===409)
             ?'查询已失效或无权读取，请整体刷新':kind.startsWith('template')&&status===409

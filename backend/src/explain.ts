@@ -27,8 +27,8 @@ export function scopeNames(rows:ObjectRow[]){
   }
   return new Map([...labels].filter(([key,name])=>name&&!conflicts.has(key)))
 }
-export function explain(person:string,active:Source[],rows:ObjectRow[],materials:string[]=[],sites?:{role_id:string,name:string}[]){
-  const labels=scopeNames(rows)
+export function explain(person:string,active:Source[],rows:ObjectRow[],materials:string[]=[],sites?:{role_id:string,name:string}[],extraNames?:Map<string,string>){
+  const labels=new Map([...scopeNames(rows),...extraNames??[]])
   function scopeText(keys:string[]){
     const groups=new Map<string,string[]>()
     for(const key of keys){

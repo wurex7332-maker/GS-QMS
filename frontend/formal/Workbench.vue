@@ -16,7 +16,7 @@ import InspectionManager from './InspectionManager.vue'
 const templatesOpen=ref(false)
 const paperView=shallowRef(),paperPage=ref(false),paperDialog=ref()
 const filters=reactive({home:newFilters(),ledger:newFilters()})
-const position={home:0,ledger:0}
+const position={home:0,ledger:0,projects:0}
 let firstQueue=true
 const historySource=ref('home')
 const onHistory=computed(()=>view.value==='reports'&&iqc.value)
@@ -40,6 +40,10 @@ function openArea(area){
   load(area)
 }
 import ProjectHome from './ProjectHome.vue'
+import ProjectEditor from './ProjectEditor.vue'
+const editor=ref(),projectScroll={home:{},projects:{}}
+function openProject(record,mode){editor.value?.open(record,mode)}
+function reloadProjects(id){selected.value=id;load()}
 import {pageMenus} from '../src/quality/iqcMenus.js'
 import {House,Checked,Folder,Grid,Document} from '@element-plus/icons-vue'
 import {Setting,User,Key,Clock,SwitchButton} from '@element-plus/icons-vue'
@@ -139,7 +143,7 @@ async function inspect(row){
   finally{if(n===serial)loading.value=false}
 }
 function operationsText(r){
-  return actionLabels(r.ops).join('、')||(r.ops.includes('view')?'仅查看':'暂无')
+  return actionLabels(r.ops,r.area).join('、')||(r.ops.includes('view')?'仅查看':'暂无')
 }
 function condition(r){
   if(r.area==='templates')return r.reasons.join(' · ')||[
@@ -169,6 +173,7 @@ async function drill(id){
   finally{if(n===serial)loading.value=false}
 }
 async function load(next=view.value,open=false,keepPage=0){
+  if(editor.value?.opened)return
   if((props.locked||props.pendingAccount&&view.value==='admin') && next!=='admin')return
   if(view.value==='admin'&&next!=='admin'&&!await props.canLeave())return
   const n=++serial
@@ -205,6 +210,10 @@ async function load(next=view.value,open=false,keepPage=0){
         paperView.value=null;paperPage.value=false
         problem.value='纸单授权已变化，请按最新范围重新打开。已开始的检验计时保留。'
       }else paperView.value={...paperView.value,home:d.paper}
+    }
+    if((next==='projects'||next==='home'&&['qe','combined'].includes(homeFor(d.rights)))&&d.menu.includes('projects')){
+      d.qe=await props.call('qeProjects')
+      if(n!==serial)return
     }
     const homeRows=next==='home'||ledger?await readHome(d,ledger):{}
     if(n!==serial)return
@@ -272,7 +281,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
           <PaperList compact :data="data" :filters="filters.home" :other="other" :selected="selected"
             @open="openPaper" @go="openArea" @inspect="inspect"/>
         </IncomingHome>
-        <ProjectHome v-if="qe" :data="data" :lists="lists" :empty-reason="emptyReason" :selected="selected" @open="load" @inspect="inspect"/>
+        <ProjectHome v-if="qe" :scroll="projectScroll.home" :actor="actor" @project="openProject" :data="data" :lists="lists" :empty-reason="emptyReason" :selected="selected" @open="load" @inspect="inspect"/>
         <section v-if="sourceAreas.length||!data.menu.length" class="desk">
           <div class="links">
             <ElButton v-for="a in sourceAreas" :key="a" @click="load(a)">{{areas[a]}}</ElButton>
@@ -293,7 +302,10 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       </template>
       <PaperList v-else-if="data&&onLedger" :data="data" :filters="filters.ledger" :other="other" :selected="selected"
         @open="openPaper" @go="openArea" @inspect="inspect"/>
-      <section class="desk" v-else-if="data&&snapshot">
+      <template v-else-if="data&&snapshot">
+      <ProjectHome v-if="view==='projects'" full :data="data" :lists="{}" :actor="actor" :scroll="projectScroll.projects"
+        :empty-reason="emptyReason" :selected="selected" @project="openProject"/>
+      <section v-if="view!=='projects'||snapshot.total" class="desk">
       <div class="summary">
         <ElTag v-if="onHistory" type="info">只读查询</ElTag>
         <span>数据截至 {{new Date(snapshot.cutoff).toLocaleString()}} · 共 {{snapshot.total}} 条</span>
@@ -310,7 +322,9 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
         <ElButton :disabled="snapshot.page*snapshot.filter.size>=snapshot.total||loading" @click="load(view,false,snapshot.page+1)">下一页</ElButton>
       </div>
       </section>
+      </template>
     </div>
+    <ProjectEditor v-if="data?.qe" ref="editor" :call="call" :actor="actor" :info="data.qe" @refresh="reloadProjects"/>
     <ElDrawer v-model="showDetail" :title="onHistory?'历史报告详情':snapshot?'快照明细':'记录明细'" destroy-on-close>
       <template v-if="detail">
         <p>第 {{detail.version}} 版<span v-if="snapshot"> · {{new Date(snapshot.cutoff).toLocaleString()}}</span></p>

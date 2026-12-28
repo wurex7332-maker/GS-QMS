@@ -1,3 +1,5 @@
+import {projectPolicy,qeScopeNames} from './qePolicy.ts'
+import {readProjects} from './qeStore.ts'
 import {scopeNames,explain} from './explain.ts'
 import {authority,materialIndex} from './inspectionScope.ts'
 import {desk} from './workbench.ts'
@@ -68,6 +70,9 @@ async function directory(db:Client){
   return {people,roles,managers,history}
 }
 // Derive changes from locked templates, never from client-supplied scopes or members.
+async function allNames(db:Client,rows:Parameters<typeof scopeNames>[0]){
+  return new Map([...scopeNames(rows),...await qeScopeNames(db)])
+}
 async function propose(db:Client,actor:Session,cmd:Assignment,extended:number){
   if(cmd.person===actor.person)deny(403)
   if(!unique(cmd.changes.map(c=>c.id)))deny(400)
@@ -76,7 +81,7 @@ async function propose(db:Client,actor:Session,cmd:Assignment,extended:number){
   if(!target||users.some(p=>p.person===cmd.person&&p.account!==cmd.account&&p.masked===target.masked))deny(409)
   const roles=await templates(db)
   const rows=await objects(db)
-  const names=scopeNames(rows)
+  const names=await allNames(db,rows)
   const updates=cmd.changes.map(c=>{
     const prior=roles.find(r=>r.id===c.id)
     if(!prior||prior.version!==c.version)deny(409)
@@ -111,13 +116,27 @@ function withoutPaper<T extends {features:Role['features']}>(r:T){
 function withoutTemplates<T extends {features:Role['features']}>(r:T){
   return {...r,features:withoutPaper(r).features.filter(f=>f.area!=='templates')}
 }
-async function describe(db:Client,person:string,roles:Parameters<typeof explain>[1],rows:Parameters<typeof explain>[2],extended:number){
+async function describe(db:Client,person:string,account:string,roles:Parameters<typeof explain>[1],rows:Parameters<typeof explain>[2],extended:number){
   if(!extended)return explain(person,roles.map(withoutTemplates),rows)
   const codes=roles.some(r=>r.features.some(f=>f.area==='templates'))?
     (await db.query(materialIndex)).rows.map(r=>String(r.code)):[]
   if(extended<3)return explain(person,roles.map(withoutPaper),rows,codes)
   const sites=await db.query('select r.role_id,s.name from iqc_site_role r join iqc_site s on s.code=r.site order by s.code')
-  return explain(person,roles,rows,codes,sites.rows)
+  if(!roles.some(g=>g.features.some(f=>f.area==='projects')))return explain(person,roles,rows,codes,sites.rows)
+  const policy=await projectPolicy(db,person,account)
+  const projects=await readProjects(db)
+  const names=await qeScopeNames(db)
+  return roles.flatMap(g=>explain(person,[g],rows,codes,sites.rows,names).map(item=>{
+    if(item.area!=='projects')return item
+    const visible=projects.filter(p=>policy.allows(g,p,'view'))
+    const ops:Op[]=item.count||visible.length?['view']:[]
+    if(policy.create(g))ops.push('add')
+    if(visible.some(p=>policy.allows(g,p,'edit')))ops.push('edit')
+    const reasons=item.reasons.filter(s=>!s.endsWith('未满足办理条件')&&(!visible.length||
+      !['暂无接入记录','无符合职责与范围的记录'].includes(s)))
+    if(ops.includes('edit'))reasons.push(g.profile==='qe'?'仅主负责可维护，不能更换主负责':'限所辖项目，可调整主负责')
+    return {...item,count:item.count+visible.length,ops,reasons}
+  }))
 }
 
 async function previewChanges(db:Client,actor:Session,cmd:Assignment,extended:number){
@@ -127,7 +146,7 @@ async function previewChanges(db:Client,actor:Session,cmd:Assignment,extended:nu
     return role.members.filter(m=>m.account===cmd.account&&m.person===cmd.person&&m.binding===cmd.binding&&live(m))
       .map(m=>({...role,limit:m.limit,until:m.until}))
   })
-  const items=await describe(db,cmd.person,grants,rows,extended)
+  const items=await describe(db,cmd.person,cmd.account,grants,rows,extended)
   return {items,reasons:items.length?[]:['当前账号没有有效功能授权']}
 }
 
@@ -135,7 +154,7 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
   const extended=kind.endsWith('V3')?3:kind.endsWith('V2')?2:0
   if(kind==='myAccess'||kind==='myAccessV2'||kind==='myAccessV3'){
     const rows=await objects(db)
-    const items=await describe(db,actor.person,await assignments(db,actor),rows,extended)
+    const items=await describe(db,actor.person,actor.account,await assignments(db,actor),rows,extended)
     const row=(await db.query(`select left(phone,3)||'****'||right(phone,4) as masked,
       array(select path from directory_membership where person_id=$2 order by path) as paths
       from auth_account where id=$1 and person=$2`,[actor.account,actor.person])).rows[0]
@@ -161,7 +180,7 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
     const {roles,history,people,managers}=await directory(db)
     const paths=(await db.query('select person_id,array_agg(path order by path) as paths from directory_membership group by person_id')).rows
     const departments=new Map(paths.map(row=>[row.person_id,row.paths]))
-    const names=Array.from(scopeNames(await objects(db)),([key,label])=>({key,label}))
+    const names=Array.from(await allNames(db,await objects(db)),([key,label])=>({key,label}))
     const projectRole=(role:ConfiguredRole)=>extended===3?role:extended?withoutPaper(role):withoutTemplates(role)
     return {names,roles:roles.map(projectRole),
       history:history.map(h=>({...h,before:h.before?projectRole(h.before):null,after:projectRole(h.after)})),
@@ -175,7 +194,7 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
     if(role&&(!member||!live(member)))return {items:[],reasons:[member?'授权已过期':'未分配给此账号']}
     const list=role&&member?[{...role,limit:member.limit,until:member.until}]:
       await assignments(db,{...actor,person,account})
-    const items=await describe(db,person,list,await objects(db),extended)
+    const items=await describe(db,person,account,list,await objects(db),extended)
     return {items,reasons:items.length?[]:['当前账号没有有效功能授权']}
   }
   if(kind==='roles'){
@@ -248,7 +267,7 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
   const limits=[...(scoped?.role.defaults??[]),...next.members.flatMap(m=>m.limit),
     ...(prior?.defaults??[]),...previous.flatMap(m=>m.limit)]
   if(!removeOnly&&limits.length){
-    const names=scopeNames(await objects(db))
+    const names=await allNames(db,await objects(db))
     if(limits.some(k=>!names.has(k)))deny(409)
   }
   if(scoped&&!scoped.role.defaults)deny(400)
