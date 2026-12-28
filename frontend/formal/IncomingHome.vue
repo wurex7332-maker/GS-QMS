@@ -4,13 +4,17 @@ import {ElButton,ElIcon,ElInput,ElSelect,ElDatePicker,ElRadioGroup,ElRadioButton
 import {Plus,Calendar,CircleCheck,Clock,Warning,Search,ArrowRight} from '@element-plus/icons-vue'
 import {areas,operations} from '../../backend/src/permission'
 import '../src/quality/quality.css'
+import PaperList from './PaperList.vue'
 import {incomingRows} from './home.js'
 
 // UI-T06 IqcWorkbench, WorkMetrics and TimelinessStrip presentation.
 // Do not import their sample batches, local operator or inspection editor.
 const props=defineProps(['data','rows','emptyReason','lead','selected'])
 const search=defineModel('search'),onlyMine=defineModel('onlyMine')
-defineEmits(['open','inspect','templates'])
+defineEmits(['open','inspect','templates','paper'])
+const paperSearch=defineModel('paperSearch'),paperState=defineModel('paperState')
+const paper=computed(()=>props.data.paper)
+const mayStart=computed(()=>paper.value?.sites.some(s=>s.start))
 const canOpen=computed(()=>props.data.templates?.read)
 const categories=[['due','应完成',Calendar],['onTime','按时完成',CircleCheck],['lateDone','超期完成',Clock],['lateOpen','超期未完成',Warning]]
 const tasks=computed(()=>props.data.tasks.filter(t=>['ledger','reports'].includes(t.area)))
@@ -66,8 +70,9 @@ const canSee=area=>props.data.menu.includes(area)
           <div>
             <span class="start-label">工作待办　/　纸质收货单</span>
             <h2>来料检验</h2>
-            <p>{{canOpen?'按料号查阅共用标准，检验录入暂未接入':'检验录入暂未接入'}}</p>
-            <ElButton type="primary" :icon="Plus" size="large" disabled>开始来料检验</ElButton>
+            <p>{{mayStart?'按料号调取模板，按收货单确认本批供应商。':'检验录入暂未接入当前岗位或厂区'}}</p>
+            <ElButton type="primary" :icon="Plus" size="large" :disabled="!mayStart" @click="$emit('paper','new')">开始来料检验</ElButton>
+            <ElButton v-if="paper?.manage" size="large" @click="$emit('paper','calendar')">工作日历</ElButton>
             <ElButton v-if="canOpen" size="large" @click="$emit('templates')">检验模板管理</ElButton>
           </div>
         <svg viewBox="0 0 356 146" aria-label="主轴尺寸示意" role="img">
@@ -85,6 +90,7 @@ const canSee=area=>props.data.menu.includes(area)
           <g font-size="12" fill="#245d8e" font-family="Consolas"><text x="135" y="131">50 ± 0.10</text><text x="170" y="23">3 ± 0.03</text><text x="266" y="14" fill="#087e74">Φ10 ± 0.02</text></g>
         </svg>
         </div>
+        <PaperList v-if="paper?.sites.length" v-model:search="paperSearch" v-model:state="paperState" :data="paper" @open="(...args)=>$emit('paper',...args)"/>
         <div ref="queuePanel" class="panel recent">
           <div class="between">
             <div class="line">

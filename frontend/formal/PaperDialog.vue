@@ -1,0 +1,333 @@
+<script setup>
+import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
+import {ElButton,ElInput,ElSelect,ElOption,ElAutocomplete,ElForm,ElFormItem,ElDatePicker,ElTag,ElMessage} from 'element-plus'
+import {ElDialog,ElMessageBox,mayDiscard} from '../src/iqcDialog'
+import {paperApi,sheet,deadline,plan,calendarIssue} from '../../backend/src/paperContract'
+import {pendingAction} from './pending'
+import {ElConfigProvider} from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
+import PaperCalendar from './PaperCalendar.vue'
+import StandardPoints from './StandardPoints.vue'
+import {version} from './standards'
+
+const props=defineProps(['view','actor','call'])
+const emit=defineEmits(['close'])
+const {home,item}=props.view
+const mode=ref(props.view.mode)
+const busy=ref(false),loading=ref(false),problem=ref(''),notice=ref(''),field=ref('')
+const sites=computed(()=>mode.value==='new'?home.sites.filter(s=>s.start):home.sites)
+const paper=ref(item?.paper?{...item.paper}:{site:sites.value[0]?.code,number:'',lot:'',supplier:'',supplierId:null,
+  code:'',quantity:'',received:home.today,template:null})
+const current=ref(item),choices=ref(),note=ref(''),asking=ref(false)
+async function suggestMaterials(query,done){
+  try{
+    const result=await props.call('templateListV2')
+    const text=query.trim().toLowerCase()
+    done(result.items.filter(t=>t.version&&[t.code,t.name].some(s=>s.toLowerCase().includes(text))).map(t=>({value:t.code,name:t.name})))
+  }catch{done([]);warn('料号候选读取失败，请核对权限或重试')}
+}
+const cal=home.calendar
+const calendar=ref(cal?{from:cal.from,to:cal.to,week:[...cal.week],off:[...cal.off],on:[...cal.on],notice:cal.notice}:
+  {from:'',to:'',week:[],off:[],on:[],notice:''})
+const site=computed(()=>home.sites.find(s=>s.code===paper.value.site))
+const editing=computed(()=>['new','known'].includes(mode.value))
+const heading=computed(()=>({new:'开始来料检验',find:'查询纸单',review:'纸单来源核实',known:'已知来料 · 未检',
+  active:'初检 · 已开始计时',batch:'来料批次 · 已建立',calendar:'维护公司工作日历'})[mode.value])
+const payload=computed(()=>({...paper.value,quantity:Number(paper.value.quantity),template:choices.value?.template?.id??null}))
+const dateTime=v=>new Date(v).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'})
+const snapshot=()=>JSON.stringify([paper.value,calendar.value,note.value])
+let baseline=snapshot(),seq=0
+const standards=ref(),sourceError=ref('')
+let reading=0
+watch(()=>[mode.value,current.value],async()=>{
+  const n=++reading
+  standards.value=null
+  sourceError.value=''
+  if(!['active','batch'].includes(mode.value)||!paper.value.template)return
+  const {code,template}=paper.value
+  try{
+    const history=(await props.call('templateHistory')).items.find(r=>r.id===template)
+    if(!history)throw Error()
+    const {record}=await props.call('templateReadV2',{code,version:history.version})
+    if(record?.id!==template)throw Error()
+    if(n===reading)standards.value=record
+  }catch{
+    if(n===reading)sourceError.value='未能读取起检时的模板，请核对访问权限或重新打开'
+  }
+},{immediate:true})
+const tracker=pendingAction({
+ getItem:k=>history.state?.[k]??null,
+ setItem:(k,v)=>history.replaceState({...history.state,[k]:v},''),
+ removeItem:k=>{const s={...history.state};delete s[k];history.replaceState(s,'')}
+},'paper.'+props.actor.person+'.'+props.actor.account)
+const pending=ref(!!tracker.read())
+function warn(text,invalid=''){
+  field.value=invalid
+  problem.value=text
+  ElMessage.warning({message:text,grouping:true})
+}
+function guard(e){
+  if(busy.value||baseline!==snapshot()){e.preventDefault();e.returnValue=true}
+}
+onMounted(()=>window.addEventListener('beforeunload',guard))
+onUnmounted(()=>{seq++;window.removeEventListener('beforeunload',guard)})
+async function close(){
+  if(busy.value)return
+  if(await mayDiscard(baseline!==snapshot(),'纸单或日历信息'))emit('close')
+}
+async function loadChoices(){
+  const n=++seq
+  choices.value=null
+  const {site,code}=paper.value
+  loading.value=false
+  if(!editing.value||!code||!site||!home.sites.find(s=>s.code===site)?.start)return
+  loading.value=true
+  try{
+    const result=await props.call('paperChoices',{site,code})
+    if(n===seq)choices.value=result
+  }catch(e){
+    if(n===seq)warn(e.status?e.message:'模板或供货方读取失败，请重新读取')
+  }finally{if(n===seq)loading.value=false}
+}
+watch(()=>[mode.value,paper.value.site,paper.value.code],loadChoices,{immediate:true})
+function clearSupplier(){
+  paper.value.supplier=''
+  paper.value.supplierId=null
+  notice.value=''
+}
+function suggest(text,done){
+  done((choices.value?.suppliers||[]).filter(s=>s.name.toLowerCase().includes(text.trim().toLowerCase())).map(s=>({...s,value:s.name})))
+}
+function show(next,data,message=''){
+  mode.value=next;current.value=data
+  if(data?.paper)paper.value={...data.paper}
+  asking.value=false;note.value='';problem.value='';notice.value=message
+  baseline=snapshot()
+}
+function identify(){
+  const {site,number}=paper.value
+  if(!site||!number){warn('请先确认收货厂区和收货单号','number');return}
+  return {site,number}
+}
+async function run(work){
+  if(busy.value)return
+  busy.value=true
+  problem.value=notice.value=field.value=''
+  try{await work()}
+  catch(e){
+    if(e.status===403&&tracker.read())return warn('当前无权核对原请求，请联系管理员恢复授权。其他单据可在新标签页办理。')
+    warn(e.status?e.message:'服务暂不可用，请重试或核对上次结果')
+  }finally{busy.value=false;pending.value=!!tracker.read()}
+}
+function find(){
+  const ref=identify()
+  if(!ref)return
+  return run(async()=>{
+    const result=await props.call('paperFind',ref)
+    if(result.batch)return show('batch',result.batch,'已有批次，原记录保持不变')
+    if(result.start)return show('active',result.start,'已恢复本人的起算时间')
+    if(result.issue&&!result.issue.answer)return show('review',result.issue)
+    if(result.known)return show('known',{paper:result.known},result.issue?.answer?'组长已核实 · '+result.issue.answer:'')
+    if(result.issue?.answer&&site.value?.start){
+      return show('new',result.issue,'组长已核实 · '+result.issue.answer)
+    }
+    notice.value='无记录 · 该纸单未在系统登记'
+  })
+}
+async function done(r){
+  if(r.state==='unknown')return warn('尚未查到结果，请重新核对或作废未提交请求')
+  if(r.state==='void'){notice.value='本次请求未生效，可以重新办理';return}
+  const message={paperStart:'已进入检验',paperSave:'已建立来料批次',paperDiscard:'已放弃，未建批',
+    paperRaise:'已交组长核实',paperResolve:'已记录核实依据',paperCalendar:'公司工作日历已更新'}[r.action]
+  ElMessage.success(message)
+  if(['paperStart','paperSave'].includes(r.action)){
+    const fresh=await props.call('paperHome')
+    const record=(r.action==='paperStart'?fresh.active:fresh.batches).find(v=>v.id===r.id)
+    if(record)return show(r.action==='paperStart'?'active':'batch',record,message)
+  }
+  emit('close')
+}
+async function send(action,body){
+  if(!paperApi[action].input.safeParse({...body,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
+    return warn('请检查日期和必填信息')
+  const response=await tracker.send(action,props.actor.epoch,JSON.parse(JSON.stringify(body)),async({operation,...data})=>{
+    try{return await props.call(operation,data)}
+    catch(e){
+      if([400,401,403,409,422].includes(e.status))tracker.rejected({operation,key:data.key})
+      if(e.status===409&&['paperSave','paperStart'].includes(operation)){
+        const latest=await props.call('paperFind',{site:paper.value.site,number:paper.value.number})
+        if(latest.batch||latest.issue&&!latest.issue.answer)conflict.value=latest
+      }
+      throw e
+    }
+  })
+  await done(response)
+}
+async function lookup(cancel){
+  if(cancel&&!await confirm('确认作废未提交的请求？已保存的结果仍会返回。','确认作废'))return
+  run(async()=>done(await tracker.lookup(({key})=>props.call('paperReceipt',{key,cancel}))))
+}
+async function confirm(message,label){
+  try{await ElMessageBox.confirm(message,'核对操作',{confirmButtonText:label,cancelButtonText:'返回'});return true}
+  catch{return false}
+}
+async function discard(){
+  if(await confirm('放弃本次计时，不新建批次，已有未检记录保持不变。','放弃检验'))
+    run(()=>send('paperDiscard',{startId:current.value.id}))
+}
+function enter(){
+  const ref=identify()
+  if(!ref)return
+  const p=payload.value
+  if(!p.code)return warn('请输入料号','code')
+  if(!choices.value)return warn(loading.value?'正在读取检验模板，请稍候':'模板未能读取，请重新读取')
+  if(!p.supplier)return warn('请选择或填写本批供应商','supplier')
+  if(!p.lot)return warn('请填写来料批次号','lot')
+  if(!/^\d+$/.test(String(paper.value.quantity))||!Number.isSafeInteger(p.quantity)||p.quantity<1)return warn('数量应为正整数','quantity')
+  if(!sheet.safeParse(p).success)return warn('请核对来料日期、料号和纸单信息')
+  if(asking.value&&!note.value)return warn('请填写纸单歧义说明')
+  run(async()=>{
+    const found=await props.call('paperFind',ref)
+    if(found.batch||found.start||found.issue&&!found.issue.answer||found.known&&mode.value!=='known'){
+      conflict.value=found
+      return warn(found.batch?'该收货单已建立批次，请查看原批次。':found.start?'本人已开始此单，请恢复原检验。':found.known?'已有未检来料，请核对原单。':'该纸单正在等待组长核实。')
+    }
+    if(!asking.value&&found.issue?.answer&&['lot','supplier','supplierId','received','quantity','code'].some(k=>found.issue.paper[k]!==p[k]))
+      return warn('与已核实的纸单信息不一致，请查询原单或重新提交来源歧义')
+    if(!asking.value&&!cal)return warn('公司日历未配置，请联系获授权的 IQC 组长')
+    await send(asking.value?'paperRaise':'paperStart',{paper:p,...(asking.value?{note:note.value}:{})})
+  })
+}
+const conflict=ref()
+watch(paper,()=>{conflict.value=null;notice.value='';field.value='';problem.value=''}, {deep:true,flush:'sync'})
+async function toggleIssue(){
+  if(asking.value&&!await mayDiscard(!!note.value,'来源说明'))return
+  note.value=''
+  asking.value=!asking.value
+}
+async function original(){
+  if(!await mayDiscard(baseline!==snapshot(),'本次试填'))return
+  await find()
+}
+function saveCalendar(){
+  const value={...calendar.value,off:calendar.value.off||[],on:calendar.value.on||[]}
+  if(!plan.safeParse(value).success)return warn('请填写有效日期、常规工作日和通知依据')
+  const issue=calendarIssue(value)
+  if(issue)return warn(issue)
+  if(!deadline(new Date(home.today+'T00:00:00+08:00').toISOString(),value))return warn('日历须覆盖今天及后续两个工作日')
+  run(()=>send('paperCalendar',{expected:cal?.version||0,plan:value}))
+}
+</script>
+<template>
+ <ElConfigProvider :locale="zhCn">
+ <ElDialog :model-value="true" :title="heading" :before-close="close" width="min(740px,94vw)" class="paper-window">
+  <ElForm :disabled="busy||pending" label-position="top" @submit.prevent>
+    <PaperCalendar v-if="mode==='calendar'" v-model="calendar" :current="cal"/>
+    <template v-else-if="editing||mode==='find'">
+      <div class="grid">
+        <ElFormItem label="收货厂区">
+          <ElSelect v-model="paper.site" :disabled="mode==='known'" @change="clearSupplier">
+            <ElOption v-for="s in sites" :key="s.code" :label="s.name" :value="s.code"/>
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem label="收货单号" :error="field==='number'?problem:''"><ElInput v-model.trim="paper.number" maxlength="96" placeholder="纸质收货单唯一编号" :disabled="mode==='known'"/></ElFormItem>
+      </div>
+      <template v-if="editing">
+        <div class="grid">
+          <ElFormItem label="料号" :error="field==='code'?problem:''">
+            <ElAutocomplete v-model="paper.code" maxlength="96" aria-label="纸单料号" placeholder="输入料号或搜索品名" :fetch-suggestions="suggestMaterials" :disabled="mode==='known'" @input="clearSupplier" @select="clearSupplier">
+              <template #default="{item:m}">{{m.value}} · {{m.name}}</template>
+            </ElAutocomplete>
+          </ElFormItem>
+          <ElFormItem label="来料日期"><ElDatePicker v-model="paper.received" value-format="YYYY-MM-DD" :disabled="mode==='known'" :clearable="false"/></ElFormItem>
+        </div>
+        <div class="template-line">
+          <template v-if="!site?.start">已登记 · 等待检验</template>
+          <template v-else-if="loading">正在读取…</template>
+          <template v-else-if="choices?.template">
+            <b>{{choices.template.name}}</b>　{{version(choices.template.version)}}　{{choices.template.basis}} {{choices.template.drawing}} · {{choices.template.revision}}　{{choices.template.count}} 个检验点
+          </template>
+          <span v-else-if="choices">当前料号无模板，可先起检，后续补齐检验依据。</span>
+          <ElButton v-else-if="paper.code" size="small" @click="loadChoices">重新读取</ElButton>
+          <span v-else>输入料号后调取当前有效模板</span>
+        </div>
+        <ElFormItem label="本批供应商" :error="field==='supplier'?problem:''">
+          <ElAutocomplete v-model.trim="paper.supplier" aria-label="本批供应商" value-key="value" clearable
+            :disabled="mode==='known'" :debounce="0" :fetch-suggestions="suggest" maxlength="160"
+            @input="paper.supplierId=null" @select="v=>paper.supplierId=v.id" placeholder="搜索全部供应商或按收货单填写">
+            <template #default="{item:s}"><span>{{s.name}}</span> <ElTag v-if="s.history" size="small" type="success">该料号历史</ElTag></template>
+          </ElAutocomplete>
+        </ElFormItem>
+        <div class="grid">
+          <ElFormItem label="来料批次号" :error="field==='lot'?problem:''"><ElInput v-model.trim="paper.lot" maxlength="96" aria-label="纸单批次" :disabled="mode==='known'"/></ElFormItem>
+          <ElFormItem label="来料数量" :error="field==='quantity'?problem:''"><ElInput v-model.trim="paper.quantity" maxlength="15" aria-label="纸单数量" inputmode="numeric" :disabled="mode==='known'"><template #append>件</template></ElInput></ElFormItem>
+        </div>
+        <ElFormItem v-if="asking" label="纸单来源歧义"><ElInput v-model.trim="note" maxlength="500" placeholder="填写需要组长核实的内容"/></ElFormItem>
+      </template>
+    </template>
+    <template v-else>
+      <dl>
+        <dt>收货厂区</dt><dd>{{site?.name}}</dd><dt>收货单号</dt><dd>{{paper.number}}</dd>
+        <dt>料号</dt><dd>{{paper.code}}</dd><dt>本批供应商</dt><dd>{{paper.supplier}}</dd>
+        <dt>来料批次</dt><dd>{{paper.lot}}</dd><dt>数量</dt><dd>{{paper.quantity}} 件</dd>
+        <dt>来料日期</dt><dd>{{paper.received}}</dd><dt>经办人</dt><dd>{{current.by}}</dd>
+      </dl>
+      <template v-if="mode==='review'">
+        <p>待核实 · {{current.note}}</p>
+        <ElFormItem v-if="site.resolve" label="核实依据"><ElInput v-model.trim="note" placeholder="按纸质收货单填写核实结果" maxlength="500"/></ElFormItem>
+      </template>
+      <template v-else>
+        <div v-if="standards" class="template-line">
+          <b>{{standards.name}}</b>　{{version(standards.version)}}　{{standards.basis}} {{standards.drawing}} · {{standards.revision}}
+          <details><summary>查看起检时的检验点（{{standards.points.length}}）</summary>
+            <StandardPoints :form="standards" readonly/>
+          </details>
+        </div>
+        <p v-else-if="sourceError" role="alert">{{sourceError}}</p>
+        <p v-else>{{paper.template?'正在读取起检时的模板…':'起检时无模板，后续补齐检验依据。'}}</p>
+        <div class="times">
+          <span>进入初检 <b>{{dateTime(current.started)}}</b></span>
+          <span>初检截止 <b>{{dateTime(current.due)}}</b></span>
+        </div>
+        <p>北京时间 · 公司日历 {{version(current.calendar)}}　{{current.saved?'首次保存 '+dateTime(current.saved):'关闭后可继续本次检验，计时不重置。'}}</p>
+      </template>
+    </template>
+  </ElForm>
+  <template #footer>
+    <div class="feedback" role="status">
+      <span :class="{bad:problem}">{{problem||(pending?'请先核对上次提交结果':notice)||actor.name}}</span>
+      <ElButton v-if="conflict&&!pending" size="small" @click="original">打开原批次</ElButton>
+    </div>
+    <ElButton :disabled="busy" @click="close">{{editing?'取消':'关闭'}}</ElButton>
+    <template v-if="pending">
+      <ElButton type="danger" plain @click="lookup(true)">作废未提交请求</ElButton>
+      <ElButton type="primary" :loading="busy" @click="lookup(false)">核对提交结果</ElButton>
+    </template>
+    <ElButton v-else-if="mode==='calendar'" type="primary" :loading="busy" @click="saveCalendar">保存公司日历</ElButton>
+    <ElButton v-else-if="mode==='find'" type="primary" :loading="busy" @click="find">查询纸单</ElButton>
+    <template v-else-if="editing&&site?.start">
+      <ElButton :disabled="busy" @click="toggleIssue">{{asking?'返回纸单':'来源有歧义'}}</ElButton>
+      <ElButton type="primary" :loading="busy" @click="enter">{{asking?'交组长核实':'进入检验'}}</ElButton>
+    </template>
+    <template v-else-if="mode==='active'">
+      <ElButton type="danger" plain :disabled="busy" @click="discard">放弃检验</ElButton>
+      <ElButton type="primary" :loading="busy" :disabled="!!paper.template&&!standards" @click="run(()=>send('paperSave',{startId:current.id}))">首次保存</ElButton>
+    </template>
+    <ElButton v-else-if="mode==='review'&&site.resolve" type="primary" :loading="busy"
+      @click="note?run(()=>send('paperResolve',{issueId:current.id,note})):warn('请填写核实依据')">确认核实依据</ElButton>
+  </template>
+ </ElDialog>
+ </ElConfigProvider>
+</template>
+<style scoped>
+.grid,.times{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
+.grid :deep(.el-date-editor),:deep(.el-autocomplete){width:100%}
+.template-line,.times{padding:12px 14px;border-radius:6px;background:var(--el-color-primary-light-9);margin:0 0 14px;color:#21476a}
+.times b{display:block;font-size:17px;margin-top:4px}
+dl{display:grid;grid-template-columns:85px minmax(0,1fr) 85px minmax(0,1fr);gap:12px}
+dd{margin:0;font-weight:bold;overflow-wrap:anywhere}
+.feedback{flex:1 1 160px;text-align:left}
+summary{cursor:pointer;color:var(--el-color-primary);margin-top:8px}
+.bad{color:var(--el-color-danger-dark-2)}
+@media(max-width:650px){.grid,.times{grid-template-columns:1fr}dl{grid-template-columns:90px 1fr}}
+</style>

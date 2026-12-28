@@ -24,7 +24,7 @@ export default defineConfig({
              path.endsWith('/backend/src/contract.ts') || path.endsWith('/backend/src/authContract.ts') || path.endsWith('/backend/src/permission.ts') || path.endsWith('/backend/src/fileContract.ts') || path.endsWith('/backend/src/snapshotContract.ts') || path.startsWith('\0')) continue
           const component=path.split('?')[0]
           // IN-01 shares the validated contract, pure parsers and presentation only.
-          if(component.endsWith('/backend/src/inspectionContract.ts')||
+          if(component.endsWith('/backend/src/inspectionContract.ts')||component.endsWith('/backend/src/paperContract.ts')||
             ['ToolPicker.vue','UnitPicker.vue','TemplateChanges.vue','iqcDialog.js','iqcDialog.css',
              'iqcReading.js','matchPoints.mjs'].some(file=>component.endsWith('/frontend/src/'+file)))continue
           // UI-T06 pure navigation definitions and the original workspace styles only.

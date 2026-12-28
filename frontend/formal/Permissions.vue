@@ -24,7 +24,7 @@ const groups=[
  ['项目工程 · PE',Tools,[
   ['本人改善措施','improvement',['view','add','edit']],['本人验证反馈'],['本人已结问题']]],
  ['来料检验',Document,[
-  ['来料台账','ledger',['view','inspect']],['检验模板','templates',['view','maintain','raise','resolve']],
+  ['来料台账','ledger',['view','inspect','paperStart','paperResolve','calendar']],['检验模板','templates',['view','maintain','raise','resolve']],
   ['历史报告','reports',['view','inspect','measure','print','export','upload','download']],
   ['班组管理'],['指定报告签核','reports',['sign']],['采购特别申请','purchase',['view','add']],['品质经理复核','purchase',['edit']]]],
  ['品质看板',Grid,[['来料品质看板','iqcBoard',['view']],['项目问题看板','qeBoard',['view']]]]
@@ -183,7 +183,7 @@ async function run(fn){
   try{await fn()}catch(e){message.value=e.status||/[一-龥]/.test(e.message)?e.message:'连接失败，请核对请求结果'}finally{busy.value=false}
 }
 async function refresh(id){
-  const options=await props.call('roleOptionsV2')
+  const options=await props.call('roleOptionsV3')
   const order=Object.keys(profiles)
   options.roles.sort((a,b)=>order.indexOf(a.profile)-order.indexOf(b.profile)||a.name.localeCompare(b.name,'zh'))
   failed.value=false
@@ -209,11 +209,11 @@ async function complete(id,notice){
 }
 function save(){return run(async()=>{
   if(invalid.value||owns.value||legacy.value&&!removal.value&&!reviewed.value)throw Error(invalid.value||'请先核对授权资格及范围')
-  const parsed=permissionApi.configureRoleV2.input.safeParse({role:proposal.value,confirmedBy:confirmedBy.value,reviewed:reviewed.value,
+  const parsed=permissionApi.configureRoleV3.input.safeParse({role:proposal.value,confirmedBy:confirmedBy.value,reviewed:reviewed.value,
     cover:cover.value,key:props.actor.epoch+'.'+crypto.randomUUID()})
   if(!parsed.success)throw Error('请核对角色名称、确认人、范围和有效期')
   pending(parsed.data.key)
-  try{await props.call('configureRoleV2',parsed.data)}
+  try{await props.call('configureRoleV3',parsed.data)}
   catch(e){
     if([400,401,403,409].includes(e.status))pending(null)
     else approval.value=false

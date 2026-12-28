@@ -1,8 +1,10 @@
 import {operations,project,applicable,needsReview,type Facts,type Grant,type Op} from './permission.ts'
 
+import {paperRight} from './paperContract.ts'
+import {paperOnly} from './permission.ts'
 import {authority} from './inspectionScope.ts'
 type ObjectRow={facts:Facts}
-type Source=Grant & {name:string,until:string|null}
+type Source=Grant & {id?:string,name:string,until:string|null}
 export function scopeNames(rows:ObjectRow[]){
   const labels=new Map<string,string>()
   const owners=new Map<string,string>()
@@ -25,7 +27,7 @@ export function scopeNames(rows:ObjectRow[]){
   }
   return new Map([...labels].filter(([key,name])=>name&&!conflicts.has(key)))
 }
-export function explain(person:string,active:Source[],rows:ObjectRow[],materials:string[]=[]){
+export function explain(person:string,active:Source[],rows:ObjectRow[],materials:string[]=[],sites?:{role_id:string,name:string}[]){
   const labels=scopeNames(rows)
   function scopeText(keys:string[]){
     const groups=new Map<string,string[]>()
@@ -56,19 +58,34 @@ export function explain(person:string,active:Source[],rows:ObjectRow[],materials
       const count=access.read?materials.filter(code=>authority([g],code).read).length:0
       return {name:g.name,profile:g.profile,area,until:g.until,range,ops:permitted,reasons,count}
     }
+    const plants=sites?.filter(r=>r.role_id===g.id).map(r=>r.name)
+    const paper=!!sites&&area==='ledger'&&!expired&&!held&&paperRight(g,'view')
+    const siteAllowed=paper&&!!plants?.length&&[...(g.defaults??[]),...g.limit].every(k=>/^(item|supplier):/.test(k))
+    if(paper){
+      if(siteAllowed)permitted.push('view')
+      if(siteAllowed&&paperRight(g,'start')){
+        if(authority([g]).read)permitted.push('paperStart')
+        else reasons.push('起检须在同一角色具有模板查看权限和适用范围')
+      }
+      if(siteAllowed&&paperRight(g,'paperResolve'))permitted.push('paperResolve')
+      if(paperRight(g,'calendar'))permitted.push('calendar')
+      if(!siteAllowed)reasons.push('未配置可用收货厂区或纸单范围不适用')
+    }
     if(!expired&&!held&&!all.length)reasons.push('暂无接入记录')
     else if(!expired&&!held&&!matching.length)reasons.push('无符合职责与范围的记录')
     for(const op of held?[]:ops){
+      if(paperOnly(op))continue
       if(!applicable(g,area,op)){
         reasons.push(operations[op]+'不适用于本岗位或功能')
       }else if(matching.some(r=>project(person,[g],r.facts,op))){
         permitted.push(op)
-      }else if(op!=='view')reasons.push(operations[op]+'未满足办理条件')
+      }else if(op!=='view'&&!(paper&&op==='inspect'))reasons.push(operations[op]+'未满足办理条件')
     }
     const defaults=scopeText(g.defaults??[])
     const personal=scopeText(g.limit)
     const range=[defaults,personal].filter(Boolean).join('，同时限定 ')||
       (g.profile==='manager'?'全公司品质记录':'本人职责范围')
-    return {name:g.name,profile:g.profile,area,until:g.until,range,ops:permitted,reasons,count:matching.length}
+    return {name:g.name,profile:g.profile,area,until:g.until,range:siteAllowed?range+' · 收货厂区 '+plants!.join('、'):range,
+      ops:[...new Set(permitted)],reasons,count:matching.length}
   }))
 }

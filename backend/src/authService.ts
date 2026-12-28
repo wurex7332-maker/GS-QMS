@@ -1,3 +1,5 @@
+import {paperApi,type PaperAction} from './paperContract.ts'
+import {handlePaper} from './paperService.ts'
 import {snapshotQuery} from './snapshot.ts'
 import {inspectionApi,type InspectionAction} from './inspectionContract.ts'
 import {inspectTemplates} from './inspection.ts'
@@ -56,8 +58,8 @@ function assignmentAttempt(input:unknown):Attempt{
   const data=input as {person?:unknown,account?:unknown}|null
   return {...roleAttempt(input),person:uuid(data?.person),account:uuid(data?.account)}
 }
-const assignmentActions=new Set<Kind>(['assignRoles','assignRolesV2'])
-const roleActions=new Set<Kind>(['saveRole','configureRole','configureRoleV2'])
+const assignmentActions=new Set<Kind>(['assignRoles','assignRolesV2','assignRolesV3'])
+const roleActions=new Set<Kind>(['saveRole','configureRole','configureRoleV2','configureRoleV3'])
 function roleAttempt(input:unknown):Attempt{
   const value=input as {role?:{id?:unknown},confirmedBy?:unknown,cover?:unknown}|null
   const reason=z.enum(['absent','unreachable','peer']).safeParse(value?.cover).data
@@ -170,7 +172,7 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
     async function apply(){
       if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
       // Serialize short administrative changes to avoid opposite-order peer locks.
-      if(cmd || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
+      if(cmd || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
       // Login replaces the cookie's previous session. Wait for that session's
       // admitted work; queued requests must read it again after this lock.
       if(ctx.cookie) await lockRequest(db,['auth_session',digest(ctx.cookie)])
@@ -182,6 +184,11 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return result
       }
       const actor=await current(db,ctx,epoch,kind)
+      if(kind in paperApi){
+        const data=await handlePaper(db,actor,kind as PaperAction,input,ctx.id)
+        await current(db,ctx,epoch,kind)
+        return {data}
+      }
       if(kind in inspectionApi){
         const data=await inspectTemplates(db,actor,kind as InspectionAction,input,ctx.id)
         await current(db,ctx,epoch,kind)
