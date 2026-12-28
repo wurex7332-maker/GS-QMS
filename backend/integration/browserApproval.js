@@ -1,14 +1,16 @@
 // The launcher supplies a private directory owned by the current OS user.
 // The short display code is a correlation label, never a browser credential.
 // Confirmation happens from the local console, not via an HTTP endpoint.
-import {writeFileSync,readFileSync,unlinkSync,statSync} from 'node:fs'
+import {renameSync,writeFileSync,readFileSync,unlinkSync,statSync} from 'node:fs'
 import {join} from 'node:path'
 import {createInterface} from 'node:readline/promises'
 
 const file=directory=>join(directory,'browser-confirm.txt')
 export function confirmBrowser(directory,code){
   if(!/^[A-F0-9]{8}$/.test(code))throw Error('请输入登录页显示的 8 位确认码')
-  writeFileSync(file(directory),code,{mode:0o600})
+  const temp=file(directory)+'.'+process.pid
+  writeFileSync(temp,code,{mode:0o600,flag:'wx'})
+  renameSync(temp,file(directory))
 }
 export function localApproval(directory){
   return (code,started)=>{

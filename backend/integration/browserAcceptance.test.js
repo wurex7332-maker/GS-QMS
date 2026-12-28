@@ -26,7 +26,7 @@ test('AUTH-02 normal server, production output and non-test launch have no brows
   await signIn(p,x.origin,x.phone,x.pass,'测试2')
   await expect(p.getByRole('button',{name:'切换账号'})).toHaveCount(0)
   await expect(p.getByRole('button',{name:'退出登录'})).toBeVisible()
-  for(const action of ['check','issue','forget']){
+  for(const action of ['challenge','resume','check','issue','forget']){
     assert.equal((await x.app.inject({method:'POST',url:'/_accept/'+action,payload:{}})).statusCode,404)
   }
   await assert.rejects(startBrowserAcceptance({QMS_ENV:'production',QMS_PORT:String(x.address),
@@ -37,7 +37,7 @@ test('AUTH-02 normal server, production output and non-test launch have no brows
     ...Object.keys(JSON.parse(readFileSync(new URL('assets.json',dist)))).map(n=>new URL(n,root))]
   for(const f of files){
     const file=readFileSync(f)
-    for(const marker of ['_accept/','qs-test-','qms.acceptance.tab','启用本机测试账号','browserPasses','qms.acceptance.browser','切换账号','模拟账号','__qmsPick','seat-vault','10000000001','10000000007','10000000008','10000000101','10000000106',x.pw,x.pass])assert.ok(!file.includes(marker))
+    for(const marker of ['_accept/','qs-test-','qms.acceptance.tab','启用本机测试账号','browserPasses','qms.acceptance.browser','切换账号','模拟账号','__qmsPick','gs-qms-acceptance','acceptance-devices','qms-helper-status','data-qms-exit','seat-vault','10000000001','10000000007','10000000008','10000000101','10000000106',x.pw,x.pass])assert.ok(!file.includes(marker))
   }
 })
 
@@ -187,6 +187,10 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await button('继续编辑').click()
   const draft=p.locator('.role-head').filter({hasText:'切换保护'})
   await expect(draft).toBeVisible()
+  // A failed focus check must never release the other tab's draft guard.
+  await p.route('**/_accept/challenge',r=>r.abort(),{times:1})
+  await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await expect(button('重试恢复')).toBeVisible()
   // A tab that stayed on the login form must also respect this draft.
   await other.bringToFront()
   await other.getByRole('combobox',{name:'模拟账号'}).press('i')
@@ -195,6 +199,7 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await expect(other.getByText(/其他标签页正在管理账号/)).toBeVisible()
   await expect(draft).toBeVisible()
   await p.bringToFront()
+  await button('重试恢复').click()
   await switchTo('QE 工程师')
   await button('放弃修改').click()
   await expect(picker).toHaveValue('qe')
