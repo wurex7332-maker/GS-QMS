@@ -166,7 +166,12 @@ async function load(next=view.value,open=false,keepPage=0){
       d.paper=await props.call('paperHome')
       if(n!==serial)return
     }
-    if(!d.paper)paperView.value=null
+    if(paperView.value){
+      if(d.paper?.revision!==paperView.value.home.revision){
+        paperView.value=null
+        problem.value='纸单授权已变化，请按最新范围重新打开。已开始的检验计时保留。'
+      }else paperView.value={...paperView.value,home:d.paper}
+    }
     const homeRows=next==='home'?await readHome(d):{}
     if(n!==serial)return
     const result=next==='home'||next==='admin'?null:
@@ -180,6 +185,7 @@ async function load(next=view.value,open=false,keepPage=0){
     if(next!=='admin'&&Number.isFinite(expires))timer=setTimeout(()=>result?invalidate('查询已到期，请整体刷新'):load(),Math.min(2147483647,Math.max(1000,expires-Date.now())))
   }catch(e){
     if(n===serial){
+      if([401,403].includes(e.status))paperView.value=null
       problem.value=e.status?e.message:'工作台读取失败，请刷新工作台后重试。'
       if(view.value!=='admin')view.value='home'
     }

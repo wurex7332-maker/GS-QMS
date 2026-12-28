@@ -26,8 +26,9 @@ function policyFor(active:Active,sites:Site[]){
       if(!sites.some(s=>s.role_id===g.id&&(!site||s.code===site)))return false
       if(![...g.defaults??[],...g.limit].every(k=>/^(item|supplier):/.test(k)))return false
       if(!p)return true
-      const keys=['item:'+p.code,...(p.supplierId?['supplier:'+p.supplierId]:[])]
-      return matchesScope(g.defaults??[],keys)&&matchesScope(g.limit,keys)
+      const canonical=(keys:string[])=>keys.map(k=>k.startsWith('item:')?'item:'+normalize(k.slice(5)):k)
+      const keys=['item:'+normalize(p.code),...(p.supplierId?['supplier:'+p.supplierId]:[])]
+      return matchesScope(canonical(g.defaults??[]),keys)&&matchesScope(canonical(g.limit),keys)
     })
   }
   function requireRight(op:Right,site?:string,p?:Sheet){
@@ -39,11 +40,13 @@ function policyFor(active:Active,sites:Site[]){
 }
 type Policy=ReturnType<typeof policyFor>
 function entry(r:Row){
-  return {id:r.id,paper:r.body,by:r.author,calendar:r.calendar,started:r.started.toISOString(),
+  return {id:r.id,paper:r.body,waiting:false,by:r.author,calendar:r.calendar,started:r.started.toISOString(),
     due:r.due.toISOString(),saved:r.saved?.toISOString()??null}
 }
-function question(r:Issue){
-  return {id:r.id,paper:r.body,by:r.author,note:r.note,time:r.recorded_at.toISOString(),answer:r.answer,reviewer:r.reviewer}
+function question(r:Issue,policy:Policy){
+  return {id:r.id,paper:r.body,by:r.author,note:r.note,time:r.recorded_at.toISOString(),answer:r.answer,reviewer:r.reviewer,
+    canResolve:!r.answer&&!!policy.allow('paperResolve',r.body.site,r.body),
+    canStart:!!policy.allow('start',r.body.site,r.body)}
 }
 async function calendar(db:Client){
   const row=(await db.query('select * from iqc_calendar order by version desc limit 1')).rows[0]
@@ -58,9 +61,10 @@ const issueSql='select * from iqc_paper_issue'
 async function home(db:Client,actor:Session,policy:Policy,sites:Site[],roles:Active){
   const {allow}=policy
   const manage=!!allow('calendar')
+  const revision=hash('sha256',JSON.stringify([roles,sites.filter(s=>roles.some(g=>s.role_id===g.id))]))
   if(!manage&&!allow('view')){
     if(roles.some(g=>paperRight(g,'view'))){
-      return {sites:[],today:beijingDay(await clock(db)),manage:false,calendar:null,active:[],batches:[],pending:[],known:[]}
+      return {revision,sites:[],today:beijingDay(await clock(db)),manage:false,calendar:null,active:[],batches:[],pending:[],known:[]}
     }
     deny(403)
   }
@@ -69,10 +73,15 @@ async function home(db:Client,actor:Session,policy:Policy,sites:Site[],roles:Act
   const active=(await db.query<Row>('select * from iqc_paper_start where closed is null and actor=$1 order by started desc',[actor.person]))
     .rows.filter(r=>allow('start',r.body.site,r.body)).map(entry)
   const batches=(await db.query<Row>(batchSql+' order by b.saved desc')).rows.filter(r=>visible(r.body)).map(entry)
+  const issues=(await db.query<Issue>(issueSql+' where answer is null order by recorded_at')).rows
+  const key=(p:Sheet)=>JSON.stringify([p.site,p.number])
+  const waiting=new Set(issues.map(r=>key(r.body)))
+  for(const r of active)r.waiting=waiting.has(key(r.paper))
   const known=(await db.query(arrivalSql+' order by a.site,a.number')).rows.map(r=>sheet.parse(r.body)).filter(visible)
-  const pending=(await db.query<Issue>(issueSql+' where answer is null order by recorded_at')).rows
-    .filter(r=>allow('paperResolve',r.body.site,r.body)||r.actor===actor.person&&visible(r.body)).map(question)
-  return {sites:[...unique].filter(([code])=>allow('view',code)).map(([code,name])=>({code,name,
+    .map(paper=>({paper,canStart:!!allow('start',paper.site,paper),waiting:waiting.has(key(paper))}))
+  const pending=issues.filter(r=>allow('paperResolve',r.body.site,r.body)||r.actor===actor.person&&visible(r.body))
+    .map(r=>question(r,policy))
+  return {revision,sites:[...unique].filter(([code])=>allow('view',code)).map(([code,name])=>({code,name,
     start:!!allow('start',code),resolve:!!allow('paperResolve',code)})),
     active,batches,known,pending,manage,calendar:await calendar(db),today:beijingDay(await clock(db))}
 }
@@ -86,9 +95,11 @@ async function find(db:Client,who:string,policy:Policy,ref:Ref){
   if(batch)policy.requireRight('view',ref.site,batch.body)
   if(known)policy.requireRight('view',ref.site,known.body)
   if(start)policy.requireRight('start',ref.site,start.body)
-  return {batch:batch?entry(batch):null,known:known?.body??null,start:start?entry(start):null,
+  const waiting=!!issue&&!issue.answer&&!!(start||known||policy.allow('view',ref.site,issue.body))
+  return {batch:batch?entry(batch):null,known:known?.body??null,start:start?{...entry(start),waiting}:null,waiting,
+    canStart:!!known&&!!policy.allow('start',ref.site,known.body),
     issue:issue&&policy.allow('view',ref.site,issue.body)&&
-      (who===issue.actor||policy.allow('paperResolve',ref.site,issue.body))?question(issue):null}
+      (who===issue.actor||policy.allow('paperResolve',ref.site,issue.body))?question(issue,policy):null}
 }
 async function template(db:Client,active:Active,code:string){
   if(!authority(active,code).read)deny(403)
@@ -142,7 +153,9 @@ export async function handlePaper(db:Client,actor:Session,kind:PaperAction,input
     const digest=hash('sha256',JSON.stringify([kind,cmd]))
     if(saved){
       if(saved.action==='paperCalendar')check('calendar')
-      else if(saved.action==='void')check('view')
+      else if(saved.action==='void'){
+        if(!policy.allow('calendar'))check('view')
+      }
       else{
         const sql=saved.action==='paperSave'?batchSql+' where b.id=$1':
           ['paperResolve','paperRaise'].includes(saved.action)?issueSql+' where id=$1':'select body from iqc_paper_start where id=$1'

@@ -8,18 +8,19 @@ const all=computed(()=>{
   const site=new Map(props.data.sites.map(s=>[s.code,s]))
   return [
     ...props.data.pending.map(r=>({...r,status:'来源待核实',mode:'review'})),
-    ...props.data.active.map(r=>({...r,status:'检验中',mode:'active'})),
-    ...props.data.known.filter(k=>![...props.data.active,...props.data.pending].some(r=>r.paper.site===k.site&&r.paper.number===k.number))
-      .map(paper=>({paper,status:'未检',mode:'known'})),
+    ...props.data.active.map(r=>({...r,status:r.waiting?'来源待核实':'检验中',mode:'active'})),
+    ...props.data.known.filter(({paper:k})=>![...props.data.active,...props.data.pending].some(r=>r.paper.site===k.site&&r.paper.number===k.number))
+      .map(r=>({...r,status:r.waiting?'来源待核实':'未检',mode:'known'})),
     ...props.data.batches.map(r=>({...r,status:'已建批',mode:'batch'}))
   ].map(r=>({...r,site:site.get(r.paper.site)}))
 })
 const rows=computed(()=>all.value.filter(r=>(!state.value||r.status===state.value)&&
   [r.site?.name,r.paper.number,r.paper.code,r.paper.supplier,r.paper.lot].some(v=>v?.toLowerCase().includes(search.value.trim().toLowerCase()))))
 function action(row){
+  if(row.waiting)return '查看纸单'
   if(row.mode==='active')return '继续本次检验'
-  if(row.mode==='known'&&row.site.start)return '开始检验'
-  if(row.mode==='review'&&row.site.resolve)return '核实来源'
+  if(row.mode==='known'&&row.canStart)return '开始检验'
+  if(row.mode==='review'&&row.canResolve)return '核实来源'
   return '查看纸单'
 }
 </script>

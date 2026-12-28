@@ -15,19 +15,20 @@ export type Plan=z.infer<typeof plan>
 const calendar=plan.extend({version:z.int().positive(),author:text(300),time:z.iso.datetime()})
 const info=z.strictObject({id,code:text(),version:z.int().positive(),name:text(160),drawing:text(160),
   basis:text(),revision:text(64),count:z.int().positive()})
-const entry=z.strictObject({id,paper:sheet,started:z.iso.datetime(),due:z.iso.datetime(),
+const entry=z.strictObject({id,paper:sheet,waiting:z.boolean(),started:z.iso.datetime(),due:z.iso.datetime(),
   calendar:z.int().positive(),by:text(300),saved:z.iso.datetime().nullable()})
-const issue=z.strictObject({id,paper:sheet,by:text(300),note:text(500),time:z.iso.datetime(),answer:text(500).nullable(),
+const issue=z.strictObject({id,paper:sheet,canResolve:z.boolean(),canStart:z.boolean(),by:text(300),note:text(500),time:z.iso.datetime(),answer:text(500).nullable(),
   reviewer:text(300).nullable()})
-const state=z.strictObject({known:sheet.nullable(),batch:entry.nullable(),start:entry.nullable(),issue:issue.nullable()})
+const state=z.strictObject({known:sheet.nullable(),batch:entry.nullable(),start:entry.nullable(),issue:issue.nullable(),
+  canStart:z.boolean(),waiting:z.boolean()})
 const receipt=z.strictObject({state:z.literal('done'),action:text(),id,requestId:id})
 const empty=z.strictObject({})
 const write=<T extends z.ZodType>(input:T)=>({method:'POST',input,output:receipt} as const)
 export const paperApi={
   paperHome:{method:'POST',input:empty,output:z.strictObject({
     sites:z.array(z.strictObject({code:site,name:text(),start:z.boolean(),resolve:z.boolean()})),
-    today:z.iso.date(),manage:z.boolean(),calendar:calendar.nullable(),
-    active:z.array(entry),batches:z.array(entry),pending:z.array(issue),known:z.array(sheet)})},
+    revision:z.hash('sha256'),today:z.iso.date(),manage:z.boolean(),calendar:calendar.nullable(),
+    active:z.array(entry),batches:z.array(entry),pending:z.array(issue),known:z.array(z.strictObject({paper:sheet,canStart:z.boolean(),waiting:z.boolean()}))})},
   paperFind:{method:'POST',input:ref,output:state},
   paperChoices:{method:'POST',input:z.strictObject({site,code:text()}),output:z.strictObject({
     template:info.nullable(),suppliers:z.array(z.strictObject({id:id.nullable(),name:text(160),history:z.boolean()}))})},
