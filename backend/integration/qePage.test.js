@@ -126,3 +126,55 @@ test('QE-01 snapshot expiry, inactive assistant and inaccessible receipt cannot 
   await expect(page.locator('.qcards')).toContainText('仍可办理')
   await expect(page.getByRole('button',{name:'查询回执'})).toBeVisible()
 })
+
+test('QE-01 candidate failure is not member invalidation, reassigned creation receipt permits deliberate new work',async t=>{
+  const {accounts,origin,post,key,draft,cleanups,people}=await qeFixture(t)
+  const [qe,,boss]=accounts
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  cleanups.unshift(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:1440,height:768},ignoreHTTPSErrors:true})
+  page.setDefaultTimeout(9000)
+  const click=name=>page.getByRole('button',{name,exact:true}).first().click()
+  await post('qeCreate',{key:key(),project:draft},qe.session)
+  await signIn(page,origin,qe.phone,qe.pass,'测试2')
+  await page.route('**/api/v1/auth/qeOptions',route=>route.abort(),{times:1})
+  await click('项目设置')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('button',{name:'移除失效协助'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'保存设置'})).toBeDisabled()
+  await click('重试加载成员')
+  await expect(page.getByRole('button',{name:'保存设置'})).toBeEnabled()
+  await click('取消')
+  await click('建立项目')
+  const fill=async name=>{
+    await page.getByPlaceholder('例如 RX 水滴轮').fill(name)
+    await page.getByPlaceholder('选择或输入规格').fill('05')
+    await page.getByPlaceholder('选择或输入项目组').fill('一组')
+    await page.getByPlaceholder('例如 RX-100，RX-200').fill('甲')
+  }
+  await fill('待查')
+  await page.route('**/api/v1/auth/qeCreate',async route=>{
+    const response=await route.fetch()
+    expect(response.status()).toBe(200)
+    await route.abort()
+  },{times:1})
+  await click('保存项目')
+  await expect(page.getByRole('button',{name:'查询回执'})).toBeVisible()
+  const old=(await post('qeProjects',{},boss.session)).rows.find(r=>r.project.name==='待查').project
+  const {id,version,membersVersion,stageVersion}=old
+  await post('qeUpdate',{key:key(),id,version,membersVersion,stageVersion,
+    project:{...draft,name:old.name,lead:people[1],assist:[],models:old.models.map(({id,name})=>({id,name})),
+      phases:old.phases.map(({end,...s})=>s)}},boss.session)
+  await click('查询回执')
+  await expect(page.getByRole('alert')).toContainText('授权范围')
+  await page.reload()
+  await click('建立项目')
+  await click('另建新项目')
+  await click('确认另建')
+  await expect(page.getByPlaceholder('例如 RX 水滴轮')).toHaveValue('')
+  await fill('独立新项目')
+  await click('保存项目')
+  await expect(page.locator('.qcards')).toContainText('独立新项目')
+  await expect(page.getByRole('button',{name:'查询回执'})).toBeVisible()
+  expect((await post('qeProjects',{},boss.session)).rows.length).toBe(3)
+})

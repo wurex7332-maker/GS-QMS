@@ -33,7 +33,8 @@ function outstanding(){
 }
 const queue=ref(outstanding())
 const pending=computed(()=>queue.value.some(r=>r.slot===slot.value))
-const inactive=computed(()=>!busy.value&&form.value&&!readOnly.value?
+const optionsFailed=ref(false)
+const inactive=computed(()=>!optionsFailed.value&&!busy.value&&form.value&&!readOnly.value?
   options(choices.value.candidates).filter(m=>m.disabled&&form.value.assist.includes(m.id)):[])
 const p=computed(()=>record.value?.project)
 const readOnly=computed(()=>!!record.value&&!record.value.edit)
@@ -58,6 +59,7 @@ function options(list){
 async function open(row,action){
   if(opened.value||busy.value)return
   mode.value=action;record.value=row;message.value='';events.value=[]
+  optionsFailed.value=false
   form.value=null;choices.value={leaders:[],candidates:[]}
   const source=row?.project
   if(action==='edit'||action==='create'){
@@ -73,9 +75,37 @@ async function open(row,action){
   opened.value=true;busy.value=true
   try{
     if(action==='history')events.value=(await props.call('qeHistory',{id:source.id})).events
-    else if(form.value&&!readOnly.value)choices.value=await props.call('qeOptions',{id:source?.id??null})
+    else if(form.value&&!readOnly.value)await loadChoices()
   }catch(e){message.value=e.message}
   finally{busy.value=false}
+}
+async function loadChoices(){
+  busy.value=true;message.value=''
+  try{
+    choices.value=await props.call('qeOptions',{id:p.value?.id??null})
+    optionsFailed.value=false
+  }catch(e){
+    optionsFailed.value=true
+    message.value='未能核验成员，已保留原资料。'+e.message
+  }finally{busy.value=false}
+}
+async function startAnother(){
+  if(busy.value||mode.value!=='create'||!pending.value)return
+  const original=tracker(slot.value).read()
+  try{
+    await ElMessageBox.confirm('原建项请求仍待核对，可能已成功。仅在需要建立另一独立项目时继续，原请求不会重发。','另建新项目？',
+      {confirmButtonText:'确认另建',cancelButtonText:'返回核对'})
+  }catch{return}
+  if(!original||original.key!==tracker(slot.value).read()?.key)return
+  // Move only the reference in one history update. Never resend or copy the old payload.
+  const state={...history.state}
+  const from='qms.pending.'+slot.value
+  state[from+'.held.'+original.key]=state[from]
+  delete state[from]
+  history.replaceState(state,'')
+  queue.value=outstanding()
+  opened.value=false
+  await open(null,'create')
 }
 defineExpose({opened,open})
 
@@ -147,7 +177,7 @@ function lookup(cancel,target=slot.value){
   run(()=>tracker(target).lookup(({key})=>props.call('qeReceipt',{key,cancel})))
 }
 function save(){
-  if(readOnly.value||busy.value||pending.value)return
+  if(readOnly.value||busy.value||pending.value||optionsFailed.value)return
   const action=mode.value==='advance'?'qeAdvance':p.value?'qeUpdate':'qeCreate'
   const {id,version,membersVersion,stageVersion}=p.value??{}
   const cmd=id?{id,version,membersVersion,stageVersion}:{}
@@ -200,13 +230,13 @@ function displayPeople(event){
           </div>
         </div>
       </div>
-      <ElForm v-else-if="form" :disabled="busy||pending||readOnly" label-position="top" class="qgrid" @submit.prevent>
+      <ElForm v-else-if="form" :disabled="busy||pending||readOnly||optionsFailed" label-position="top" class="qgrid" @submit.prevent>
         <ElFormItem data-field="name" label="项目名称" required><ElInput v-model="form.name" placeholder="例如 RX 水滴轮" clearable/></ElFormItem>
         <ElFormItem data-field="spec" label="规格" required><ElAutocomplete v-model="form.spec" :fetch-suggestions="suggest(specs)" :debounce="0" clearable placeholder="选择或输入规格" :suffix-icon="ArrowDown"/></ElFormItem>
         <ElFormItem data-field="group" label="项目组" required><ElAutocomplete v-model="form.group" :fetch-suggestions="suggest(info.groups)" :debounce="0" clearable placeholder="选择或输入项目组" :suffix-icon="ArrowDown"/></ElFormItem>
         <ElFormItem data-field="engineer" label="项目工程师"><ElInput v-model="form.engineer" placeholder="输入工程师姓名" clearable/></ElFormItem>
         <ElFormItem data-field="lead" label="主负责 QE" required>
-          <ElSelect v-model="form.lead" filterable :disabled="busy||pending||(record?!record.transfer:!info.assign)" @change="form.assist=form.assist.filter(id=>id!==form.lead)">
+          <ElSelect v-model="form.lead" filterable :disabled="busy||pending||optionsFailed||(record?!record.transfer:!info.assign)" @change="form.assist=form.assist.filter(id=>id!==form.lead)">
             <ElOption v-for="m in options(choices.leaders)" :key="m.id" :value="m.id" :label="m.name+' · '+m.external" :disabled="m.disabled"/>
           </ElSelect>
         </ElFormItem>
@@ -235,7 +265,7 @@ function displayPeople(event){
           <div class="qphase qphase-label"><span>顺序</span><span>阶段名称</span><span>目标完成日期</span><span>实际结束日期</span><span>操作</span></div>
           <div v-for="(s,n) in form.phases" :key="s.id||s.uid||n" class="qphase" :class="{current:p?.current===n}" :data-field="'phase-'+n">
             <span>{{n+1}}</span>
-            <ElInput v-model="s.name" :disabled="n<first||readOnly||busy||pending" :aria-label="'阶段名称 '+(n+1)" size="small" placeholder="输入阶段名称"/>
+            <ElInput v-model="s.name" :disabled="n<first||readOnly||busy||pending||optionsFailed" :aria-label="'阶段名称 '+(n+1)" size="small" placeholder="输入阶段名称"/>
             <ElDatePicker v-model="s.target" type="date" size="small" value-format="YYYY-MM-DD" :aria-label="s.name+' 目标完成日期'" placeholder="选择目标日期"/>
             <span>{{s.end||'—'}}</span>
             <div v-if="n>=first&&!readOnly" class="qphase-tools">
@@ -252,11 +282,13 @@ function displayPeople(event){
         <div class="qflex">
           <span v-if="message||pending" role="alert">{{message||'提交结果待核对'}}</span>
           <ElButton class="qright" :disabled="busy" @click="close">{{readOnly||mode==='history'?'关闭':'取消'}}</ElButton>
+          <ElButton v-if="optionsFailed" :disabled="busy" @click="loadChoices">重试加载成员</ElButton>
           <template v-if="pending">
+            <ElButton v-if="mode==='create'" :disabled="busy" @click="startAnother">另建新项目</ElButton>
             <ElButton :disabled="busy" @click="lookup(true)">取消未生效请求</ElButton>
             <ElButton :loading="busy" type="primary" @click="lookup(false)">查询回执</ElButton>
           </template>
-          <ElButton v-else-if="!readOnly&&mode!=='history'" :loading="busy" type="primary" @click="save">
+          <ElButton v-else-if="!readOnly&&mode!=='history'" :disabled="optionsFailed" :loading="busy" type="primary" @click="save">
             {{mode==='advance'?'确认进入下一阶段':record?'保存设置':'保存项目'}}
           </ElButton>
         </div>
