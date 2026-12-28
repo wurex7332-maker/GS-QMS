@@ -43,7 +43,22 @@ import ProjectHome from './ProjectHome.vue'
 import ProjectEditor from './ProjectEditor.vue'
 const editor=ref(),projectScroll={home:{},projects:{}}
 function openProject(record,mode){editor.value?.open(record,mode)}
-function reloadProjects(id){selected.value=id;load()}
+const deferredRefresh=ref(false)
+function reloadProjects(id){deferredRefresh.value=false;selected.value=id;load()}
+function resumeProjects(){
+  if(deferredRefresh.value){deferredRefresh.value=false;load()}
+}
+function expireView(result){
+  // Detach the expired query, not the open editor. Writes still use the original
+  // revision, and the server always checks the current grant in the transaction.
+  if(editor.value?.opened){
+    deferredRefresh.value=true
+    rows.value=[];snapshot.value=undefined
+    return
+  }
+  if(result)invalidate('查询已到期，请整体刷新')
+  else load()
+}
 import {pageMenus} from '../src/quality/iqcMenus.js'
 import {House,Checked,Folder,Grid,Document} from '@element-plus/icons-vue'
 import {Setting,User,Key,Clock,SwitchButton} from '@element-plus/icons-vue'
@@ -226,7 +241,7 @@ async function load(next=view.value,open=false,keepPage=0){
     data.value=d;view.value=next;snapshot.value=result;rows.value=result?.rows??[];show.value=open
     if(!paperPage.value&&next in position)nextTick(()=>{if(n===serial)window.scrollTo(0,position[next])})
     const expires=Math.min(result?Date.parse(result.expires):Infinity,...d.rights.filter(r=>r.until).map(r=>Date.parse(r.until)))
-    if(next!=='admin'&&Number.isFinite(expires))timer=setTimeout(()=>result?invalidate('查询已到期，请整体刷新'):load(),Math.min(2147483647,Math.max(1000,expires-Date.now())))
+    if(next!=='admin'&&Number.isFinite(expires))timer=setTimeout(()=>expireView(result),Math.min(2147483647,Math.max(1000,expires-Date.now())))
   }catch(e){
     if(n===serial){
       if(paperPage.value||[401,403].includes(e.status)){paperView.value=null;paperPage.value=false}
@@ -266,7 +281,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
     </header>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
     <div v-if="view==='admin' && actor.duty" :inert="loading"><slot/></div>
-    <div v-else-if="!paperPage" class="formal-desk">
+    <div v-else-if="!paperPage" v-show="!deferredRefresh" class="formal-desk">
       <p v-if="error" role="alert">{{error}}</p>
       <template v-if="data && view==='home'">
         <div class="auth-shell permission-host" v-if="actor.duty&&directory">
@@ -324,7 +339,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       </section>
       </template>
     </div>
-    <ProjectEditor v-if="data?.qe" ref="editor" :call="call" :actor="actor" :info="data.qe" @refresh="reloadProjects"/>
+    <ProjectEditor v-if="data?.qe" ref="editor" :call="call" :actor="actor" :info="data.qe" @refresh="reloadProjects" @closed="resumeProjects"/>
     <ElDrawer v-model="showDetail" :title="onHistory?'历史报告详情':snapshot?'快照明细':'记录明细'" destroy-on-close>
       <template v-if="detail">
         <p>第 {{detail.version}} 版<span v-if="snapshot"> · {{new Date(snapshot.cutoff).toLocaleString()}}</span></p>

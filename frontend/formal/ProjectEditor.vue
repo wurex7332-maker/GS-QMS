@@ -9,15 +9,32 @@ import {nextTrial} from './qePlan.js'
 import {pendingAction} from './pending'
 
 const props=defineProps(['actor','info','call'])
-const emit=defineEmits(['refresh'])
+const emit=defineEmits(['refresh','closed'])
 const opened=ref(false),busy=ref(false),mode=ref(''),record=ref(),form=ref(),initial=ref('')
 const message=ref(''),events=ref([]),choices=ref({leaders:[],candidates:[]})
-const tracker=pendingAction({
+// Store only request references. Each project and recovery epoch owns its slot.
+const prefix='qe.'+props.actor.person+'.'+props.actor.account+'.'
+const storage={
   getItem:k=>history.state?.[k]??null,
   setItem:(k,v)=>history.replaceState({...history.state,[k]:v},''),
   removeItem:k=>{const s={...history.state};delete s[k];history.replaceState(s,'')}
-},'qe.'+props.actor.person+'.'+props.actor.account)
-const pending=ref(!!tracker.read())
+}
+const slot=computed(()=>prefix+props.actor.epoch+'.'+(record.value?.project.id??'create'))
+const tracker=key=>pendingAction(storage,key)
+function outstanding(){
+  const refs=[]
+  for(const name of Object.keys(history.state??{})){
+    if(!name.startsWith('qms.pending.'+prefix))continue
+    const key=name.slice('qms.pending.'.length)
+    const entry=tracker(key).read()
+    if(entry)refs.push({slot:key,key:entry.key,operation:entry.operation})
+  }
+  return refs
+}
+const queue=ref(outstanding())
+const pending=computed(()=>queue.value.some(r=>r.slot===slot.value))
+const inactive=computed(()=>!busy.value&&form.value&&!readOnly.value?
+  options(choices.value.candidates).filter(m=>m.disabled&&form.value.assist.includes(m.id)):[])
 const p=computed(()=>record.value?.project)
 const readOnly=computed(()=>!!record.value&&!record.value.edit)
 const first=computed(()=>p.value?p.value.current+1:0)
@@ -124,9 +141,11 @@ async function run(task){
   if(busy.value)return
   busy.value=true;message.value=''
   try{done(await task())}catch(e){message.value=e.message}
-  finally{busy.value=false;pending.value=!!tracker.read()}
+  finally{busy.value=false;queue.value=outstanding()}
 }
-function lookup(cancel){run(()=>tracker.lookup(({key})=>props.call('qeReceipt',{key,cancel})))}
+function lookup(cancel,target=slot.value){
+  run(()=>tracker(target).lookup(({key})=>props.call('qeReceipt',{key,cancel})))
+}
 function save(){
   if(readOnly.value||busy.value||pending.value)return
   const action=mode.value==='advance'?'qeAdvance':p.value?'qeUpdate':'qeCreate'
@@ -142,9 +161,10 @@ function save(){
     const issue=parsed.error.issues[0],field=issue.path[1]
     return warn(({models:'modelText',phases:'phase-'+issue.path[2],categories:'catText'})[field]||field,'请核对字段长度、日期与数量，单项文字最多 100 字')
   }
-  run(()=>tracker.send(action,props.actor.epoch,payload,async({operation,...body})=>{
+  const request=tracker(slot.value)
+  run(()=>request.send(action,props.actor.epoch,payload,async({operation,...body})=>{
     try{return await props.call(operation,body)}
-    catch(e){if([400,401,403,409,422].includes(e.status))tracker.rejected({operation,key:body.key});throw e}
+    catch(e){if([400,401,403,409,422].includes(e.status))request.rejected({operation,key:body.key});throw e}
   }))
 }
 function displayPeople(event){
@@ -153,12 +173,17 @@ function displayPeople(event){
 }
 </script>
 <template>
-  <div v-if="pending&&!opened" class="qe-receipt" role="alert">项目提交结果待核对　{{message}}
-    <ElButton :loading="busy" @click="lookup(false)">查询回执</ElButton>
-    <ElButton :disabled="busy" @click="lookup(true)">取消未生效请求</ElButton>
+  <div v-if="queue.length&&!opened" class="qe-receipt" role="alert">
+    {{message}}
+    <div v-for="entry in queue" :key="entry.key">
+      {{({qeCreate:'建立项目',qeUpdate:'项目设置',qeAdvance:'阶段推进'})[entry.operation]}} · 待核对
+      <small :title="entry.key">{{entry.key.slice(-8)}}</small>
+      <ElButton :loading="busy" @click="lookup(false,entry.slot)">查询回执</ElButton>
+      <ElButton :disabled="busy" @click="lookup(true,entry.slot)">取消未生效请求</ElButton>
+    </div>
   </div>
   <ElConfigProvider :locale="zhCn">
-    <ElDialog v-model="opened" :title="title" :before-close="close" destroy-on-close
+    <ElDialog v-model="opened" @closed="emit('closed')" :title="title" :before-close="close" destroy-on-close
       :width="mode==='advance'?'460px':'min(760px,96vw)'" top="4vh" class="qe-project qe-formal">
       <div v-if="mode==='advance'&&p">
         <b>{{p.name}} · {{p.spec}}</b>
@@ -187,7 +212,12 @@ function displayPeople(event){
         </ElFormItem>
         <ElFormItem data-field="assist" label="协助 QE"><ElSelect v-model="form.assist" multiple filterable>
           <ElOption v-for="m in options(choices.candidates)" :key="m.id" :value="m.id" :label="m.name+' · '+m.external" :disabled="m.id===form.lead||m.disabled"/>
-        </ElSelect></ElFormItem>
+        </ElSelect>
+          <div v-for="m in inactive" :key="m.id" class="qflex">
+            <span>{{m.name}} · 资格失效或不在可选范围</span>
+            <ElButton type="danger" plain size="small" @click="form.assist=form.assist.filter(id=>id!==m.id)">移除失效协助</ElButton>
+          </div>
+        </ElFormItem>
         <ElFormItem data-field="modelText" class="qwide" label="适用型号（多个用逗号分隔）" required><div class="qe-models">
           <div v-for="(model,i) in form.models" :key="model.id" class="qflex">
             <ElInput v-model="model.name" :aria-label="'适用型号 '+(i+1)"/>
@@ -241,7 +271,7 @@ function displayPeople(event){
 .qe-formal .qphase-tools .el-button{padding:0 7px}
 .qe-formal .el-dialog__footer .qflex{flex-wrap:wrap}
 .qe-formal [role=alert],.qe-receipt{color:#ad4b02;text-align:left;font-size:13px}
-.qe-receipt{position:fixed;bottom:18px;right:18px;background:#fff;padding:14px;border:1px solid #e8c99a;border-radius:8px;z-index:90}
+.qe-receipt{max-height:28vh;overflow:auto;position:fixed;bottom:18px;right:18px;background:#fff;padding:14px;border:1px solid #e8c99a;border-radius:8px;z-index:90}
 .qe-version{border-left:3px solid #447ec7;padding:6px 15px;margin-bottom:18px;overflow-wrap:anywhere;line-height:1.6}
 .qe-version p{margin:4px 0}
 .qe-version small{color:#516981}

@@ -81,3 +81,48 @@ test('QE-01 login, project form, TR2, next, reload, readonly collaborator, super
   await expect(p.locator('.iqc-work')).toBeVisible()
   await expect(p.getByRole('button',{name:'建立项目',exact:true})).toHaveCount(1)
 })
+
+test('QE-01 snapshot expiry, inactive assistant and inaccessible receipt cannot discard edits or block a different project',async t=>{
+  const {accounts,origin,post,key,draft,cleanups,query,people}=await qeFixture(t)
+  const [qe,,boss]=accounts
+  const first=await post('qeCreate',{key:key(),project:draft},qe.session)
+  await post('qeCreate',{key:key(),project:{...draft,name:'另一个项目',assist:[]}},qe.session)
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  cleanups.unshift(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:1440,height:768},ignoreHTTPSErrors:true})
+  page.setDefaultTimeout(8000)
+  const click=name=>page.getByRole('button',{name,exact:true}).first().click()
+  await page.clock.install()
+  await signIn(page,origin,qe.phone,qe.pass,'测试2')
+  await click('我的项目')
+  await query('update auth_account set enabled=false where person=$1',[people[1]])
+  await click('项目设置')
+  const engineer=page.getByPlaceholder('输入工程师姓名')
+  await engineer.fill('保留输入')
+  await page.clock.fastForward(16*60*1000)
+  await expect(engineer).toHaveValue('保留输入')
+  await click('移除失效协助')
+  await page.route('**/api/v1/auth/qeUpdate',async route=>{
+    const response=await route.fetch()
+    expect(response.status()).toBe(200)
+    await route.abort()
+  },{times:1})
+  await click('保存设置')
+  await expect(page.getByRole('button',{name:'查询回执'})).toBeVisible()
+  const old=(await post('qeProjects',{},boss.session)).rows.find(r=>r.project.id===first.id).project
+  expect(old.assist).toEqual([])
+  // Remove the original project from this account's effective scope.
+  const role=(await query("select body from role_template where body->>'profile'='qe'")).rows[0].body
+  const other=(await post('qeProjects',{},qe.session)).rows.find(r=>r.project.id!==first.id).project
+  role.members[0].limit=['project:'+other.id]
+  await query('update role_template set body=$2 where id=$1',[role.id,role])
+  await page.reload()
+  await expect(page.locator('.qcards')).toContainText('另一个项目')
+  await click('查询回执')
+  await expect(page.getByRole('alert')).toContainText('授权范围')
+  await click('项目设置')
+  await engineer.fill('仍可办理')
+  await click('保存设置')
+  await expect(page.locator('.qcards')).toContainText('仍可办理')
+  await expect(page.getByRole('button',{name:'查询回执'})).toBeVisible()
+})
