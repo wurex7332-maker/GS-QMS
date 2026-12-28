@@ -1,15 +1,20 @@
 <script setup>
 import {ref,computed,nextTick,onMounted,onUnmounted} from 'vue'
-import {ElConfigProvider,ElButton,ElTag,ElForm,ElFormItem,ElInput,ElSelect,ElOption,ElAutocomplete,ElDatePicker,ElMessage} from 'element-plus'
+import {ElConfigProvider,ElButton,ElTag,ElForm,ElFormItem,ElInput,ElSelect,ElOption,ElAutocomplete,ElDatePicker,ElMessage,ElAlert,ElIcon} from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
-import {Plus,ArrowDown} from '@element-plus/icons-vue'
-import {ElDialog,ElMessageBox,mayDiscard} from '../src/iqcDialog'
+import {Plus,ArrowDown,Right} from '@element-plus/icons-vue'
+import {ElDialog} from '../src/iqcDialog'
 import {qeApi} from '../../backend/src/qeContract'
+import ProjectRecord from './ProjectRecord.vue'
+import ProjectHistory from './ProjectHistory.vue'
+import {memberName} from './projectChanges'
+import 'element-plus/theme-chalk/el-alert.css'
 import {nextTrial} from './qePlan.js'
 import {pendingAction} from './pending'
 
-const props=defineProps(['actor','info','call'])
-const emit=defineEmits(['refresh','closed'])
+const props=defineProps(['actor','info','call','drafts','rechecking'])
+let active=true
+const emit=defineEmits(['refresh','closed','recheck'])
 const opened=ref(false),busy=ref(false),mode=ref(''),record=ref(),form=ref(),initial=ref('')
 const message=ref(''),events=ref([]),choices=ref({leaders:[],candidates:[]})
 // Store only request references. Each project and recovery epoch owns its slot.
@@ -44,9 +49,27 @@ const title=computed(()=>({create:'建立项目',advance:'进入下一阶段',hi
 const dirty=()=>form.value&&JSON.stringify(form.value)!==initial.value
 function guard(e){if(opened.value&&(dirty()||busy.value))e.preventDefault()}
 onMounted(()=>window.addEventListener('beforeunload',guard))
-onUnmounted(()=>window.removeEventListener('beforeunload',guard))
+const question=ref()
+function answer(ok){
+  const active=question.value
+  question.value=null
+  active?.resolve(ok)
+}
+// A confirmation belongs to this editor, including while authority is refreshed.
+async function confirmEdit(title,text,accept,cancel='取消'){
+  if(question.value||!opened.value||busy.value)return false
+  const source=form.value
+  const accepted=await new Promise(resolve=>{question.value={title,text,accept,cancel,resolve}})
+  return !props.rechecking&&active&&accepted&&opened.value&&source===form.value&&!busy.value
+}
+onUnmounted(()=>{
+  active=false
+  answer(false)
+  window.removeEventListener('beforeunload',guard)
+})
 async function close(){
-  if(!busy.value&&await mayDiscard(dirty(),'项目资料'))opened.value=false
+  if(busy.value||question.value)return
+  if(!dirty()||await confirmEdit('放弃未保存的修改？','尚未保存的项目资料将丢失。','放弃修改','继续编辑'))opened.value=false
 }
 const split=value=>value.split(/[,，、\n]/).map(s=>s.trim()).filter(Boolean)
 function suggest(values){return (term,cb)=>cb(values.filter(v=>v.includes(term)).map(value=>({value})))}
@@ -71,31 +94,36 @@ async function open(row,action){
       phases:source?.phases.map(s=>({...s}))??['FOT','TR','SS','量产'].map(name=>({name,target:null}))
     }
     initial.value=JSON.stringify(form.value)
+    const saved=props.drafts.get(slot.value)
+    if(saved&&!readOnly.value&&saved.version===source?.version&&saved.transfer===row?.transfer){
+      form.value=saved.form
+      props.drafts.delete(slot.value)
+      message.value='已恢复本账号未保存的输入。'
+    }
   }
   opened.value=true;busy.value=true
   try{
-    if(action==='history')events.value=(await props.call('qeHistory',{id:source.id})).events
+    if(action==='history')await loadHistory()
     else if(form.value&&!readOnly.value)await loadChoices()
   }catch(e){message.value=e.message}
   finally{busy.value=false}
 }
 async function loadChoices(){
-  busy.value=true;message.value=''
+  if(optionsFailed.value)message.value=''
+  busy.value=true
   try{
     choices.value=await props.call('qeOptions',{id:p.value?.id??null})
     optionsFailed.value=false
   }catch(e){
     optionsFailed.value=true
-    message.value='未能核验成员，已保留原资料。'+e.message
+    message.value='成员名单加载失败。原成员已保留，重新核验前不能保存。'
+    if(e.status===403)emit('recheck')
   }finally{busy.value=false}
 }
 async function startAnother(){
   if(busy.value||mode.value!=='create'||!pending.value)return
   const original=tracker(slot.value).read()
-  try{
-    await ElMessageBox.confirm('原建项请求仍待核对，可能已成功。仅在需要建立另一独立项目时继续，原请求不会重发。','另建新项目？',
-      {confirmButtonText:'确认另建',cancelButtonText:'返回核对'})
-  }catch{return}
+  if(!await confirmEdit('另建新项目？','原项目可能已保存。仅在需要建立另一项目时继续，原保存结果仍可查询。','确认另建','返回核对'))return
   if(!original||original.key!==tracker(slot.value).read()?.key)return
   // Move only the reference in one history update. Never resend or copy the old payload.
   const state={...history.state}
@@ -107,7 +135,22 @@ async function startAnother(){
   opened.value=false
   await open(null,'create')
 }
-defineExpose({opened,open})
+// Keep drafts in this authenticated workbench only. Do not rebase onto a newer version.
+function reconcile(info){
+  if(!opened.value)return
+  const current=p.value&&info?.rows.find(r=>r.project.id===p.value.id)
+  const permitted=p.value?current&&(!record.value.edit||current.edit)&&(!record.value.transfer||current.transfer):
+    info&&(info.self||info.assign)&&(!props.info.assign||info.assign)
+  if(permitted)return
+  answer(false)
+  if(dirty()&&!pending.value)props.drafts.set(slot.value,{form:form.value,version:p.value?.version,transfer:record.value?.transfer})
+  opened.value=false
+  mode.value=''
+  record.value=null
+  form.value=null
+  events.value=[]
+}
+defineExpose({opened,open,reconcile,busy})
 
 function insert(index,name=''){
   if(index<first.value)return
@@ -119,16 +162,14 @@ function move(n,to){
   if(n>=first.value&&to>=first.value&&to<phases.length)phases.splice(to,0,...phases.splice(n,1))
 }
 async function removeModel(i){
-  try{await ElMessageBox.confirm('移除型号「'+form.value.models[i].name+'」，保存后生效。','移除型号？',{confirmButtonText:'移除型号',cancelButtonText:'取消'})}
-  catch{return}
+  if(!await confirmEdit('移除型号？','移除型号「'+form.value.models[i].name+'」，保存后生效。','移除型号'))return
   form.value.models.splice(i,1)
 }
 async function remove(n){
   const phases=form.value.phases
   if(n<first.value||phases.length===1)return
   if(phases[n].name||phases[n].target){
-    try{await ElMessageBox.confirm('移除阶段「'+phases[n].name+'」及其时间目标，保存后生效。','移除阶段？',{confirmButtonText:'移除阶段',cancelButtonText:'取消'})}
-    catch{return}
+    if(!await confirmEdit('移除阶段？','移除阶段「'+phases[n].name+'」及其时间目标，保存后生效。','移除阶段'))return
   }
   phases.splice(n,1)
 }
@@ -160,24 +201,86 @@ function prepare(){
   return {...base,engineer:base.engineer.trim(),models,categories,
     phases:phases.map(({id,name,target})=>({id,name,target:target||null}))}
 }
-function done(result){
-  if(result.state==='unknown'){message.value='未查到原回执。可再次查询，或取消该请求后重新保存。';return}
-  if(result.state==='void'){message.value='已取消未生效请求';return}
+function success(result){
+  if(!active)return
   opened.value=false
   ElMessage.success(({qeCreate:'项目已建立',qeUpdate:'项目设置已保存',qeAdvance:'已进入下一阶段'})[result.action])
   emit('refresh',result.id)
 }
-async function run(task){
-  if(busy.value)return
-  busy.value=true;message.value=''
-  try{done(await task())}catch(e){message.value=e.message}
-  finally{busy.value=false;queue.value=outstanding()}
+const checking=ref(false)
+const reasons=ref({})
+const operation=entry=>({qeCreate:'建立项目',qeUpdate:'项目设置',qeAdvance:'阶段推进'})[entry.operation]
+const retryText='暂时无法确认是否保存成功，请重新查询。'
+// A lost response never triggers another write of the project. If the first
+// lookup finds no result, fence the old key before enabling a manual save.
+// The locked server returns the original result if it committed in between.
+async function verify(target){
+  const request=tracker(target)
+  if(!request.read())return
+  checking.value=true
+  try{
+    let result=await request.lookup(({key})=>props.call('qeReceipt',{key,cancel:false}))
+    if(result.state==='unknown')
+      result=await request.lookup(({key})=>props.call('qeReceipt',{key,cancel:true}))
+    if(result.state==='done')return result
+    reasons.value[target]='本次未保存，请核对后重新操作。'
+  }catch(e){
+    reasons.value[target]=e.status===403?'权限已变化，无法查看原保存结果，请联系主管核对。':
+      e.status===409?'原保存结果需由主管核对，请勿重复提交。':retryText
+  }finally{
+    checking.value=false
+    queue.value=outstanding()
+  }
 }
-function lookup(cancel,target=slot.value){
-  run(()=>tracker(target).lookup(({key})=>props.call('qeReceipt',{key,cancel})))
+async function lookup(target){
+  if(busy.value)return
+  busy.value=true
+  try{
+    const result=await verify(target)
+    if(!active)return
+    if(result)success(result)
+    else if(opened.value)message.value=reasons.value[target]
+    else if(!tracker(target).read())ElMessage.warning(reasons.value[target])
+  }finally{busy.value=false}
+}
+onMounted(async()=>{
+  if(!queue.value.length)return
+  busy.value=true
+  let saved
+  try{
+    for(const entry of queue.value){
+      if(!active)return
+      const result=await verify(entry.slot)
+      if(result)saved=result
+      else if(!tracker(entry.slot).read())ElMessage.warning(reasons.value[entry.slot])
+    }
+    if(saved)success(saved)
+  }finally{busy.value=false}
+})
+async function submit(action,payload){
+  const target=slot.value
+  const request=tracker(target)
+  busy.value=true;message.value=''
+  try{
+    const result=await request.send(action,props.actor.epoch,payload,async({operation,...body})=>{
+      try{return await props.call(operation,body)}
+      catch(e){if([400,401,403,409,422].includes(e.status))request.rejected({operation,key:body.key});throw e}
+    })
+    success(result)
+  }catch(e){
+    if(!active)return
+    if(request.read()){
+      const saved=await verify(target)
+      if(saved)success(saved)
+      else message.value=reasons.value[target]
+    }else{
+      message.value=e.status===409?'项目资料已更新，请重新打开核对，原记录未被覆盖。':e.message
+      if(e.status===403)emit('recheck')
+    }
+  }finally{busy.value=false;queue.value=outstanding()}
 }
 function save(){
-  if(readOnly.value||busy.value||pending.value||optionsFailed.value)return
+  if(props.rechecking||readOnly.value||busy.value||pending.value||optionsFailed.value||!opened.value)return
   const action=mode.value==='advance'?'qeAdvance':p.value?'qeUpdate':'qeCreate'
   const {id,version,membersVersion,stageVersion}=p.value??{}
   const cmd=id?{id,version,membersVersion,stageVersion}:{}
@@ -191,46 +294,55 @@ function save(){
     const issue=parsed.error.issues[0],field=issue.path[1]
     return warn(({models:'modelText',phases:'phase-'+issue.path[2],categories:'catText'})[field]||field,'请核对字段长度、日期与数量，单项文字最多 100 字')
   }
-  const request=tracker(slot.value)
-  run(()=>request.send(action,props.actor.epoch,payload,async({operation,...body})=>{
-    try{return await props.call(operation,body)}
-    catch(e){if([400,401,403,409,422].includes(e.status))request.rejected({operation,key:body.key});throw e}
-  }))
+  submit(action,payload)
 }
-function displayPeople(event){
-  const labels=ids=>ids.map(id=>event.members.find(m=>m.id===id)?.name).join('、')||'无'
-  return '主负责 '+labels([event.snapshot.lead])+'　协助 '+labels(event.snapshot.assist)
+const transferNote=computed(()=>{
+  if(!form.value||!p.value||form.value.lead===p.value.lead)return ''
+  const old=memberName(record.value.members,p.value.lead)
+  const next=memberName(choices.value.leaders,form.value.lead)
+  const assist=p.value.assist.includes(form.value.lead)?'新主负责已移出协助名单。':''
+  return '主负责 QE 将由 '+old+' 改为 '+next+'。'+assist+'保存后，原主负责'+
+    (form.value.assist.includes(p.value.lead)?'将以协助 QE 身份参与。':'将不再担任本项目 QE。')
+})
+const nextPhase=computed(()=>p.value?.phases[p.value.current+1])
+const duty=computed(()=>p.value?.assist.includes(props.actor.person)?'协助 QE':'授权查阅')
+async function loadHistory(){
+  busy.value=true;message.value=''
+  try{events.value=(await props.call('qeHistory',{id:p.value.id})).events}
+  catch(e){message.value=e.message;if(e.status===403)emit('recheck')}
+  finally{busy.value=false}
 }
 </script>
 <template>
-  <div v-if="queue.length&&!opened" class="qe-receipt" role="alert">
-    {{message}}
-    <div v-for="entry in queue" :key="entry.key">
-      {{({qeCreate:'建立项目',qeUpdate:'项目设置',qeAdvance:'阶段推进'})[entry.operation]}} · 待核对
-      <small :title="entry.key">{{entry.key.slice(-8)}}</small>
-      <ElButton :loading="busy" @click="lookup(false,entry.slot)">查询回执</ElButton>
-      <ElButton :disabled="busy" @click="lookup(true,entry.slot)">取消未生效请求</ElButton>
+  <div v-if="queue.length&&!opened" class="qe-receipt">
+    <div class="qflex" v-for="entry in queue" :key="entry.key">
+      <ElAlert type="warning" show-icon :closable="false" :title="operation(entry)+' · '+(checking?'正在核对保存结果…':reasons[entry.slot]||retryText)"/>
+      <ElButton :loading="busy" @click="lookup(entry.slot)">重新查询</ElButton>
     </div>
   </div>
   <ElConfigProvider :locale="zhCn">
-    <ElDialog v-model="opened" @closed="emit('closed')" :title="title" :before-close="close" destroy-on-close
-      :width="mode==='advance'?'460px':'min(760px,96vw)'" top="4vh" class="qe-project qe-formal">
-      <div v-if="mode==='advance'&&p">
-        <b>{{p.name}} · {{p.spec}}</b>
-        <p>从 {{p.phases[p.current].name}} 进入 {{p.phases[p.current+1]?.name}}，系统将记录当前阶段实际结束日期。确认后不能回退。</p>
-      </div>
-      <div v-else-if="mode==='history'">
-        <div v-for="e in events" :key="e.version" class="qe-version">
-          <b>第 {{e.version}} 版 · {{e.snapshot.name}} · {{e.snapshot.spec}}</b>
-          <small>　{{e.author}}　{{new Date(e.at).toLocaleString('zh-CN')}}</small>
-          <p>{{displayPeople(e)}}　{{e.snapshot.group}}　{{e.snapshot.engineer}}</p>
-          <p>型号 {{e.snapshot.models.map(m=>m.name).join('、')}}　问题类别 {{e.snapshot.categories.join('、')}}</p>
-          <div v-for="s in e.snapshot.phases" :key="s.id">
-            {{s.name}}　目标 {{s.target||'—'}}　实际结束 {{s.end||'—'}}
-          </div>
+    <ProjectHistory :class="{'qe-check-hidden':rechecking}" v-if="mode==='history'&&opened" :record="record" :events="events" :loading="busy" :message="message"
+      @close="opened=false;emit('closed')" @retry="loadHistory"/>
+    <ElDialog v-else-if="mode!=='history'" v-model="opened" @closed="emit('closed')" :title="title" :class="{'qe-check-hidden':rechecking}" :before-close="close" destroy-on-close
+      :width="mode==='advance'?'min(550px,96vw)':'min(806px,96vw)'" class="qe-project qe-formal">
+      <template #header>
+        <div class="qflex qe-title"><h2>{{title}}</h2>
+          <template v-if="readOnly"><ElTag size="small" type="info">{{duty}}</ElTag><ElTag type="info" size="small">只读</ElTag></template>
+          <small v-else-if="mode==='edit'&&p">{{p.name}} · {{p.spec}}</small>
         </div>
+      </template>
+      <ProjectRecord v-if="readOnly" :project="p" :members="record.members"/>
+      <div v-else-if="mode==='advance'&&nextPhase" class="qe-advance">
+        <div class="qflex"><b>{{p.name}} · {{p.spec}}</b><small>{{p.group}}</small><small class="qright">主负责 QE　{{memberName(record.members,p.lead)}}</small></div>
+        <div class="qflex qe-step-box">
+          <div><small>当前阶段</small><strong>{{p.phases[p.current].name}}</strong><small>目标完成　{{p.phases[p.current].target||'未填写'}}</small></div>
+          <ElIcon :size="22"><Right/></ElIcon>
+          <div><small>下一阶段</small><strong>{{nextPhase.name}}{{/^TR\d*$/i.test(nextPhase.name)?' · 试产':''}}</strong><small>目标完成　{{nextPhase.target||'未填写'}}</small></div>
+        </div>
+        <p>确认后，系统将以服务器当天日期记录 {{p.phases[p.current].name}} 的实际结束日期，原目标日期保留。</p>
+        <ElAlert type="warning" show-icon :closable="false" :title="'进入 '+nextPhase.name+' 后，项目不能回退到 '+p.phases[p.current].name+'。'"/>
       </div>
-      <ElForm v-else-if="form" :disabled="busy||pending||readOnly||optionsFailed" label-position="top" class="qgrid" @submit.prevent>
+      <ElForm v-else-if="form" :disabled="busy||pending||optionsFailed" label-position="top" class="qgrid" @submit.prevent>
         <ElFormItem data-field="name" label="项目名称" required><ElInput v-model="form.name" placeholder="例如 RX 水滴轮" clearable/></ElFormItem>
         <ElFormItem data-field="spec" label="规格" required><ElAutocomplete v-model="form.spec" :fetch-suggestions="suggest(specs)" :debounce="0" clearable placeholder="选择或输入规格" :suffix-icon="ArrowDown"/></ElFormItem>
         <ElFormItem data-field="group" label="项目组" required><ElAutocomplete v-model="form.group" :fetch-suggestions="suggest(info.groups)" :debounce="0" clearable placeholder="选择或输入项目组" :suffix-icon="ArrowDown"/></ElFormItem>
@@ -248,6 +360,11 @@ function displayPeople(event){
             <ElButton type="danger" plain size="small" @click="form.assist=form.assist.filter(id=>id!==m.id)">移除失效协助</ElButton>
           </div>
         </ElFormItem>
+        <div v-if="optionsFailed" class="qwide qflex qe-feedback">
+          <ElAlert type="warning" show-icon :closable="false" :title="message"/>
+
+        </div>
+        <ElAlert v-else-if="transferNote" class="qwide qe-feedback" type="warning" show-icon :closable="false" :title="transferNote"/>
         <ElFormItem data-field="modelText" class="qwide" label="适用型号（多个用逗号分隔）" required><div class="qe-models">
           <div v-for="(model,i) in form.models" :key="model.id" class="qflex">
             <ElInput v-model="model.name" :aria-label="'适用型号 '+(i+1)"/>
@@ -279,32 +396,74 @@ function displayPeople(event){
         <ElFormItem data-field="catText" class="qwide" label="问题类别（逗号分隔）" required><ElInput v-model="form.catText"/></ElFormItem>
       </ElForm>
       <template #footer>
-        <div class="qflex">
-          <span v-if="message||pending" role="alert">{{message||'提交结果待核对'}}</span>
-          <ElButton class="qright" :disabled="busy" @click="close">{{readOnly||mode==='history'?'关闭':'取消'}}</ElButton>
-          <ElButton v-if="optionsFailed" :disabled="busy" @click="loadChoices">重试加载成员</ElButton>
-          <template v-if="pending">
-            <ElButton v-if="mode==='create'" :disabled="busy" @click="startAnother">另建新项目</ElButton>
-            <ElButton :disabled="busy" @click="lookup(true)">取消未生效请求</ElButton>
-            <ElButton :loading="busy" type="primary" @click="lookup(false)">查询回执</ElButton>
-          </template>
-          <ElButton v-else-if="!readOnly&&mode!=='history'" :disabled="optionsFailed" :loading="busy" type="primary" @click="save">
-            {{mode==='advance'?'确认进入下一阶段':record?'保存设置':'保存项目'}}
-          </ElButton>
+        <div class="qe-footer">
+          <div v-if="checking||pending" class="qflex qe-feedback">
+            <ElAlert type="warning" show-icon :closable="false" :title="checking?'正在自动核对保存结果…':message||reasons[slot]||retryText"/>
+          </div>
+          <div class="qflex">
+            <span v-if="message&&!pending&&!optionsFailed&&!checking" role="alert">{{message}}</span>
+            <small v-else-if="readOnly">你以{{duty}}身份查看此项目</small>
+            <small v-else-if="!pending&&!checking&&mode==='create'">保存后定位到新项目</small>
+            <small v-else-if="!pending&&!checking&&transferNote">保存后可在变更记录中查看本次改派</small>
+            <ElButton class="qright" :disabled="busy" @click="close">{{readOnly?'关闭':'取消'}}</ElButton>
+            <ElButton v-if="optionsFailed" :loading="busy" type="warning" plain @click="loadChoices">重新加载</ElButton>
+            <template v-if="pending">
+              <ElButton v-if="mode==='create'" :disabled="busy" @click="startAnother">另建新项目</ElButton>
+              <ElButton :loading="busy" type="primary" @click="lookup(slot)">重新查询</ElButton>
+            </template>
+            <ElButton v-else-if="!readOnly" :disabled="optionsFailed||checking" :loading="busy" :type="mode==='advance'?'success':'primary'" @click="save">
+              {{mode==='advance'?'确认进入 '+nextPhase?.name:record?'保存设置':'保存项目'}}
+            </ElButton>
+          </div>
         </div>
+      </template>
+    </ElDialog>
+    <ElDialog :class="{'qe-check-hidden':rechecking}" v-if="question" :model-value="true" :title="question.title" width="440px" @close="answer(false)">
+      {{question.text}}
+      <template #footer>
+        <ElButton @click="answer(false)">{{question.cancel}}</ElButton>
+        <ElButton type="danger" plain @click="answer(true)">{{question.accept}}</ElButton>
       </template>
     </ElDialog>
   </ElConfigProvider>
 </template>
 <style>
+.qe-check-hidden{visibility:hidden!important;pointer-events:none!important}
 .qe-formal .qe-models{display:grid;width:100%;gap:5px;grid-template-columns:repeat(auto-fit,minmax(225px,1fr))}
 .qe-formal .qphase{grid-template-columns:38px 1fr 155px 102px 147px}
 .qe-formal .qphase-tools{gap:4px}
 .qe-formal .qphase-tools .el-button{padding:0 7px}
-.qe-formal .el-dialog__footer .qflex{flex-wrap:wrap}
-.qe-formal [role=alert],.qe-receipt{color:#ad4b02;text-align:left;font-size:13px}
-.qe-receipt{max-height:28vh;overflow:auto;position:fixed;bottom:18px;right:18px;background:#fff;padding:14px;border:1px solid #e8c99a;border-radius:8px;z-index:90}
-.qe-version{border-left:3px solid #447ec7;padding:6px 15px;margin-bottom:18px;overflow-wrap:anywhere;line-height:1.6}
-.qe-version p{margin:4px 0}
-.qe-version small{color:#516981}
+
+.qe-formal{padding:0;color:#1b354f;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif}
+.qe-formal .el-dialog__header{padding:15px 21px;border-bottom:1px solid #e3eaf1}
+.qe-formal .el-dialog__body{padding:13px 21px;max-height:calc(100dvh - 158px)}
+.qe-formal .el-dialog__footer{padding:12px 21px;border-top:1px solid #e3eaf1}
+.qe-formal .qe-title{pointer-events:none}
+.qe-formal .qe-title>*{pointer-events:auto}
+.qe-formal .qe-title h2{margin:0;font-size:18px}
+.qe-formal .qflex{flex-wrap:wrap;gap:9px}
+.qe-formal .qe-models .qflex{flex-wrap:nowrap}
+.qe-formal .qe-footer{width:100%;max-height:30vh;overflow:auto}
+.qe-formal .el-form-item{min-width:0;margin-bottom:10px}
+.qe-formal .el-form-item__label{font-size:13px;line-height:18px;margin-bottom:5px}
+.qe-formal .qplan{margin:0 0 10px}
+.qe-formal .qphase{min-height:36px;min-width:655px;box-sizing:border-box}
+.qe-formal .qe-title{flex-wrap:nowrap;padding-right:30px}
+.qe-formal .qe-title h2{flex:none}
+.qe-formal .qe-title small{overflow-wrap:anywhere;max-height:64px;overflow:auto}
+.qe-formal small{font-size:13px;color:#5b728a}
+.qe-formal .qe-feedback{margin-bottom:10px;gap:6px}
+.qe-formal .qe-feedback .el-alert{flex:1;min-width:180px}
+.qe-formal .el-alert__title,.qe-receipt .el-alert__title{font-size:13px;line-height:20px}
+.qe-formal .el-alert--warning,.qe-receipt .el-alert--warning,.qe-footer [role=alert]{color:#8b570d;text-align:left}
+.qe-formal .el-alert{padding:7px 10px}
+.qe-advance{overflow-wrap:anywhere;line-height:1.6}
+.qe-advance b{font-size:16px}
+.qe-step-box{margin:15px 0;padding:14px 18px;border-radius:6px;background:#f3f7fc;border:1px solid #e0e9f3}
+.qe-step-box>div{flex:1;min-width:110px}
+.qe-step-box strong{display:block;font-size:20px}
+.qe-step-box div:last-child strong{color:#1e72c9}
+.qe-step-box .el-icon{margin:0 20px;color:#7b93ae}
+.qe-receipt{padding:8px 18px;max-height:25vh;overflow:auto;background:#f1f5fa}
+.qe-receipt .qflex+.qflex{margin-top:6px}
 </style>

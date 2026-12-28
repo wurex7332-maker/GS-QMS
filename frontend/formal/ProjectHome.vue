@@ -1,8 +1,8 @@
 <script setup>
 import {lanes} from './qePlan.js'
-import {computed} from 'vue'
+import {computed,nextTick} from 'vue'
 import {ElButton,ElIcon,ElTable,ElTableColumn,ElTag} from 'element-plus'
-import {FolderOpened,Tickets,Warning,Finished,Clock,ArrowRight,Plus} from '@element-plus/icons-vue'
+import {Calendar,FolderOpened,Tickets,Warning,Finished,Clock,ArrowRight,Plus} from '@element-plus/icons-vue'
 import '../src/qe/desk.css'
 
 // Preserve QeDesk sections. A visible record is not evidence of a stage,
@@ -15,10 +15,14 @@ const projectCount=computed(()=>cards.value.length+entries.value.length)
 const current=({project:p})=>p.phases[p.current]
 const next=({project:p})=>p.phases[p.current+1]
 const leads=computed(()=>entries.value.filter(r=>r.project.lead===props.actor.person).length)
+const managed=computed(()=>entries.value.filter(r=>r.transfer).length)
 const assists=computed(()=>entries.value.filter(r=>r.project.assist.includes(props.actor.person)).length)
-function duty({project:p}){
+function duty({project:p,transfer}){
   if(p.lead===props.actor.person)return '主负责 QE'
-  return p.assist.includes(props.actor.person)?'协助 QE':'授权查阅'
+  return p.assist.includes(props.actor.person)?'协助 QE':transfer?'主管管理':'授权查阅'
+}
+function reveal(card,row){
+  if(props.data.locate===row.project.id)nextTick(()=>card.scrollIntoView({block:'nearest',inline:'nearest'}))
 }
 const colors=['#3678dc','#089989','#865dcc','#d98a19']
 const canSee=area=>props.data.menu.includes(area)
@@ -43,7 +47,7 @@ const follow=computed(()=>[...(props.lists.issues??[])].sort((a,b)=>Number(tasks
       </button>
     </div>
     <template v-if="canSee('projects')">
-      <div class="qlabel qflex"><h2>我的项目</h2><small>{{leads}} 个主负责　·　{{assists}} 个协助</small>
+      <div class="qlabel qflex"><h2>我的项目</h2><small v-if="managed||data.qe?.assign">可管理 {{managed}} 个项目　·　可查阅 {{entries.length}} 个</small><small v-else>{{leads}} 个主负责　·　{{assists}} 个协助</small>
         <div class="qright qflex">
           <ElButton v-if="!full" link type="primary" @click="$emit('open','projects')">全部项目 {{projectCount}} ›</ElButton>
           <ElButton v-if="data.qe?.self||data.qe?.assign" type="primary" :icon="Plus" @click="$emit('project',null,'create')">建立项目</ElButton>
@@ -55,12 +59,13 @@ const follow=computed(()=>[...(props.lists.issues??[])].sort((a,b)=>Number(tasks
           <div class="qe-lane-body" :class="{compact:!full}" @scroll="scroll['lane:'+lane.name]=$event.target.scrollTop"
             @vue:mounted="v=>v.el.scrollTop=scroll['lane:'+lane.name]||0">
             <small v-if="!lane.items.length" class="lane-empty">暂无项目</small>
-            <section v-for="row in lane.items" :key="row.project.id" :class="{selected:row.project.id===selected}">
+            <section v-for="row in lane.items" :key="row.project.id" @vue:mounted="v=>reveal(v.el,row)" :class="{selected:row.project.id===selected}">
               <div class="qflex"><h2>{{row.project.name}} · {{row.project.spec}}</h2><ElTag size="small">{{current(row).name}}</ElTag><small class="qright">{{duty(row)}}</small></div>
-              <div class="qflex"><small>{{row.project.group}}　{{row.project.engineer}}</small><small class="qright">主负责 {{row.members.find(m=>m.id===row.project.lead)?.name}}</small></div>
-              <div class="qflex"><small>本阶段目标 {{current(row).target||'未填写'}}</small></div>
+              <div class="qflex"><small>{{row.project.group}}</small><small class="qright">主负责 {{row.members.find(m=>m.id===row.project.lead)?.name}}</small></div>
+              <div class="qflex"><small>工程师　{{row.project.engineer||'未填写'}}</small></div>
+              <div class="qflex"><small><ElIcon><Calendar/></ElIcon> 本阶段目标 {{current(row).target||'未填写'}}</small></div>
               <div class="qflex qfoot">
-                <ElButton size="small" @click="$emit('project',row,'history')">变更记录</ElButton>
+                <ElButton size="small" :icon="Clock" @click="$emit('project',row,'history')">变更记录</ElButton>
                 <ElButton class="qright" size="small" @click="$emit('project',row,'edit')">{{row.edit?'项目设置':'查看项目'}}</ElButton>
                 <ElButton v-if="row.edit&&next(row)" size="small" type="primary" @click="$emit('project',row,'advance')">进入 {{next(row).name}}</ElButton>
               </div>
@@ -139,7 +144,13 @@ const follow=computed(()=>[...(props.lists.issues??[])].sort((a,b)=>Number(tasks
 .qdesk .qcards .selected{background:#ecf5ff}
 .qdesk .qstats button:disabled{cursor:not-allowed;border-color:#dce5ef}
 .qdesk .qstats button small{display:block;line-height:34px}
-.qdesk .qe-lane{flex-basis:290px}
+.qdesk .qcards .qe-lane{flex-basis:288px}
+.qdesk .qe-lane-body.compact{max-height:194px}
+.qdesk .qcards section{padding:10px 12px 8px}
+.qdesk .qcards .qfoot{padding-top:9px;margin-top:8px;gap:6px}
+.qdesk .qcards .qfoot .el-button{padding:5px 8px}
+.qdesk .qcards .qflex{min-height:26px}
+.qdesk .qcards .qflex .el-icon{vertical-align:middle}
 .qdesk .qe-lane-body{display:block}
 .qdesk .qlabel{height:auto;min-height:46px;flex-wrap:wrap}
 </style>

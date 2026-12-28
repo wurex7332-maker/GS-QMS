@@ -4,7 +4,7 @@ import {signIn} from './workbenchSession.js'
 import {qeFixture} from './qeFixture.js'
 
 test('QE-01 login, project form, TR2, next, reload, readonly collaborator, supervisor and QMS navigation',async t=>{
-  const {accounts,origin,cleanups,save,seats,sample}=await qeFixture(t)
+  const {accounts,origin,cleanups,save,seats,sample,post,key,draft,people}=await qeFixture(t)
   const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
   cleanups.unshift(()=>browser.close())
   async function enter(n){
@@ -34,7 +34,7 @@ test('QE-01 login, project form, TR2, next, reload, readonly collaborator, super
     await route.abort()
   },{times:1})
   await click(dialog,'保存项目')
-  await click(dialog,'查询回执')
+  await expect(dialog.getByText('查询回执')).toHaveCount(0)
   await expect(dialog).toBeHidden()
   await click(p,'我的项目')
   await expect(p.locator('.qe-lane')).toHaveCount(4)
@@ -48,7 +48,8 @@ test('QE-01 login, project form, TR2, next, reload, readonly collaborator, super
   await click(p,'进入 TR')
   await click(p,'取消')
   await click(p,'进入 TR')
-  await click(p,'确认进入下一阶段')
+  await expect(p.getByRole('dialog')).toContainText('实际结束日期')
+  await click(p,'确认进入 TR')
   await expect(p.getByRole('button',{name:'进入 TR2',exact:true})).toBeVisible()
   await p.reload()
   await expect(p.locator('.qcards')).toContainText('手填工程师')
@@ -59,11 +60,36 @@ test('QE-01 login, project form, TR2, next, reload, readonly collaborator, super
   await expect(other.locator('.qcards')).toContainText('中文试制系列')
   await expect(other.getByRole('button',{name:'项目设置'})).toHaveCount(0)
   await click(other,'查看项目')
-  await expect(other.getByRole('dialog',{name:'查看项目'})).toContainText('已结束')
+  const readonly=other.getByRole('dialog',{name:'查看项目'})
+  await expect(readonly).toContainText('已结束')
+  await expect(readonly.locator('input')).toHaveCount(0)
+  await click(readonly,'关闭')
+  await click(other,'变更记录')
+  const drawer=other.getByRole('dialog',{name:'项目变更记录'})
+  await expect(drawer).toContainText('推进阶段')
+  await drawer.getByRole('button',{name:'展开',exact:true}).first().click()
+  await expect(drawer).toContainText('FOT 实际结束日期')
+  await click(drawer,'查看完整版本')
+  await expect(drawer).toContainText('甲改')
+  await click(drawer,'返回变更列表')
+  await expect(drawer).toContainText('修改前')
+  await click(drawer,'关闭')
   const boss=await enter(2)
   await click(boss,'项目设置')
   await expect(boss.locator('[data-field=lead] input')).toBeEnabled()
+  await boss.locator('[data-field=lead] .el-select').click()
+  await boss.getByRole('option',{name:/项目测试1/}).click()
+  await expect(boss.getByRole('alert')).toContainText('测试2')
+  await expect(boss.getByRole('alert')).toContainText('项目测试1')
   await click(boss,'取消')
+  await click(boss,'放弃修改')
+  await post('qeCreate',{key:key(),project:{...draft,name:'经理只读项目',lead:people[4],assist:[]}},accounts[4].session)
+  await save({...sample(seats[2]),profile:'manager',name:'兼岗查阅',features:[{area:'projects',ops:['view']}]})
+  await click(boss,'刷新工作台')
+  const managerCard=boss.locator('.qcards section').filter({hasText:'经理只读项目'})
+  await expect(managerCard).toContainText('授权查阅')
+  await expect(managerCard.getByRole('button',{name:'项目设置'})).toHaveCount(0)
+  await expect(boss.locator('.qlabel')).toContainText('可管理 1 个项目')
   await click(p,'我的权限')
   const rights=p.getByRole('dialog',{name:'我的权限'})
   await expect(rights).toContainText('维护项目及阶段')
@@ -102,13 +128,14 @@ test('QE-01 snapshot expiry, inactive assistant and inaccessible receipt cannot 
   await page.clock.fastForward(16*60*1000)
   await expect(engineer).toHaveValue('保留输入')
   await click('移除失效协助')
+  await page.route('**/api/v1/auth/qeReceipt',route=>route.abort(),{times:1})
   await page.route('**/api/v1/auth/qeUpdate',async route=>{
     const response=await route.fetch()
     expect(response.status()).toBe(200)
     await route.abort()
   },{times:1})
   await click('保存设置')
-  await expect(page.getByRole('button',{name:'查询回执'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'重新查询'})).toBeEnabled()
   const old=(await post('qeProjects',{},boss.session)).rows.find(r=>r.project.id===first.id).project
   expect(old.assist).toEqual([])
   // Remove the original project from this account's effective scope.
@@ -118,13 +145,13 @@ test('QE-01 snapshot expiry, inactive assistant and inaccessible receipt cannot 
   await query('update role_template set body=$2 where id=$1',[role.id,role])
   await page.reload()
   await expect(page.locator('.qcards')).toContainText('另一个项目')
-  await click('查询回执')
-  await expect(page.getByRole('alert')).toContainText('授权范围')
+  await click('重新查询')
+  await expect(page.getByRole('alert')).toContainText('权限')
   await click('项目设置')
   await engineer.fill('仍可办理')
   await click('保存设置')
   await expect(page.locator('.qcards')).toContainText('仍可办理')
-  await expect(page.getByRole('button',{name:'查询回执'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'重新查询'})).toBeVisible()
 })
 
 test('QE-01 candidate failure is not member invalidation, reassigned creation receipt permits deliberate new work',async t=>{
@@ -142,7 +169,7 @@ test('QE-01 candidate failure is not member invalidation, reassigned creation re
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(page.getByRole('button',{name:'移除失效协助'})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'保存设置'})).toBeDisabled()
-  await click('重试加载成员')
+  await click('重新加载')
   await expect(page.getByRole('button',{name:'保存设置'})).toBeEnabled()
   await click('取消')
   await click('建立项目')
@@ -153,20 +180,21 @@ test('QE-01 candidate failure is not member invalidation, reassigned creation re
     await page.getByPlaceholder('例如 RX-100，RX-200').fill('甲')
   }
   await fill('待查')
+  await page.route('**/api/v1/auth/qeReceipt',route=>route.abort(),{times:1})
   await page.route('**/api/v1/auth/qeCreate',async route=>{
     const response=await route.fetch()
     expect(response.status()).toBe(200)
     await route.abort()
   },{times:1})
   await click('保存项目')
-  await expect(page.getByRole('button',{name:'查询回执'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'重新查询'})).toBeVisible()
   const old=(await post('qeProjects',{},boss.session)).rows.find(r=>r.project.name==='待查').project
   const {id,version,membersVersion,stageVersion}=old
   await post('qeUpdate',{key:key(),id,version,membersVersion,stageVersion,
     project:{...draft,name:old.name,lead:people[1],assist:[],models:old.models.map(({id,name})=>({id,name})),
       phases:old.phases.map(({end,...s})=>s)}},boss.session)
-  await click('查询回执')
-  await expect(page.getByRole('alert')).toContainText('授权范围')
+  await click('重新查询')
+  await expect(page.getByRole('alert')).toContainText('权限')
   await page.reload()
   await click('建立项目')
   await click('另建新项目')
@@ -175,6 +203,59 @@ test('QE-01 candidate failure is not member invalidation, reassigned creation re
   await fill('独立新项目')
   await click('保存项目')
   await expect(page.locator('.qcards')).toContainText('独立新项目')
-  await expect(page.getByRole('button',{name:'查询回执'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'重新查询'})).toBeVisible()
   expect((await post('qeProjects',{},boss.session)).rows.length).toBe(3)
+})
+
+
+test('QE-01 return after reassignment, hide stale edit and refresh to read only or remove the card',async t=>{
+  const {accounts,origin,post,key,draft,cleanups,people}=await qeFixture(t)
+  const [qe,,boss]=accounts
+  await post('qeCreate',{key:key(),project:draft},qe.session)
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  cleanups.unshift(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:1280,height:720},ignoreHTTPSErrors:true})
+  page.setDefaultTimeout(8000)
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  await signIn(page,origin,qe.phone,qe.pass,'测试2')
+  await click('我的项目')
+  await click('项目设置')
+  const update=async (lead,assist)=>{
+    const {project:p}=(await post('qeProjects',{},boss.session)).rows[0]
+    const {id,version,stageVersion,membersVersion}=p
+    await post('qeUpdate',{id,version,stageVersion,membersVersion,key:key(),project:{...draft,lead,assist,
+      models:p.models.map(({id,name})=>({id,name})),phases:p.phases.map(({end,...s})=>s)}},boss.session)
+  }
+  await page.getByPlaceholder('输入工程师姓名').fill('未保存输入')
+  await page.getByRole('button',{name:'移除型号'}).first().click()
+  await expect(page.getByText(/移除型号「甲」/)).toBeVisible()
+  // Capture an authorized response before reassignment, but deliver it last.
+  const captured=Promise.withResolvers(),release=Promise.withResolvers(),delivered=Promise.withResolvers()
+  await page.route('**/api/v1/auth/qeProjects',async route=>{
+    const response=await route.fetch()
+    captured.resolve()
+    await release.promise
+    await route.fulfill({response})
+    delivered.resolve()
+  },{times:1})
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  await captured.promise
+  try{
+    await update(people[1],[people[0]])
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+    await expect(page.getByRole('button',{name:'查看项目',exact:true})).toBeVisible()
+  }finally{release.resolve()}
+  await delivered.promise
+  await expect(page.getByRole('button',{name:'查看项目',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'保存设置'})).toHaveCount(0)
+  await expect(page.getByText(/移除型号「甲」/)).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText('未保存输入')
+  await click('查看项目')
+  await expect(page.getByRole('dialog')).toContainText('只读')
+  await update(people[1],[])
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.qcards')).not.toContainText(draft.name)
+  await expect(page.locator('body')).toContainText('项目权限已更新')
+  await expect(page.getByRole('button',{name:'进入 TR'})).toHaveCount(0)
 })

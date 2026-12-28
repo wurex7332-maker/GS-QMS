@@ -2,7 +2,7 @@
 import {actionLabels} from './actionLabels.js'
 import {condition as roleCondition} from './roleScope.js'
 import {computed,nextTick,reactive,onMounted,onUnmounted,ref,shallowRef} from 'vue'
-import {ElButton,ElTag,ElDrawer,ElTable,ElTableColumn,ElEmpty} from 'element-plus'
+import {ElAlert,ElButton,ElTag,ElDrawer,ElTable,ElTableColumn,ElEmpty} from 'element-plus'
 import 'element-plus/theme-chalk/el-drawer.css'
 import 'element-plus/theme-chalk/el-overlay.css'
 import 'element-plus/theme-chalk/el-empty.css'
@@ -42,9 +42,73 @@ function openArea(area){
 import ProjectHome from './ProjectHome.vue'
 import ProjectEditor from './ProjectEditor.vue'
 const editor=ref(),projectScroll={home:{},projects:{}}
-function openProject(record,mode){editor.value?.open(record,mode)}
+const projectNotice=ref(''),drafts=new Map()
+const checkingScope=ref(false)
+let projectCheck=null,projectTimer,scopeGeneration=0
+function clearScopeCheck(){
+  scopeGeneration++
+  projectCheck=null
+  checkingScope.value=false
+}
+function changeNotice(previous,next){
+  if(!previous)return ''
+  const current=new Map((next?.rows??[]).map(r=>[r.project.id,r]))
+  if(previous.rows.some(r=>!current.has(r.project.id)))
+    return '项目权限已更新，部分项目已移出你的负责范围。'
+  if(previous.rows.some(r=>r.edit&&!current.get(r.project.id).edit))
+    return '项目权限已更新，部分项目已改为只读。'
+  if(previous.rows.some(r=>r.transfer&&!current.get(r.project.id).transfer)||
+     previous.assign&&!next?.assign||previous.self&&!next?.self)
+    return '项目权限已更新，请按当前权限操作。'
+  return ''
+}
+function refreshScope(fresh=false){
+  if(!data.value?.qe||loading.value||paperView.value||templatesOpen.value||show.value||showDetail.value)return
+  // A focus change must not reuse a response captured before a reassignment.
+  if(projectCheck&&!fresh)return projectCheck
+  const state=data.value,request=serial,generation=++scopeGeneration
+  if(fresh)checkingScope.value=true
+  projectCheck=(async()=>{
+    try{
+      const result=await props.call('qeProjects')
+      if(generation!==scopeGeneration||request!==serial||state!==data.value)return
+      const notice=changeNotice(state.qe,result)
+      editor.value?.reconcile(result)
+      if(notice)projectNotice.value=notice
+      data.value={...state,qe:result}
+      if(deferredRefresh.value&&!editor.value?.opened)resumeProjects()
+      return result
+    }catch(e){
+      if(generation!==scopeGeneration||request!==serial||state!==data.value)return
+      editor.value?.reconcile(null)
+      deferredRefresh.value=false
+      if(e.status===403){
+        projectNotice.value='项目权限已更新，原项目不可继续办理。'
+        await load()
+      }else invalidate('暂时无法核验项目权限，请刷新工作台。')
+    }finally{
+      if(generation===scopeGeneration)clearScopeCheck()
+    }
+  })()
+  return projectCheck
+}
+async function openProject(record,mode){
+  const current=await refreshScope()
+  if(!current)return
+  if(!record){
+    if(current.assign||current.self)editor.value?.open(null,mode)
+    return
+  }
+  const row=current.rows.find(r=>r.project.id===record.project.id)
+  if(!row)return
+  if(mode==='advance'&&(!row.edit||row.project.version!==record.project.version)){
+    projectNotice.value='项目资料或权限已更新，请重新核对阶段。'
+    return
+  }
+  editor.value?.open(row,mode)
+}
 const deferredRefresh=ref(false)
-function reloadProjects(id){deferredRefresh.value=false;selected.value=id;load()}
+function reloadProjects(id){deferredRefresh.value=false;selected.value=id;projectNotice.value='';load(view.value,false,0,id)}
 function resumeProjects(){
   if(deferredRefresh.value){deferredRefresh.value=false;load()}
 }
@@ -187,13 +251,15 @@ async function drill(id){
   }catch(e){if(n===serial)invalidate(e.message)}
   finally{if(n===serial)loading.value=false}
 }
-async function load(next=view.value,open=false,keepPage=0){
+async function load(next=view.value,open=false,keepPage=0,locate){
   if(editor.value?.opened)return
   if((props.locked||props.pendingAccount&&view.value==='admin') && next!=='admin')return
   if(view.value==='admin'&&next!=='admin'&&!await props.canLeave())return
+  clearScopeCheck()
   const n=++serial
   loading.value=true;problem.value='';clearTimeout(timer)
   if(!paperPage.value&&data.value&&view.value in position)position[view.value]=window.scrollY
+  const priorProjects=data.value?.qe
   const previous=snapshot.value
   lists.value={};access.value=directory.value=undefined
   rows.value=[];data.value=detail.value=snapshot.value=undefined;show.value=showDetail.value=false
@@ -228,6 +294,7 @@ async function load(next=view.value,open=false,keepPage=0){
     }
     if((next==='projects'||next==='home'&&['qe','combined'].includes(homeFor(d.rights)))&&d.menu.includes('projects')){
       d.qe=await props.call('qeProjects')
+      d.locate=locate
       if(n!==serial)return
     }
     const homeRows=next==='home'||ledger?await readHome(d,ledger):{}
@@ -237,6 +304,8 @@ async function load(next=view.value,open=false,keepPage=0){
         ?await props.call('snapshotRead',{snapshotId:previous.snapshotId,mode:'page',page:keepPage||previous.page})
         :await props.call('snapshotOpen',{area:next,order:'progress',size:20})
     if(n!==serial)return
+    if(priorProjects&&(next==='home'||next==='projects'))projectNotice.value=changeNotice(priorProjects,d.qe)
+    else if(!d.qe)projectNotice.value=''
     directory.value=roster;access.value=rights;lists.value=homeRows
     data.value=d;view.value=next;snapshot.value=result;rows.value=result?.rows??[];show.value=open
     if(!paperPage.value&&next in position)nextTick(()=>{if(n===serial)window.scrollTo(0,position[next])})
@@ -250,9 +319,30 @@ async function load(next=view.value,open=false,keepPage=0){
     }
   }finally{if(n===serial)loading.value=false}
 }
-function focused(){if(view.value!=='admin'&&!loading.value)load(view.value,show.value,snapshot.value?.page)}
-onMounted(()=>{load();window.addEventListener('focus',focused)})
-onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus',focused)})
+function visibleProjects(){
+  if(!document.hidden&&data.value?.qe)void refreshScope(true)
+}
+function focused(){
+  if(editor.value?.opened||editor.value?.busy)return visibleProjects()
+  if(view.value==='projects'&&!show.value&&!showDetail.value&&!loading.value)return load('projects')
+  if(view.value!=='admin'&&!loading.value)load(view.value,show.value,snapshot.value?.page)
+}
+onMounted(()=>{
+  load()
+  window.addEventListener('focus',focused)
+  document.addEventListener('visibilitychange',visibleProjects)
+  // Some window managers raise an already visible browser without delivering focus.
+  projectTimer=setInterval(()=>{
+    if(!document.hidden&&data.value?.qe)void refreshScope()
+  },15000)
+})
+onUnmounted(()=>{
+  clearScopeCheck()
+  serial++;clearTimeout(timer);clearInterval(projectTimer)
+  window.removeEventListener('focus',focused)
+  document.removeEventListener('visibilitychange',visibleProjects)
+  drafts.clear()
+})
 </script>
 <template>
   <Layout :qe="qe" label="工作台导航" :logo="logo" :view="view==='admin'?adminMode:view" :menus="menu" @select="navigate">
@@ -281,7 +371,10 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
     </header>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
     <div v-if="view==='admin' && actor.duty" :inert="loading"><slot/></div>
-    <div v-else-if="!paperPage" v-show="!deferredRefresh" class="formal-desk">
+    <div v-else-if="!paperPage" v-show="!deferredRefresh" class="formal-desk" :style="{visibility:checkingScope?'hidden':undefined}">
+      <ElAlert v-if="projectNotice&&['home','projects'].includes(view)" type="info" show-icon :title="projectNotice" @close="projectNotice=''"/>
+      <ProjectEditor v-if="data?.qe" ref="editor" :rechecking="checkingScope" :actor="actor" :drafts="drafts" :call="call" :info="data.qe"
+        @refresh="reloadProjects" @closed="resumeProjects" @recheck="refreshScope(true)"/>
       <p v-if="error" role="alert">{{error}}</p>
       <template v-if="data && view==='home'">
         <div class="auth-shell permission-host" v-if="actor.duty&&directory">
@@ -339,7 +432,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       </section>
       </template>
     </div>
-    <ProjectEditor v-if="data?.qe" ref="editor" :call="call" :actor="actor" :info="data.qe" @refresh="reloadProjects" @closed="resumeProjects"/>
+
     <ElDrawer v-model="showDetail" :title="onHistory?'历史报告详情':snapshot?'快照明细':'记录明细'" destroy-on-close>
       <template v-if="detail">
         <p>第 {{detail.version}} 版<span v-if="snapshot"> · {{new Date(snapshot.cutoff).toLocaleString()}}</span></p>
