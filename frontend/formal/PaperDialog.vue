@@ -57,7 +57,10 @@ watch(()=>props.view.home,latest=>{
   }
   if(mode.value==='known'){
     const updated=latest.known.find(r=>r.paper.site===paper.value.site&&r.paper.number===paper.value.number)
-    if(updated)current.value=updated
+    if(updated){
+      if(current.value.waiting&&!updated.waiting)problem.value=''
+      current.value=updated
+    }
     else if(baseline!==snapshot()){
       conflict.value=true
       problem.value='该纸单已由他人建批，已保留本次输入。请核对原批次。'
@@ -256,6 +259,19 @@ async function discard(){
   if(await confirm('放弃本次计时，不新建批次，已有未检记录保持不变。','放弃检验'))
     run(()=>send('paperDiscard',{startId:current.value.id}))
 }
+function recheckKnown(){
+  const {site,number}=paper.value
+  run(async()=>{
+    const latest=await props.call('paperFind',{site,number})
+    if(latest.batch||latest.start){
+      conflict.value=latest
+      return warn('纸单状态已变化，已保留本次输入。请打开原批次核对。')
+    }
+    if(!latest.known)return warn('未查到原纸单，请核对后重新打开')
+    current.value={...current.value,waiting:latest.waiting,canStart:latest.canStart}
+    notice.value=latest.waiting?'来源仍待组长核实':'核对完成'
+  })
+}
 function enter(){
   const ref=identify()
   if(!ref)return
@@ -270,6 +286,10 @@ function enter(){
   if(asking.value&&!note.value)return warn('请填写纸单歧义说明')
   run(async()=>{
     const found=await props.call('paperFind',ref)
+    if(found.waiting&&mode.value==='known'&&!found.issue){
+      current.value={...current.value,waiting:true}
+      return warn('纸单来源待组长核实，核实后请点击重新核对')
+    }
     if(found.waiting&&!found.issue){
       check.value={message:'来源待组长核实，核实后按回车重新核对',blocked:true}
       return warn('该纸单来源待组长核实，核实后再办理')
@@ -438,6 +458,7 @@ function saveCalendar(){
       <ElButton type="primary" :loading="busy" @click="lookup(false)">核对提交结果</ElButton>
     </template>
     <ElButton v-else-if="mode==='calendar'" type="primary" :loading="busy" @click="saveCalendar">保存公司日历</ElButton>
+    <ElButton v-else-if="mode==='known'&&waiting&&!conflict" :loading="busy" @click="recheckKnown">重新核对</ElButton>
     <template v-else-if="editing&&canStart&&!waiting&&!conflict&&!check?.action&&!check?.blocked">
       <ElButton :disabled="busy" @click="toggleIssue">{{asking?'返回纸单':'来源有歧义'}}</ElButton>
       <ElButton type="primary" :loading="busy" @click="enter">{{asking?'交组长核实':'进入检验'}}</ElButton>
