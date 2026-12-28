@@ -18,6 +18,8 @@ const paperView=shallowRef(),paperPage=ref(false),paperDialog=ref()
 const filters=reactive({home:newFilters(),ledger:newFilters()})
 const position={home:0,ledger:0}
 let firstQueue=true
+const historySource=ref('home')
+const onHistory=computed(()=>view.value==='reports'&&iqc.value)
 const onLedger=computed(()=>view.value==='ledger'&&iqc.value)
 const assigned=computed(()=>data.value?.tasks.filter(t=>['ledger','reports'].includes(t.area))??[])
 const other=computed(()=>incomingRows(assigned.value,lists.value.ledger??[]))
@@ -33,6 +35,7 @@ function closePaper(target){
   paperPage.value=false
 }
 function openArea(area){
+  if(area==='reports'&&view.value!=='reports')historySource.value=view.value==='ledger'?'ledger':'home'
   if(view.value==='home'&&area==='ledger')Object.assign(filters.ledger,JSON.parse(JSON.stringify(filters.home)),{top:0,left:0})
   load(area)
 }
@@ -91,6 +94,7 @@ const qe=computed(()=>['qe','combined'].includes(home.value))
 const lead=computed(()=>data.value?.rights.some(r=>r.profile==='leader'))
 const heading=computed(()=>{
   if(onLedger.value)return '来料检验台账'
+  if(onHistory.value)return '历史报告查询'
   if(view.value!=='home')return areas[view.value]
   if(home.value==='combined')return '我的工作台 · IQC / QE'
   if(iqc.value)return lead.value?'我的工作台 · IQC 组长':'我的工作台 · IQC'
@@ -245,6 +249,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       <small v-if="view==='home'&&data&&(qe||iqc)">我的待办 {{data.tasks.length+personal}} 项</small>
       <span class="identity">{{actor.name}}　{{actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':''}}</span>
       <ElButton size="small" v-if="view!=='home'" @click="load('home')">{{onLedger?'返回 IQC 工作台':'返回工作台'}}</ElButton>
+      <ElButton size="small" v-if="onHistory&&historySource==='ledger'&&data?.menu.includes('ledger')" @click="load('ledger')">返回来料台账</ElButton>
       <ElButton size="small" v-if="actor.duty" :disabled="locked||busy" @click="navigate('accounts')">账号管理</ElButton>
       <ElButton size="small" :loading="loading" @click="load()">刷新工作台</ElButton>
       <ElButton size="small" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
@@ -290,13 +295,14 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
         @open="openPaper" @go="openArea" @inspect="inspect"/>
       <section class="desk" v-else-if="data&&snapshot">
       <div class="summary">
+        <ElTag v-if="onHistory" type="info">只读查询</ElTag>
         <span>数据截至 {{new Date(snapshot.cutoff).toLocaleString()}} · 共 {{snapshot.total}} 条</span>
         <span v-for="g in snapshot.groups" :key="g.value">{{g.value??'无结论'}} {{g.count}}</span>
       </div>
-      <ElTable :data="rows" :empty-text="emptyReason(view)" max-height="65vh">
+      <ElTable :data="rows" :empty-text="onHistory?'当前授权范围内暂无历史报告，已建批但未正式提交的来料请查台账。':emptyReason(view)" max-height="65vh">
         <ElTableColumn type="index" :index="(snapshot.page-1)*snapshot.filter.size+1" label="序号" width="68"/>
         <ElTableColumn v-for="k in columns" :key="k" :label="labels[k]" :prop="'fields.'+k" min-width="138"/>
-        <ElTableColumn width="90" label="详情"><template #default="{row}"><ElButton size="small" :disabled="loading" @click="drill(row.id)">下钻</ElButton></template></ElTableColumn>
+        <ElTableColumn width="90" label="详情"><template #default="{row}"><ElButton size="small" :disabled="loading" @click="drill(row.id)">{{onHistory?'查看详情':'下钻'}}</ElButton></template></ElTableColumn>
       </ElTable>
       <div class="summary" v-if="snapshot.total>snapshot.filter.size">
         <ElButton :disabled="snapshot.page===1||loading" @click="load(view,false,snapshot.page-1)">上一页</ElButton>
@@ -305,7 +311,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       </div>
       </section>
     </div>
-    <ElDrawer v-model="showDetail" :title="snapshot?'快照明细':'记录明细'" destroy-on-close>
+    <ElDrawer v-model="showDetail" :title="onHistory?'历史报告详情':snapshot?'快照明细':'记录明细'" destroy-on-close>
       <template v-if="detail">
         <p>第 {{detail.version}} 版<span v-if="snapshot"> · {{new Date(snapshot.cutoff).toLocaleString()}}</span></p>
         <p v-for="(v,k) in detail.fields" :key="k"><b>{{labels[k]}}</b>　{{v}}</p>

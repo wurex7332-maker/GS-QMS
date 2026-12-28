@@ -3,13 +3,15 @@ import {computed,ref,onMounted,onUnmounted,nextTick} from 'vue'
 import {ElConfigProvider,ElButton,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag,ElRadioGroup,ElRadioButton,ElDatePicker} from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
 import {Search,Document,Tickets} from '@element-plus/icons-vue'
-import {paperRows,filterRows,urgency,newFilters,beijing} from './paperRows'
+import {receiving,restoreSite,paperRows,filterRows,urgency,newFilters,beijing} from './paperRows'
 import {areas,operations} from '../../backend/src/permission'
 const props=defineProps({data:Object,filters:Object,other:Array,compact:Boolean,selected:String})
 const emit=defineEmits(['open','go','inspect'])
 const f=props.filters
 const home=computed(()=>props.data.paper)
 const sites=computed(()=>home.value?.sites??[])
+const showSite=computed(()=>receiving(home.value).showSite)
+restoreSite(f,home.value,showSite.value)
 const hasSites=computed(()=>!!sites.value.length)
 const all=computed(()=>paperRows(home.value))
 const mine=computed(()=>all.value.filter(r=>r.mine))
@@ -67,9 +69,8 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
     </ElRadioGroup>
     <span class="grow"/>
     <ElButton v-if="hasSites&&other.length&&f.scope!=='shared'" size="small" @click="f.legacy=!f.legacy">{{f.legacy?'返回纸单清单':'其他授权记录（'+extra.length+'）'}}</ElButton>
-    <ElButton v-if="hasSites" size="small" @click="emit('open','find')">查询纸单</ElButton>
     <ElButton v-if="compact&&data.menu.includes('ledger')" :icon="Document" size="small" @click="emit('go','ledger')">来料检验台账</ElButton>
-    <ElButton v-if="data.menu.includes('reports')" :icon="Tickets" size="small" @click="emit('go','reports')">历史报告</ElButton>
+    <ElButton v-if="data.menu.includes('reports')" :icon="Tickets" size="small" @click="emit('go','reports')">{{hasSites?'历史报告查询':'历史报告'}}</ElButton>
   </div>
   <template v-if="hasSites&&!(f.legacy&&other.length)">
    <div class="tools">
@@ -80,7 +81,7 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
    </div>
    <div class="tools">
     <ElDatePicker v-model="f.dates" type="daterange" value-format="YYYY-MM-DD" size="small" start-placeholder="来料起日" end-placeholder="来料止日" range-separator="至"/>
-    <ElSelect v-model="f.site" clearable size="small" aria-label="收货厂区" placeholder="全部厂区">
+    <ElSelect v-if="showSite" v-model="f.site" clearable size="small" aria-label="收货厂区" placeholder="全部厂区">
       <ElOption v-for="s in sites" :key="s.code" :value="s.code" :label="s.name"/>
     </ElSelect>
     <ElSelect v-model="f.supplier" clearable filterable size="small" aria-label="筛选供应商" placeholder="全部供应商">
@@ -93,12 +94,15 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
    </div>
    <ElTable :data="rows" ref="table" row-key="key" :max-height="compact?414:620" :default-sort="f.sort.prop?f.sort:undefined"
      @sort-change="({prop,order})=>f.sort=order?{prop,order}:{}" @scroll="({scrollLeft,scrollTop})=>{f.top=scrollTop;f.left=scrollLeft}"
-     :row-class-name="({row})=>row.key===f.selected?'current-row':''" empty-text="当前范围无匹配纸单，可切换工作范围或重置筛选">
+     :row-class-name="({row})=>row.key===f.selected?'current-row':''"
+     :empty-text="f.search.trim()?'当前范围没有匹配记录，请核对筛选条件或在开始来料检验中核对收货单号':'当前范围无匹配纸单，可切换工作范围或重置筛选'">
     <ElTableColumn prop="paper.number" label="收货单号" min-width="134" sortable fixed/>
-    <ElTableColumn prop="site.name" label="收货厂区" min-width="122" sortable/>
+    <ElTableColumn v-if="showSite" prop="site.name" label="收货厂区" min-width="122" sortable/>
     <ElTableColumn prop="paper.lot" label="来料批次" min-width="118" sortable/>
     <ElTableColumn prop="paper.code" label="料号" min-width="116" sortable/>
     <ElTableColumn prop="name" label="品名" sortable min-width="105"><template #default="{row}">{{row.name||'—'}}</template></ElTableColumn>
+    <ElTableColumn prop="paper.supplier" label="供应商" min-width="128" sortable/>
+    <ElTableColumn prop="paper.quantity" label="数量" width="86" align="right" sortable/>
     <ElTableColumn prop="status" label="检验状态" min-width="119" sortable><template #default="{row}">
       <ElTag size="small" :type="color(row)">{{row.status}}</ElTag>
     </template></ElTableColumn>
@@ -108,16 +112,14 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
         <ElTag v-if="urgency(row.due,tick)" size="small" :type="Date.parse(row.due)<tick?'danger':'warning'">{{urgency(row.due,tick)}}</ElTag>
       </template><span v-else>—</span>
     </template></ElTableColumn>
-    <ElTableColumn prop="paper.supplier" label="供应商" min-width="128" sortable/>
-    <ElTableColumn prop="paper.quantity" label="数量" width="86" align="right" sortable/>
     <ElTableColumn prop="paper.received" label="来料日期" min-width="120" sortable/>
-    <ElTableColumn prop="started" label="进入初检" min-width="158" sortable><template #default="{row}">{{row.started?stamp(row.started):'—'}}</template></ElTableColumn>
-    <ElTableColumn prop="saved" label="首次保存" min-width="158" sortable><template #default="{row}">{{row.saved?stamp(row.saved):'—'}}</template></ElTableColumn>
+    <ElTableColumn v-if="!compact" prop="started" label="进入初检" min-width="158" sortable><template #default="{row}">{{row.started?stamp(row.started):'—'}}</template></ElTableColumn>
+    <ElTableColumn v-if="!compact" prop="saved" label="首次保存" min-width="158" sortable><template #default="{row}">{{row.saved?stamp(row.saved):'—'}}</template></ElTableColumn>
     <ElTableColumn label="操作" width="112" fixed="right" align="center"><template #default="{row}">
       <ElButton size="small" :type="row.action.startsWith('查看')?'default':'primary'" @click="open(row)">{{row.action}}</ElButton>
     </template></ElTableColumn>
    </ElTable>
-   <small>共 {{rows.length}} 单 · 北京时间 · 已建批仍待检验完成。未登记的纸单请从工作台开始检验。</small>
+   <small>共 {{rows.length}} 单 · 北京时间 · 已建批仍待检验完成。</small>
   </template>
   <small v-else-if="!hasSites">当前范围暂无可查收货厂区。</small>
   <template v-if="other.length&&(!hasSites||f.legacy)">
@@ -137,7 +139,7 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
 </ElConfigProvider>
 </template>
 <style scoped>
-.receipts{min-width:0;padding:16px;background:white;border:1px solid #dce6f0;border-radius:10px}
+.receipts{box-sizing:border-box;width:100%;max-width:none;margin:0;min-width:0;padding:16px;background:white;border:1px solid #dce6f0;border-radius:10px}
 .ledger{margin:18px auto;max-width:1660px;width:calc(100% - 32px)}
 .receipts :deep(.el-table .el-button.el-button--small){height:24px;min-width:83px;padding:5px 8px;color:var(--el-button-text-color);text-decoration:none}
 .receipts :deep(.el-table .el-button.el-button--small:hover){color:var(--el-button-hover-text-color)}

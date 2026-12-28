@@ -45,3 +45,18 @@ export function newFilters(scope='mine'){
 export function beijing(value){
   return new Date(value).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'})
 }
+
+// Optional deployment default for a single receiving plant. This only narrows
+// new-entry choices. Existing authorized records retain their original site.
+export function receiving(home,preferred=import.meta.env?.VITE_IQC_RECEIVING_SITE?.trim()){
+  const sites=home?.sites??[]
+  const choices=sites.filter(s=>s.start&&(!preferred||s.code===preferred))
+  const showSite=sites.length>1&&(!preferred||['active','batches','pending','known']
+    .some(k=>home[k].some(r=>r.paper.site!==preferred)))
+  return {choices,showSite}
+}
+
+export function restoreSite(filters,home,showSite){
+  if(!showSite||!home?.sites.some(s=>s.code===filters.site))filters.site=''
+  if(!showSite&&filters.sort?.prop==='site.name')filters.sort={}
+}

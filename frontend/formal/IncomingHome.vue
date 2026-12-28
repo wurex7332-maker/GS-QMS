@@ -3,13 +3,14 @@ import {computed} from 'vue'
 import {ElButton,ElIcon,ElRadioGroup,ElRadioButton,ElTag} from 'element-plus'
 import {Plus,Calendar,CircleCheck,Clock,Warning,ArrowRight} from '@element-plus/icons-vue'
 import '../src/quality/quality.css'
+import {receiving} from './paperRows'
 
 // UI-T06 IqcWorkbench, WorkMetrics and TimelinessStrip presentation.
 // Do not import their sample batches, local operator or inspection editor.
 const props=defineProps(['data','lead','mine'])
 defineEmits(['open','templates','paper','mine'])
 const paper=computed(()=>props.data.paper)
-const mayStart=computed(()=>paper.value?.sites.some(s=>s.start))
+const mayStart=computed(()=>receiving(paper.value).choices.length>0)
 const canOpen=computed(()=>props.data.templates?.read)
 const categories=[['due','应完成',Calendar],['onTime','按时完成',CircleCheck],['lateDone','超期完成',Clock],['lateOpen','超期未完成',Warning]]
 const canSee=area=>props.data.menu.includes(area)
@@ -109,7 +110,7 @@ const canSee=area=>props.data.menu.includes(area)
 .individual + .desk-main .start-panel p{margin-bottom:9px}
 
 .iqc-work{display:grid;grid-template-columns:minmax(0,1fr) minmax(397px,32%);padding:16px;gap:16px;max-width:1710px;margin:auto}
-.desk-main{display:grid;gap:16px;min-width:0;align-content:start}
+.desk-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0;align-content:start}
 .start-panel{display:flex;justify-content:space-between;align-items:center;padding:22px 30px}
 .start-panel svg{width:45%;max-height:150px}
 .start-label{color:#32628b;font-size:13px}

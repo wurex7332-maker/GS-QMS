@@ -10,7 +10,7 @@ import PaperCalendar from './PaperCalendar.vue'
 import StandardPoints from './StandardPoints.vue'
 import {version} from './standards'
 import {ArrowLeft} from '@element-plus/icons-vue'
-import {beijing as dateTime} from './paperRows'
+import {receiving,beijing as dateTime} from './paperRows'
 
 const props=defineProps(['view','actor','call'])
 const emit=defineEmits(['close','page'])
@@ -23,7 +23,8 @@ watch(page,value=>{
   emit('page',value)
   if(value)window.scrollTo(0,0)
 },{immediate:true})
-const sites=computed(()=>mode.value==='new'?home.sites.filter(s=>s.start):home.sites)
+const {choices:startSites,showSite}=receiving(home)
+const sites=computed(()=>mode.value==='new'?startSites:home.sites)
 const paper=ref(item?.paper?{...item.paper}:{site:sites.value[0]?.code,number:'',lot:'',supplier:'',supplierId:null,
   code:'',quantity:'',received:home.today,template:null})
 const current=ref(item),choices=ref(),note=ref(''),asking=ref(false)
@@ -67,7 +68,7 @@ watch(()=>props.view.home,latest=>{
     notice.value='来源状态已更新，请重新查询'
   }
 })
-const heading=computed(()=>({new:'开始来料检验',find:'查询纸单',review:'纸单来源核实',known:'已知来料 · 未检',
+const heading=computed(()=>({new:'开始来料检验',review:'纸单来源核实',known:'已知来料 · 未检',
   calendar:'维护公司工作日历'})[mode.value])
 const payload=computed(()=>({...paper.value,quantity:Number(paper.value.quantity),template:choices.value?.template?.id??null}))
 
@@ -127,7 +128,11 @@ async function loadChoices(){
   }finally{if(n===seq)loading.value=false}
 }
 watch(()=>[mode.value,paper.value.site,paper.value.code],loadChoices,{immediate:true})
+let lookupId=0
+const check=ref(null)
 function changeReceipt(){
+  lookupId++
+  check.value=null
   clearSupplier()
   asking.value=false
   note.value=''
@@ -141,6 +146,8 @@ function suggest(text,done){
   done((choices.value?.suppliers||[]).filter(s=>s.name.toLowerCase().includes(text.trim().toLowerCase())).map(s=>({...s,value:s.name})))
 }
 function show(next,data,message=''){
+  lookupId++
+  check.value=null
   conflict.value=null
   mode.value=next;current.value=data
   if(data?.paper)paper.value={...data.paper}
@@ -149,7 +156,7 @@ function show(next,data,message=''){
 }
 function identify(){
   const {site,number}=paper.value
-  if(!site||!number){warn('请先确认收货厂区和收货单号','number');return}
+  if(!site||!number){warn(site?'请填写收货单号':'没有可用的收货厂区，请核对授权','number');return}
   return {site,number}
 }
 async function run(work){
@@ -162,6 +169,29 @@ async function run(work){
     warn(e.status?e.message:'服务暂不可用，请重试或核对上次结果')
   }finally{busy.value=false;pending.value=!!tracker.read()}
 }
+// A lookup is read-only. Moving to the next field never replaces a typed form.
+// Re-check on open and submit because a colleague may have saved in the meantime.
+async function checkNumber(){
+  if(mode.value!=='new'||busy.value||pending.value||!paper.value.number)return
+  const n=++lookupId
+  problem.value=field.value=''
+  const {site,number}=paper.value
+  if(!site)return
+  check.value={message:'正在核对单号…'}
+  try{
+    const r=await props.call('paperFind',{site,number})
+    if(n!==lookupId||mode.value!=='new'||busy.value)return
+    if(r.batch)check.value={message:'该收货单已建批',action:'打开原批次'}
+    else if(r.start)check.value=r.waiting?{message:'来源待组长核实，保留原计时',action:'查看本次检验'}:
+      {message:'已开始检验，保留原计时',action:'继续检验'}
+    else if(r.waiting)check.value={message:'来源待组长核实，核实后按回车重新核对',blocked:true,action:r.issue?'查看核实记录':''}
+    else if(r.known)check.value={message:'纸单已登记，尚未检验',action:'打开未检单'}
+    else if(r.issue?.answer&&r.issue.canStart)check.value={message:'纸单来源已核实',action:'带入已核实信息'}
+    else check.value={message:'无记录，可按纸单继续填写'}
+  }catch(e){
+    if(n===lookupId)check.value={message:e.status?e.message:'单号核对失败，请按回车重试',error:true}
+  }
+}
 function find(){
   const ref=identify()
   if(!ref)return
@@ -170,11 +200,13 @@ function find(){
     if(result.batch)return show('batch',result.batch,'已有批次，原记录保持不变')
     if(result.start)return show('active',result.start,'已恢复本人的起算时间')
     if(result.issue&&!result.issue.answer)return show('review',result.issue)
-    if(result.waiting){notice.value='纸单来源待组长核实，核实前不能进入检验或首次保存';return}
+    if(result.waiting){check.value={message:'来源待组长核实，核实后按回车重新核对',blocked:true};return}
     if(result.known)return show('known',{paper:result.known,canStart:result.canStart},result.issue?.answer?'组长已核实 · '+result.issue.answer:'')
     if(result.issue?.answer&&result.issue.canStart){
       return show('new',result.issue,'组长已核实 · '+result.issue.answer)
     }
+    check.value=null
+    conflict.value=null
     notice.value='无记录 · 该纸单未在系统登记'
   })
 }
@@ -227,6 +259,7 @@ async function discard(){
 function enter(){
   const ref=identify()
   if(!ref)return
+  if(mode.value==='new'&&check.value?.action)return original()
   const p=payload.value
   if(!p.code)return warn('请输入料号','code')
   if(!choices.value)return warn(loading.value?'正在读取检验模板，请稍候':'模板未能读取，请重新读取')
@@ -237,7 +270,10 @@ function enter(){
   if(asking.value&&!note.value)return warn('请填写纸单歧义说明')
   run(async()=>{
     const found=await props.call('paperFind',ref)
-    if(found.waiting&&!found.issue)return warn('该纸单来源待组长核实，核实后再办理')
+    if(found.waiting&&!found.issue){
+      check.value={message:'来源待组长核实，核实后按回车重新核对',blocked:true}
+      return warn('该纸单来源待组长核实，核实后再办理')
+    }
     if(found.batch||found.start||found.issue&&!found.issue.answer||found.known&&mode.value!=='known'){
       conflict.value=found
       return warn(found.batch?'该收货单已建立批次，请查看原批次。':found.start?'本人已开始此单，请恢复原检验。':found.known?'已有未检来料，请核对原单。':'该纸单正在等待组长核实。')
@@ -256,7 +292,8 @@ async function toggleIssue(){
   asking.value=!asking.value
 }
 async function original(){
-  if(!await mayDiscard(baseline!==snapshot(),'本次试填'))return
+  const onlyNumber=mode.value==='new'&&!note.value&&!paper.value.code&&!paper.value.lot&&!paper.value.supplier&&!paper.value.quantity&&paper.value.received===home.today
+  if(!await mayDiscard(!onlyNumber&&baseline!==snapshot(),'本次试填'))return
   await find()
 }
 async function openStart(){
@@ -296,7 +333,7 @@ function saveCalendar(){
   </div>
   <div class="report-info">
     <div class="facts">
-      <span>收货厂区<b>{{site?.name}}</b></span><span>收货单号<b>{{paper.number}}</b></span>
+      <span v-if="showSite">收货厂区<b>{{site?.name}}</b></span><span>收货单号<b>{{paper.number}}</b></span>
       <span>来料批次<b>{{paper.lot}}</b></span><span>检验员<b>{{current.by}}</b></span>
       <span>料号<b>{{paper.code}}</b></span><span>供应商<b>{{paper.supplier}}</b></span>
       <span>数量<b>{{paper.quantity}} 件</b></span><span>来料日期<b>{{paper.received}}</b></span>
@@ -330,16 +367,21 @@ function saveCalendar(){
  <ElDialog v-else :model-value="true" :title="heading" :before-close="close" width="min(740px,94vw)" class="paper-window">
   <ElForm :disabled="busy||pending" label-position="top" @submit.prevent>
     <PaperCalendar v-if="mode==='calendar'" v-model="calendar" :current="cal"/>
-    <template v-else-if="editing||mode==='find'">
+    <template v-else-if="editing">
       <div class="grid">
-        <ElFormItem label="收货厂区">
+        <ElFormItem v-if="showSite" label="收货厂区">
           <ElSelect v-model="paper.site" :disabled="mode==='known'" @change="changeReceipt">
             <ElOption v-for="s in sites" :key="s.code" :label="s.name" :value="s.code"/>
           </ElSelect>
         </ElFormItem>
-        <ElFormItem label="收货单号" :error="field==='number'?problem:''"><ElInput v-model.trim="paper.number" maxlength="96" @input="changeReceipt" placeholder="纸质收货单唯一编号" :disabled="mode==='known'"/></ElFormItem>
+        <ElFormItem label="收货单号" :error="field==='number'?problem:''" :class="{'full-number':!showSite}">
+          <ElInput v-model.trim="paper.number" maxlength="96" @input="changeReceipt" @blur="!check&&checkNumber()" @keydown.enter.prevent="checkNumber"
+            placeholder="输入收货单号，回车核对" :disabled="mode==='known'"/>
+          <div v-if="check&&!conflict" aria-live="polite" :class="{bad:check.error}">{{check.message}}
+            <ElButton v-if="check.action" size="small" @click="original">{{check.action}}</ElButton>
+          </div>
+        </ElFormItem>
       </div>
-      <template v-if="editing">
         <div class="grid">
           <ElFormItem label="料号" :error="field==='code'?problem:''">
             <ElAutocomplete v-model="paper.code" maxlength="96" aria-label="纸单料号" placeholder="输入料号或搜索品名" :fetch-suggestions="suggestMaterials" :disabled="mode==='known'" @input="clearSupplier" @select="clearSupplier">
@@ -370,11 +412,10 @@ function saveCalendar(){
           <ElFormItem label="来料数量" :error="field==='quantity'?problem:''"><ElInput v-model.trim="paper.quantity" maxlength="15" aria-label="纸单数量" inputmode="numeric" :disabled="mode==='known'"><template #append>件</template></ElInput></ElFormItem>
         </div>
         <ElFormItem v-if="asking" label="纸单来源歧义"><ElInput v-model.trim="note" maxlength="500" placeholder="填写需要组长核实的内容"/></ElFormItem>
-      </template>
     </template>
     <template v-else>
       <dl>
-        <dt>收货厂区</dt><dd>{{site?.name}}</dd><dt>收货单号</dt><dd>{{paper.number}}</dd>
+        <template v-if="showSite"><dt>收货厂区</dt><dd>{{site?.name}}</dd></template><dt>收货单号</dt><dd>{{paper.number}}</dd>
         <dt>料号</dt><dd>{{paper.code}}</dd><dt>本批供应商</dt><dd>{{paper.supplier}}</dd>
         <dt>来料批次</dt><dd>{{paper.lot}}</dd><dt>数量</dt><dd>{{paper.quantity}} 件</dd>
         <dt>来料日期</dt><dd>{{paper.received}}</dd><dt>提交人</dt><dd>{{current.by}}</dd>
@@ -397,8 +438,7 @@ function saveCalendar(){
       <ElButton type="primary" :loading="busy" @click="lookup(false)">核对提交结果</ElButton>
     </template>
     <ElButton v-else-if="mode==='calendar'" type="primary" :loading="busy" @click="saveCalendar">保存公司日历</ElButton>
-    <ElButton v-else-if="mode==='find'" type="primary" :loading="busy" @click="find">查询纸单</ElButton>
-    <template v-else-if="editing&&canStart&&!waiting&&!conflict">
+    <template v-else-if="editing&&canStart&&!waiting&&!conflict&&!check?.action&&!check?.blocked">
       <ElButton :disabled="busy" @click="toggleIssue">{{asking?'返回纸单':'来源有歧义'}}</ElButton>
       <ElButton type="primary" :loading="busy" @click="enter">{{asking?'交组长核实':'进入检验'}}</ElButton>
     </template>
@@ -424,6 +464,7 @@ function saveCalendar(){
 .notice{margin:12px 4px;color:#456380}
 .report-points :deep(.el-table){font-size:14px;--el-table-header-bg-color:#f3f7fc;--el-table-header-text-color:#385575}
 .report-points :deep(.el-table__cell){padding:9px 0}
+.full-number{grid-column:1/-1}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
 .grid :deep(.el-date-editor),:deep(.el-autocomplete){width:100%}
 .template-line{padding:12px 14px;border-radius:6px;background:var(--el-color-primary-light-9);margin:0 0 14px;color:#21476a}

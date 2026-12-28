@@ -316,3 +316,21 @@ test('IN-02 按厂区和单号计一次、只显示本人可处理项、保留�
   assert.equal(filterRows(paperRows(home),{scope:'mine'}).length,0)
   assert.equal(filterRows(paperRows(home),{scope:'shared'}).length,1)
 })
+
+test('IN-02 单一收货厂区自动带入，指定厂区不扩权且保留跨厂历史',async()=>{
+  const {receiving,restoreSite}=await import('../formal/paperRows.js')
+  const a={code:'A',start:true},b={code:'B',start:true}
+  const home={sites:[a],known:[],active:[],pending:[],batches:[]}
+  assert.deepEqual(receiving(home,''),{choices:[a],showSite:false})
+  home.sites.push(b)
+  assert.deepEqual(receiving(home,''),{choices:[a,b],showSite:true})
+  assert.deepEqual(receiving(home,'A'),{choices:[a],showSite:false})
+  assert.deepEqual(receiving(home,'Z').choices,[])
+  home.batches.push({paper:{site:'B'}})
+  assert.equal(receiving(home,'A').showSite,true)
+  const f={site:'B',sort:{prop:'site.name',order:'ascending'},search:'X'}
+  restoreSite(f,home,false)
+  assert.deepEqual(f,{site:'',sort:{},search:'X'})
+  a.start=false
+  assert.deepEqual(receiving(home,'A').choices,[])
+})
