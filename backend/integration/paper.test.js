@@ -218,7 +218,11 @@ test('IN-02 paper identity, authority, calendar versions, concurrent commits and
  await p.locator('.recent').getByText(/^团队工作 /).click()
  await search.fill('WEB-')
  const table=p.locator('.recent .el-table').first()
- await table.getByText('收货单号',{exact:true}).click()
+ // The text's bounding box includes both carets. Click the requested order
+ // explicitly so font metrics cannot change the direction on another platform.
+ const numberColumn=table.locator('thead th').filter({hasText:'收货单号'})
+ await numberColumn.locator('.sort-caret.ascending').click()
+ await expect(numberColumn).toHaveClass(/ascending/)
  const last=table.locator('tbody tr').last()
  await expect(last).toContainText('WEB-01')
  const scroll=table.locator('.el-table__body-wrapper .el-scrollbar__wrap').first()
@@ -229,6 +233,7 @@ test('IN-02 paper identity, authority, calendar versions, concurrent commits and
  await last.getByText('继续检验').click()
  await click('返回来料台账')
  await expect(last).toContainText('WEB-01')
+ await expect(numberColumn).toHaveClass(/ascending/)
  await expect(last).toHaveClass(/current-row/)
  await expect.poll(position).toEqual(end)
  await click('返回 IQC 工作台')
