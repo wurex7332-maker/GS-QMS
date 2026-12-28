@@ -9,6 +9,8 @@ import 'element-plus/theme-chalk/el-empty.css'
 import 'element-plus/theme-chalk/el-icon.css'
 import {homeFor} from './home.js'
 import IncomingHome from './IncomingHome.vue'
+import InspectionManager from './InspectionManager.vue'
+const templatesOpen=ref(false)
 import ProjectHome from './ProjectHome.vue'
 import {pageMenus} from '../src/quality/iqcMenus.js'
 import {House,Checked,Folder,Grid,Document} from '@element-plus/icons-vue'
@@ -141,6 +143,11 @@ async function load(next=view.value,open=false,keepPage=0){
     if(n!==serial)return
     const rights=(open||(next!=='admin'&&d.menu.length))?await props.call('myAccess'):null
     if(n!==serial)return
+    if(next==='home'&&d.rights.some(r=>r.area==='ledger'&&['iqc','leader'].includes(r.profile))){
+      d.templates=await props.call('templateAccess')
+      if(n!==serial)return
+    }
+    if(!d.templates?.read)templatesOpen.value=false
     const homeRows=next==='home'?await readHome(d):{}
     if(n!==serial)return
     const result=next==='home'||next==='admin'?null:
@@ -199,7 +206,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
               <ElTag type="info">已停用　{{accounts.filter(r=>!r.enabled).length}}</ElTag></div>
           </div></div>
         </div>
-        <IncomingHome v-if="iqc" :data="data" :rows="lists.ledger" :empty-reason="emptyReason" :lead="lead" :selected="selected" v-model:search="search" v-model:only-mine="onlyMine" @open="load" @inspect="inspect"/>
+        <IncomingHome v-if="iqc" :data="data" :rows="lists.ledger" :empty-reason="emptyReason" :lead="lead" :selected="selected" v-model:search="search" v-model:only-mine="onlyMine" @open="load" @inspect="inspect" @templates="templatesOpen=true"/>
         <ProjectHome v-if="qe" :data="data" :lists="lists" :empty-reason="emptyReason" :selected="selected" @open="load" @inspect="inspect"/>
         <section v-if="sourceAreas.length||!data.menu.length" class="desk">
           <div class="links">
@@ -262,6 +269,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       </ElDrawer>
     </div>
   </Layout>
+  <InspectionManager v-if="templatesOpen" :actor="actor" :call="call" @close="templatesOpen=false"/>
 </template>
 <style scoped>
 .desk{max-width:none;margin:20px;padding:22px}

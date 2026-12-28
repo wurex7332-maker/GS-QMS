@@ -1,5 +1,6 @@
 import {operations,project,applicable,needsReview,type Facts,type Grant,type Op} from './permission.ts'
 
+import {authority} from './inspectionScope.ts'
 type ObjectRow={facts:Facts}
 type Source=Grant & {name:string,until:string|null}
 export function scopeNames(rows:ObjectRow[]){
@@ -57,6 +58,9 @@ export function explain(person:string,active:Source[],rows:ObjectRow[]){
     const personal=scopeText(g.limit)
     const range=[defaults,personal].filter(Boolean).join('，同时限定 ')||
       (g.profile==='manager'?'全公司品质记录':'本人职责范围')
-    return {name:g.name,profile:g.profile,area,until:g.until,range,ops:permitted,reasons,count:matching.length}
+    const templates=authority(!expired&&!held&&area==='ledger'?[g]:[])
+    const hint=templates.write?' · 可维护共用模板'+(templates.lead?'及核实来源歧义':''):
+      templates.read?' · 共用模板只读':''
+    return {name:g.name,profile:g.profile,area,until:g.until,range:range+hint,ops:permitted,reasons,count:matching.length}
   }))
 }
