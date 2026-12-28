@@ -1,5 +1,5 @@
 import {scopeNames,explain} from './explain.ts'
-import {authority} from './inspectionScope.ts'
+import {authority,materialIndex} from './inspectionScope.ts'
 import {desk} from './workbench.ts'
 import type {Client} from 'pg'
 import {hash} from 'node:crypto'
@@ -107,7 +107,7 @@ function withoutTemplates<T extends {features:Role['features']}>(r:T){
 async function describe(db:Client,person:string,roles:Parameters<typeof explain>[1],rows:Parameters<typeof explain>[2],extended:boolean){
   if(!extended)return explain(person,roles.map(withoutTemplates),rows)
   const codes=roles.some(r=>r.features.some(f=>f.area==='templates'))?
-    (await db.query('select code from iqc_material')).rows.map(r=>String(r.code)):[]
+    (await db.query(materialIndex)).rows.map(r=>String(r.code)):[]
   return explain(person,roles,rows,codes)
 }
 

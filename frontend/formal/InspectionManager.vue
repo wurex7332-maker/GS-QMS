@@ -168,6 +168,10 @@ async function complete(result){
     if(form.value?.code===result.code){
       checks.value=detail.checks
       access.value=detail
+      if(!editable.value&&!current.value){
+        selected.value=result.code
+        initial.value=JSON.stringify(form.value)
+      }
     }
     list.value=await props.call('templateListV2')
     note.value=''
@@ -237,7 +241,7 @@ function codeChanged(){
             <ElOption v-for="t in list.items" :key="t.code" :value="t.code"
               :label="t.code+' · '+t.name+(t.pending?' · 待核实':'')"/>
           </ElSelect>
-          <b v-else>{{mode==='copy'?'复制自 '+selected:mode==='sync'?'本批检验点调整':'新建模板'}}</b>
+          <b v-else>{{mode==='copy'?'复制自 '+selected:mode==='sync'?'本批检验点调整':editable?'新建模板':'来源歧义'}}</b>
           <template v-if="current">
             <ElTag>{{version(current.version)}}</ElTag>
             <small>{{current.by}} · {{new Date(current.time).toLocaleString()}}</small>
@@ -248,6 +252,7 @@ function codeChanged(){
             <ElButton v-if="editable" @click="change('sync')">本批调整</ElButton>
             <ElButton v-if="source.canCopy&&!active" :icon="CopyDocument" @click="change('copy')">复制模板</ElButton>
           </template>
+          <ElButton v-if="!list.create&&list.raise&&selected" @click="change('new')">其他料号提交歧义</ElButton>
           <ElButton v-if="list.create&&(mode==='edit'||selected&&!current)" type="primary" plain :icon="Plus" @click="change('new')">新建模板</ElButton>
           <ElButton v-if="mode!=='edit'&&list.items.length" :icon="ArrowLeft" @click="change('edit',selected)">返回模板列表</ElButton>
         </div>
@@ -281,8 +286,12 @@ function codeChanged(){
           <VersionChanges :items="changes"/>
           <ElCheckbox v-model="checked">已核对料号、依据版本和检验标准</ElCheckbox>
         </template>
-        <template v-else-if="current||editable||active">
-          <ElForm :disabled="!editable" label-position="top" class="fields" @submit.prevent>
+        <template v-else-if="current||editable||canQuestion">
+          <div v-if="!current&&!editable" class="actions">
+            <label>料号 <ElInput v-model.trim="form.code" aria-label="歧义料号" maxlength="96"
+              :disabled="!!selected||question" placeholder="输入待核对的料号" @input="codeChanged"/></label>
+          </div>
+          <ElForm v-else :disabled="!editable" label-position="top" class="fields" @submit.prevent>
             <ElFormItem :label="mode==='copy'?'新料号':'料号'" data-field="code">
               <ElInput v-model.trim="form.code" aria-label="模板料号" :disabled="!!form.version||!!note" maxlength="96" @input="codeChanged"/>
             </ElFormItem>
@@ -305,7 +314,7 @@ function codeChanged(){
             </div>
             <ElButton size="small" @click="dismissQuestion">{{note?'撤销本次说明':'收起'}}</ElButton>
           </div>
-          <StandardPoints ref="table" :form="form" :base="mode==='copy'?null:current" :readonly="!editable"/>
+          <StandardPoints v-if="current||editable" ref="table" :form="form" :base="mode==='copy'?null:current" :readonly="!editable"/>
           <template v-if="editable">
             <VersionChanges :items="changes"/>
             <ElInput v-model.trim="form.reason" maxlength="500" aria-label="变更说明" placeholder="变更说明（选填）"/>

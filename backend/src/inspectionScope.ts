@@ -30,3 +30,12 @@ export function authority<T extends Grant>(roles:T[],code?:string,related:string
   })
   return {read:!!readers.length,write:!!writers.length,lead:!!resolvers.length,raise:!!raisers.length,writers,raisers,resolvers,canCopy}
 }
+
+// A question may precede the first publication. Keep the list and preview
+// on one set of material keys, counting a pending existing code only once.
+export const materialIndex=`
+  select coalesce(m.code,p.code) as code,m.id as material,p.code is not null as pending
+  from iqc_material m full join (
+    select c.code_key,c.code from iqc_source_check c
+    where c.issue is null and not exists(select 1 from iqc_source_check r where r.issue=c.id)
+  ) p using(code_key)`

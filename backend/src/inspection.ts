@@ -8,21 +8,17 @@ import {lockRequest} from './operations.ts'
 import {inspectionApi as api,changed,pointIssue,needsMatch,
   type Standard,type Revision,type InspectionAction} from './inspectionContract.ts'
 
-import {normalize,authority} from './inspectionScope.ts'
+import {normalize,authority,materialIndex} from './inspectionScope.ts'
 
 type Active=Awaited<ReturnType<typeof grants>>
 async function list(db:Client,active:Active){
   const access=authority(active)
   if(!access.read)deny(403)
   const rows=await db.query(`
-    with pending as (
-      select c.code_key,c.code from iqc_source_check c
-      where c.issue is null and not exists(select 1 from iqc_source_check r where r.issue=c.id)
-    )
-    select coalesce(m.code,p.code) as code,coalesce(r.body->>'name','') as name,
-      coalesce(r.version,0) as version,p.code is not null as pending
-    from iqc_material m full join pending p using(code_key)
-    left join lateral (select body,version from iqc_revision where material=m.id order by version desc limit 1) r on true
+    select i.code,coalesce(r.body->>'name','') as name,
+      coalesce(r.version,0) as version,i.pending
+    from (${materialIndex}) i
+    left join lateral (select body,version from iqc_revision where material=i.material order by version desc limit 1) r on true
     order by pending desc,code`)
   return {create:access.write,lead:access.lead,items:rows.rows.flatMap(item=>{
     const {read,write,lead}=authority(active,item.code)
