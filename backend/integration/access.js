@@ -3,10 +3,10 @@ import {fixture} from './authSession.js'
 import {protect} from '../dist/accountPolicy.js'
 import assert from 'node:assert/strict'
 
-export async function setup(t){
+export async function setup(t,launch){
   const cleanups=[]
   t.after(async()=>{for(const f of cleanups) await f()})
-  const env=await fixture(cleanups)
+  const env=await fixture(cleanups,launch)
   const {origin,app,primary,backup,pw,peerPassword,query,user,phone,quality,epoch}=env
   async function post(path,body,actor={},expected=200){
     const r=await app.inject({url:'/api/v1/auth/'+path,method:'POST',payload:body,

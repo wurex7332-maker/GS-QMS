@@ -3,7 +3,7 @@
 import {randomUUID} from 'node:crypto'
 
 const defaults=['admin','iqc','qe']
-const labels={admin:'主管理员',iqc:'IQC 检验员',qe:'QE 工程师',leader:'IQC 组长',
+export const labels={admin:'主管理员',iqc:'IQC 检验员',qe:'QE 工程师',leader:'IQC 组长',
   supervisor:'品质主管',manager:'品质经理',pe:'项目工程',engineering:'工程签核',purchase:'采购'}
 export function loginTarget(environment,origin){
   const site=new URL(origin)
@@ -51,7 +51,7 @@ export async function installLoginPicker(page,{environment,origin,credential,add
   await page.addInitScript(mount,{target,token,choices})
 }
 
-function mount({target,token,choices}){
+export function mount({target,token,choices},pick,forget){
   if(window!==top)return
   let previous
   function sync(){
@@ -89,6 +89,14 @@ function mount({target,token,choices}){
     note.setAttribute('role','status')
     note.style.cssText='margin-left:auto;font-size:13px;color:#526c80'
     label.append(note)
+    if(forget){
+      const end=document.createElement('button')
+      end.type='button'
+      end.style.cssText='margin-left:8px;color:#506780;border:0;background:none;padding:0;cursor:pointer;font-size:12px'
+      end.textContent='关闭辅助'
+      end.addEventListener('click',forget)
+      label.append(end)
+    }
     block.append(label,select)
     form.prepend(block)
     const events=new AbortController()
@@ -97,7 +105,9 @@ function mount({target,token,choices}){
       field.value=''
       field.dispatchEvent(new Event('input',{bubbles:true}))
     }
+    let expiry
     function reset(){
+      clearTimeout(expiry)
       delete select.dataset.pending
       select.value=''
       note.textContent=''
@@ -110,10 +120,24 @@ function mount({target,token,choices}){
     number.addEventListener('input',manual,capture)
     password.addEventListener('input',manual,capture)
     form.addEventListener('submit',e=>{
-      if(select.dataset.pending){e.preventDefault();e.stopImmediatePropagation()}
+      if(select.dataset.pending){e.preventDefault();e.stopImmediatePropagation();return}
     },capture)
+    form.addEventListener('submit',()=>{
+      // The Vue submit handler reads the ticket synchronously. A failed
+      // or interrupted attempt must not leave a used ticket in the form.
+      if(pick&&select.value){
+        const used=password.value
+        queueMicrotask(()=>{
+          if(password.isConnected&&password.value===used&&select.value&&!select.dataset.pending){
+            reset()
+            clear(password)
+          }
+        })
+      }
+    },{signal:events.signal})
     select.addEventListener('change',async e=>{
       if(!e.isTrusted||location.href!==target)return
+      clearTimeout(expiry)
       const key=select.value
       if(password.type!=='password')password.closest('.el-input')?.querySelector('.el-input__password')?.click()
       clear(number)
@@ -123,16 +147,25 @@ function mount({target,token,choices}){
       select.dataset.pending=request
       note.textContent='正在填入…'
       let ok=false
-      try{ok=await window.__qmsPick(token,key,request)}catch{}
+      try{ok=await (pick??window.__qmsPick)(token,key,request)}catch{}
       if(!select.isConnected||select.dataset.pending!==request)return
       delete select.dataset.pending
-      if(ok){note.textContent='已填入，请点击登录';return}
+      if(ok){
+        note.textContent='已填入，请点击登录'
+        if(pick)expiry=setTimeout(()=>{
+          reset()
+          clear(password)
+          note.textContent='已过期，请重新选择'
+        },290000)
+        return
+      }
       reset()
       clear(number)
       clear(password)
-      note.textContent='无法填入，请手动登录'
+      note.textContent=pick?'请刷新重新启用，或手动登录':'无法填入，请手动登录'
     })
     previous={number,password,select,reset,remove(){
+      clearTimeout(expiry)
       events.abort()
       block.remove()
       if(select.value&&number.isConnected&&password.isConnected){clear(number);clear(password)}
