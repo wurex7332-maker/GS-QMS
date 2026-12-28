@@ -61,7 +61,15 @@ const issueSql='select * from iqc_paper_issue'
 async function home(db:Client,actor:Session,policy:Policy,sites:Site[],roles:Active){
   const {allow}=policy
   const manage=!!allow('calendar')
-  const revision=hash('sha256',JSON.stringify([roles,sites.filter(s=>roles.some(g=>s.role_id===g.id))]))
+  // Hash the current person's effective paper grants, not an administrative
+  // revision. Changes to other members must not discard this person's input.
+  const relevant=roles.filter(g=>paperRight(g,'view')||authority([g]).read).map(g=>JSON.stringify({
+    read:paperRight(g,'view'),start:paperRight(g,'start'),resolve:paperRight(g,'paperResolve'),
+    manage:paperRight(g,'calendar'),template:authority([g]).read,
+    defaults:[...g.defaults??[]].sort(),limit:[...g.limit].sort(),
+    sites:sites.filter(s=>s.role_id===g.id).map(s=>s.code).sort()
+  }))
+  const revision=hash('sha256',JSON.stringify([...new Set(relevant)].sort()))
   if(!manage&&!allow('view')){
     if(roles.some(g=>paperRight(g,'view'))){
       return {revision,sites:[],today:beijingDay(await clock(db)),manage:false,calendar:null,active:[],batches:[],pending:[],known:[]}

@@ -37,8 +37,10 @@ watch(()=>props.view.home,latest=>{
   if(busy.value||pending.value)return
   if(mode.value==='active'){
     const updated=latest.active.find(r=>r.id===current.value.id)
-    if(updated)current.value=updated
-    else find()
+    if(updated){
+      if(current.value.waiting&&!updated.waiting)problem.value=''
+      current.value=updated
+    }else find()
   }
   if(mode.value==='known'){
     const updated=latest.known.find(r=>r.paper.site===paper.value.site&&r.paper.number===paper.value.number)
@@ -183,7 +185,7 @@ async function send(action,body){
         const latest=await props.call('paperFind',{site:paper.value.site,number:paper.value.number})
         if(latest.waiting){
           if(latest.start)current.value=latest.start
-          return warn('纸单来源待组长核实，原计时保留')
+          throw Object.assign(new Error('纸单来源待组长核实，原计时保留'),{status:409})
         }
         if(latest.batch)conflict.value=latest
       }

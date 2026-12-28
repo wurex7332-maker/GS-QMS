@@ -16,6 +16,7 @@ const all=computed(()=>{
 })
 const rows=computed(()=>all.value.filter(r=>(!state.value||r.status===state.value)&&
   [r.site?.name,r.paper.number,r.paper.code,r.paper.supplier,r.paper.lot].some(v=>v?.toLowerCase().includes(search.value.trim().toLowerCase()))))
+const total=computed(()=>new Set(rows.value.map(r=>JSON.stringify([r.paper.site,r.paper.number]))).size)
 function action(row){
   if(row.waiting)return '查看纸单'
   if(row.mode==='active')return '继续本次检验'
@@ -27,7 +28,7 @@ function action(row){
 <template>
  <div class="panel receipts">
   <div class="tools">
-    <h2>收货单 <small>{{rows.length}} 单</small></h2>
+    <h2>收货单 <small>{{total}} 单</small></h2>
     <ElSelect v-model="state" aria-label="纸单状态" placeholder="全部可查" style="width:116px">
       <ElOption v-for="s in ['','未检','检验中','已建批','来源待核实']" :value="s" :key="s" :label="s||'全部可查'"/>
     </ElSelect>

@@ -158,6 +158,7 @@ test('IN-02 paper identity, authority, calendar versions, concurrent commits and
  const voided={key:key(),cancel:true}
  for(const cancel of [true,false,true])assert.equal((await call(c,'Receipt',{...voided,cancel})).state,'void')
 
+ await query("insert into iqc_site_role values ('A',$1)",[role.id])
  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
  cleanups.unshift(()=>browser.close())
  const p=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1280,height:720}})
@@ -182,6 +183,13 @@ test('IN-02 paper identity, authority, calendar versions, concurrent commits and
  await field('本批供应商','手填供货方')
  await field('纸单批次','L-001')
  await field('纸单数量','12')
+ const previousRights=(await call(a,'Home')).revision
+ await configure({...a.role,name:'同一授予改名'})
+ assert.equal((await call(a,'Home')).revision,previousRights)
+ const focused=p.waitForResponse(r=>r.url().endsWith('/auth/paperHome'))
+ await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
+ await focused
+ await expect(p.getByLabel('纸单数量',{exact:true})).toHaveValue('12')
  await expect(p.getByRole('dialog')).toContainText('试验轴')
  await click('进入检验')
  await expect(button('首次保存')).toBeVisible()
@@ -189,6 +197,14 @@ test('IN-02 paper identity, authority, calendar versions, concurrent commits and
  await p.reload()
  await click('继续本次检验')
  await expect(p.getByRole('dialog')).toContainText('WEB-01')
+ const web=(await call(a,'Find',{site:'A',number:'WEB-01'})).start
+ const raceIssue=await send(c,'Raise',{paper:web.paper,note:'同事刚提交核实'})
+ await click('首次保存')
+ await expect(p.getByRole('dialog').getByRole('status')).toContainText('待组长核实')
+ await expect(button('首次保存')).toBeDisabled()
+ await send(c,'Resolve',{issueId:raceIssue.id,note:'纸单已核对'})
+ await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
+ await expect(button('首次保存')).toBeEnabled()
  await click('首次保存')
  await expect(p.getByRole('dialog')).toContainText('已建立')
  await p.reload()
@@ -197,7 +213,7 @@ test('IN-02 paper identity, authority, calendar versions, concurrent commits and
  await field('收货单号','WEB-01')
  await p.getByRole('dialog').getByRole('button',{name:'查询纸单',exact:true}).click()
  await expect(p.getByRole('dialog')).toContainText('已建立')
- await configure({...a.role,features:[{area:'ledger',ops:['view']},a.role.features[1]]})
+ await configure({...a.role,version:2,features:[{area:'ledger',ops:['view']},a.role.features[1]]})
  await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
  await expect(p.getByRole('dialog')).toHaveCount(0)
  await expect(button('开始来料检验')).toBeDisabled()
