@@ -12,7 +12,7 @@ import {protect} from '../dist/accountPolicy.js'
 
 import {chromium} from '../../frontend/node_modules/playwright/test.mjs'
 
-export async function fixture(cleanups){
+export async function fixture(cleanups,launch=start){
   const db=await database({after:f=>cleanups.unshift(f)}),sql=await scripts()
   await migrate(db.owner,db.target,sql.slice(0,5))
   await migrate(db.owner,db.target,sql)
@@ -37,7 +37,7 @@ export async function fixture(cleanups){
   execFileSync(process.env.OPENSSL||'openssl',['req','-x509','-newkey','rsa:2048','-nodes',
     '-keyout',key,'-out',cert,'-days','1','-subj','/CN=localhost'],{stdio:'pipe'})
   const address=await port(),origin='https://127.0.0.1:'+address
-  const app=await start({QMS_ENV:'test',QMS_PORT:String(address),QMS_DATABASE:db.connectionString(db.target,'qms_run'),
+  const app=await launch({QMS_ENV:'test',QMS_PORT:String(address),QMS_DATABASE:db.connectionString(db.target,'qms_run'),
     QMS_AUDIT_DATABASE:db.connectionString(db.target,'qms_audit_writer'),QMS_EPOCH:epoch,
     QMS_ATTACHMENTS:db.files,QMS_KEY:key,QMS_CERT:cert})
   cleanups.unshift(()=>app.close())

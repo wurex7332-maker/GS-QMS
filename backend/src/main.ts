@@ -21,7 +21,7 @@ async function verifyStorage(directory:string) {
   }
 }
 
-export async function start(env:NodeJS.ProcessEnv){
+export async function buildApp(env:NodeJS.ProcessEnv){
   const c=config(env)
   const root=fileURLToPath(new URL('../../frontend/formal/dist/',import.meta.url))
   const manifest=JSON.parse(await readFile(new URL('./assets.json',import.meta.url),'utf8'))
@@ -43,7 +43,12 @@ export async function start(env:NodeJS.ProcessEnv){
     app.get(name==='index.html'?'/':'/'+name,async (_req,reply)=>
       reply.type(type+'; charset=utf-8').send(data))
   }
-  await app.listen({host:'127.0.0.1',port:c.QMS_PORT})
+  return {app,port:c.QMS_PORT}
+}
+
+export async function start(env:NodeJS.ProcessEnv){
+  const {app,port}=await buildApp(env)
+  await app.listen({host:'127.0.0.1',port})
   return app
 }
 
