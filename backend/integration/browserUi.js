@@ -1,26 +1,32 @@
 // Use the same role menu and Vue form as the dedicated Edge launcher.
-// Only a tab handle is kept here. A separate HttpOnly cookie and a live
+// Only the pairing ID is shared between tabs of this origin. A separate HttpOnly cookie and a live
 // server-side approval are required; credentials never enter browser storage.
 export function browserUi(mount){
   const target=location.origin+'/#/auth'
   if(window!==top||typeof window.__qmsPick==='function')return
-  const slot='qms.acceptance.tab'
+  const slot='qms.acceptance.browser'
+  const page=crypto.randomUUID()
   async function request(action,data){
     const response=await fetch('/_accept/'+action,{method:'POST',cache:'no-store',redirect:'error',
-      headers:{'content-type':'application/json','x-qms-client':'web'},body:JSON.stringify(data),
+      headers:{'content-type':'application/json','x-qms-client':'web'},body:JSON.stringify({...data,page}),
       signal:AbortSignal.timeout(6000)})
     if(!response.ok)throw Error('本机确认已失效')
     return response.json()
   }
-  let current,installed=false
-  function start(id,{choices,sequence}){
-    if(installed)return
-    installed=true
+  let current,dispose,expiry,checking=false
+  function detach(){
+    clearTimeout(expiry)
+    dispose?.()
+    dispose=undefined
     current?.remove()
-    observer.disconnect()
-    window.removeEventListener('hashchange',sync)
+    current=undefined
+  }
+  function start(id,{choices,sequence,end}){
+    if(dispose||localStorage.getItem(slot)!==id)return
+    current?.remove()
+    current=undefined
     const forget=async()=>{
-      sessionStorage.removeItem(slot)
+      if(localStorage.getItem(slot)===id)localStorage.removeItem(slot)
       try{await request('forget',{id})}catch{/* Expired or offline. */}
       location.reload()
     }
@@ -39,12 +45,30 @@ export function browserUi(mount){
       }
       return true
     }
-    mount({target,choices},pick,forget)
+    dispose=mount({target,choices},pick,forget)
+    expiry=setTimeout(()=>{
+      if(localStorage.getItem(slot)===id)localStorage.removeItem(slot)
+      detach()
+      sync()
+    },Math.max(1,end-Date.now()))
   }
   async function sync(){
-    const form=location.href===target&&document.querySelector('.auth-login form')
-    if(installed||!form||!form.querySelector('input[autocomplete="current-password"]')||
-       current?.isConnected||form.querySelector('#qms-local-account'))return
+    if(location.href!==target||dispose||checking||current?.isConnected)return
+    const form=document.querySelector('.auth-login form:has(input[autocomplete="current-password"])')
+    const bar=document.querySelector('.desk-bar,.auth-head')
+    if(!form&&!bar)return
+    checking=true
+    try{
+      const id=localStorage.getItem(slot)
+      if(id){
+        const reply=await request('check',{id})
+        if(reply.choices){start(id,reply);return}
+        if(localStorage.getItem(slot)===id)localStorage.removeItem(slot)
+      }
+    }catch{/* Manual login remains available on storage or connection failure. */}
+    finally{checking=false}
+    if(dispose||location.href!==target)return
+    if(!(form||bar).isConnected){sync();return}
     const box=current=document.createElement('div')
     box.style.cssText='margin:0 0 16px;font-size:13px;color:#506780;line-height:1.7'
     const button=document.createElement('button')
@@ -54,18 +78,13 @@ export function browserUi(mount){
     const status=document.createElement('div')
     status.setAttribute('role','status')
     box.append(button,status)
-    form.prepend(box)
-    button.disabled=true
-    try{
-      const id=sessionStorage.getItem(slot)
-      if(id){
-        const reply=await request('check',{id})
-        if(reply.choices){start(id,reply);return}
-        sessionStorage.removeItem(slot)
-      }
-    }catch{status.textContent='请允许本页使用会话存储，或手动登录。'}
-    button.disabled=false
-    button.onclick=async()=>{
+    if(form)form.prepend(box)
+    else{
+      box.style.margin='0 0 0 auto'
+      bar.append(box)
+    }
+    button.onclick=async event=>{
+      if(!event.isTrusted)return
       button.disabled=true
       try{
         const {id,code}=await request('begin',{})
@@ -73,8 +92,9 @@ export function browserUi(mount){
         const end=Date.now()+120000
         while(Date.now()<end&&box.isConnected&&location.href===target){
           const reply=await request('check',{id})
+          if(!box.isConnected||location.href!==target)return
           if(reply.choices){
-            sessionStorage.setItem(slot,id)
+            localStorage.setItem(slot,id)
             start(id,reply)
             return
           }
@@ -87,6 +107,11 @@ export function browserUi(mount){
   }
   const observer=new MutationObserver(sync)
   observer.observe(document,{childList:true,subtree:true})
+  window.addEventListener('storage',event=>{
+    if(event.key!==slot&&event.key!==null)return
+    detach()
+    sync()
+  })
   window.addEventListener('hashchange',sync)
   sync()
 }

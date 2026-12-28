@@ -25,7 +25,9 @@ test('AUTH-02 local confirmation is after the request, matched and consumed only
 const cfg={QMS_ENV:'test',QMS_DATABASE:'postgresql://qms_run@127.0.0.1:5678/qms_test_'+randomUUID().replaceAll('-',''),QMS_PORT:'41234'}
 test('AUTH-02 browser adapter refuses non-test servers and unrelated databases',()=>{
   assert.equal(checkTestTarget(cfg),'https://127.0.0.1:41234')
-  for(const QMS_ENV of ['production','development','acceptance',undefined])assert.throws(()=>checkTestTarget({...cfg,QMS_ENV}))
+  for(const QMS_ENV of ['development','acceptance'])assert.equal(checkTestTarget({...cfg,QMS_ENV}),'https://127.0.0.1:41234')
+  for(const QMS_ENV of ['production','staging','',undefined])assert.throws(()=>checkTestTarget({...cfg,QMS_ENV}))
+  assert.throws(()=>checkTestTarget({...cfg,NODE_ENV:'production'}))
   for(const QMS_DATABASE of [cfg.QMS_DATABASE.replace('127.0.0.1','example.org'),cfg.QMS_DATABASE.replace('qms_test_','other_')])
     assert.throws(()=>checkTestTarget({...cfg,QMS_DATABASE}))
 })
@@ -90,4 +92,22 @@ test('AUTH-02 re-pairing releases only the same browser, capacity does not consu
   gate.forget(first.id,first.cookie)
   assert.ok(gate.approve(id))
   assert.equal(gate.status(first.id,first.cookie),null)
+})
+
+test('AUTH-02 paired pages can choose roles independently, revoke for the whole browser',()=>{
+  const phones={admin:'10000000001',iqc:'10000000003'}
+  const gate=browserPasses({phones,approved:()=>true,credential:k=>({phone:phones[k],pw:'fixture-'+k})})
+  const {id}=gate.begin()
+  const cookie=gate.approve(id)
+  const left=randomUUID(),right=randomUUID()
+  const admin=gate.issue(id,cookie,'admin',1,left)
+  const iqc=gate.issue(id,cookie,'iqc',1,right)
+  assert.ok(admin&&iqc)
+  assert.ok(!gate.issue(id,cookie,'admin',1,right))
+  assert.equal(gate.redeem(cookie,iqc),'fixture-iqc')
+  assert.equal(gate.redeem(cookie,admin),'fixture-admin')
+  const old=gate.issue(id,cookie,'iqc',2,left)
+  gate.forget(id,cookie)
+  assert.ok(!gate.redeem(cookie,old))
+  assert.ok(!gate.issue(id,cookie,'admin',3,right))
 })

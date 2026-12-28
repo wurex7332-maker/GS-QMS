@@ -1,11 +1,14 @@
 // Test launcher only. The production entry point has no dependency on this module.
 import {randomUUID} from 'node:crypto'
-import {loginTarget,labels} from './loginPicker.js'
+import {localTarget,labels} from './loginPicker.js'
 
 export function checkTestTarget(env){
   const db=new URL(env.QMS_DATABASE)
   const origin='https://127.0.0.1:'+env.QMS_PORT
-  loginTarget(env.QMS_ENV,origin)
+  const modes=['test','development','acceptance']
+  if(!modes.includes(env.QMS_ENV)||env.NODE_ENV==='production'||
+    (process.env.QMS_ENV&&process.env.QMS_ENV!==env.QMS_ENV))throw Error('禁止启用测试账号')
+  localTarget(origin)
   if(!['postgres:','postgresql:'].includes(db.protocol)||db.hostname!=='127.0.0.1'||
      db.username!=='qms_run'||!/^\/qms_test_[a-f0-9]{32}$/.test(db.pathname)||db.search||db.hash){
     throw Error('仅允许本机验收库')
@@ -49,29 +52,36 @@ export function browserPasses({phones,credential,approved,now=Date.now}){
       pending.delete(id)
       sessions.delete(previous)
       const cookie=randomUUID()
-      sessions.set(cookie,{id,sequence:0,end:now()+8*3600000})
+      sessions.set(cookie,{id,pages:new Map(),end:now()+8*3600000})
       return cookie
     },
-    status(id,cookie){
+    status(id,cookie,page='default'){
       const owner=session(id,cookie)
-      return owner?{choices:this.choices,sequence:owner.sequence}:null
+      return owner?{choices:this.choices,sequence:owner.pages.get(page)?.sequence??0,end:owner.end}:null
     },
     forget(id,cookie){
       if(session(id,cookie))sessions.delete(cookie)
     },
-    issue(id,cookie,key,sequence){
+    issue(id,cookie,key,sequence,page='default'){
       const owner=session(id,cookie)
-      if(!owner||!seats.has(key)||!Number.isSafeInteger(sequence)||sequence<=owner.sequence)return null
-      owner.sequence=sequence
+      if(!owner||!seats.has(key)||!Number.isSafeInteger(sequence)||typeof page!=='string'||
+         !/^(?:default|[0-9a-f-]{36})$/.test(page))return null
+      const pages=owner.pages
+      if(sequence<=(pages.get(page)?.sequence??0))return null
+      // Parallel tabs share approval, never a pending login. Bound per-browser state.
+      pages.delete(page)
+      if(pages.size>=32)pages.delete(pages.keys().next().value)
       const phone=seats.get(key),password='qs-test-'+randomUUID()
-      owner.ticket={phone,password,key,end:now()+300000}
+      pages.set(page,{sequence,ticket:{phone,password,key,end:now()+300000}})
       return {phone,password}
     },
     redeem(cookie,{phone,password}){
       const owner=active(sessions,cookie)
-      const ticket=owner?.ticket
-      if(!ticket||ticket.password!==password)return null
-      delete owner.ticket
+      if(!owner)return null
+      const page=[...owner.pages.values()].find(p=>p.ticket?.password===password)
+      if(!page?.ticket)return null
+      const ticket=page.ticket
+      delete page.ticket
       if(ticket.end<=now()||phone!==ticket.phone)return null
       const record=credential(ticket.key)
       return record?.phone===phone&&typeof record.pw==='string'&&record.pw?record.pw:null

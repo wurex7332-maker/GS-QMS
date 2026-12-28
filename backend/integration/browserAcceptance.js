@@ -37,20 +37,20 @@ export async function startBrowserAcceptance(env,options){
   })
   app.post('/_accept/:action',{bodyLimit:512},async(req,reply)=>{
     if(!trusted(req))return denied(reply)
-    const {id,key,sequence}=req.body??{}
+    const {id,key,sequence,page}=req.body??{}
     const binding=cookie(req)
     switch(req.params.action){
       case 'begin':return passes.begin()??denied(reply)
       case 'check':{
-        const current=passes.status(id,binding)
+        const current=passes.status(id,binding,page)
         if(current)return current
         let accepted
         try{accepted=passes.approve(id,binding)}catch{return reply.code(429).send({error:'本机确认暂不可用'})}
         if(!accepted)return {waiting:true}
         setCookie(reply,accepted,28800)
-        return passes.status(id,accepted)
+        return passes.status(id,accepted,page)
       }
-      case 'issue':return passes.issue(id,binding,key,sequence)??denied(reply)
+      case 'issue':return passes.issue(id,binding,key,sequence,page)??denied(reply)
       case 'forget':
         if(!passes.status(id,binding))return denied(reply)
         passes.forget(id,binding)

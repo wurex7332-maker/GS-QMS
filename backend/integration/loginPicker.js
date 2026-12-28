@@ -6,9 +6,13 @@ const defaults=['admin','iqc','qe']
 export const labels={admin:'主管理员',iqc:'IQC 检验员',qe:'QE 工程师',leader:'IQC 组长',
   supervisor:'品质主管',manager:'品质经理',pe:'项目工程',engineering:'工程签核',purchase:'采购'}
 export function loginTarget(environment,origin){
+  // An external Edge binding has no database attestation. Keep it test-only.
+  if(environment!=='test'||(process.env.QMS_ENV&&process.env.QMS_ENV!=='test'))throw Error('仅限本机隔离测试服务')
+  return localTarget(origin)
+}
+export function localTarget(origin){
   const site=new URL(origin)
-  if(environment!=='test'||(process.env.QMS_ENV&&process.env.QMS_ENV!=='test')||
-     site.protocol!=='https:'||site.hostname!=='127.0.0.1'||!site.port||site.origin!==origin){
+  if(process.env.NODE_ENV==='production'||site.protocol!=='https:'||site.hostname!=='127.0.0.1'||!site.port||site.origin!==origin){
     throw Error('仅限本机隔离测试服务')
   }
   return origin+'/#/auth'
@@ -54,7 +58,118 @@ export async function installLoginPicker(page,{environment,origin,credential,add
 export function mount({target,token,choices},pick,forget){
   if(window!==top)return
   let previous
+  let pendingChoice,control,panel,releaseAdmin
+  // QMS session cookies span tabs. Protect other account-management editors
+  // in this browser without storing any form data or locking business APIs.
+  const prefix='qms-accept-admin-'
+  const own=prefix+crypto.randomUUID()
+  function trackAdmin(open){
+    if(!navigator.locks)return
+    if(!open){releaseAdmin?.();releaseAdmin=undefined;return}
+    if(releaseAdmin)return
+    const lifetime=new Promise(resolve=>{releaseAdmin=resolve})
+    navigator.locks.request(own,()=>lifetime).catch(()=>{releaseAdmin=undefined})
+  }
+  async function anotherAdminPage(){
+    if(!navigator.locks)throw Error('无法核对其他页面')
+    const {held,pending}=await navigator.locks.query()
+    return [...held,...pending].some(x=>x.name.startsWith(prefix)&&x.name!==own)
+  }
+  function discard(){
+    pendingChoice=undefined
+  }
+  function remember(key){
+    pendingChoice={key,until:Date.now()+30000}
+  }
+  function makeButton(label){
+    const b=document.createElement('button')
+    b.type='button'
+    b.className='el-button el-button--small'
+    b.textContent=label
+    return b
+  }
+  function showMenu(exit,onSelect){
+    if(exit.disabled||location.href!==target||!exit.isConnected||panel?.open)return
+    const dialog=panel=document.createElement('dialog')
+    dialog.setAttribute('aria-label','切换测试账号')
+    dialog.style.cssText='border:none;border-radius:10px;padding:22px 24px;width:min(438px,82vw);color:#17354d;box-shadow:0 12px 46px #072b5033;font:14px/1.55 "Microsoft YaHei UI",sans-serif'
+    const title=document.createElement('strong')
+    title.style.fontSize='19px'
+    title.textContent='切换测试账号'
+    const note=document.createElement('p')
+    note.textContent=onSelect?'选择测试账号后自动填入，点击登录进入工作台。':'选择后退出当前账号，自动填入新账号。其他标签页也会退出，请先保存工作。'
+    note.style.cssText='font-size:13px;color:#536d84;margin:8px 0 16px'
+    const grid=document.createElement('div')
+    grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:10px'
+    for(const [key,name] of choices){
+      const b=makeButton(name)
+      b.style.cssText='margin:0;height:40px;font-size:14px;border-radius:5px'
+      b.onclick=async e=>{
+        if(!e.isTrusted||exit.disabled||!exit.isConnected||location.href!==target)return
+        if(onSelect){dialog.close();onSelect(key);return}
+        try{
+          if(await anotherAdminPage()){
+            note.textContent='其他标签页正在管理账号，请先保存并返回工作台。'
+            return
+          }
+        }catch{note.textContent='暂时无法核对其他标签页，请稍后再试。';return}
+        if(!dialog.open||!exit.isConnected||exit.disabled||location.href!==target)return
+        if(document.querySelector('.auth-body .handoff,.auth-body .bar')){
+          note.textContent='请先交付临时密码或核对保存结果，再切换账号。'
+          return
+        }
+        dialog.close()
+        remember(key)
+        // Reuse the application's guarded exit: it can cancel for drafts
+        // or a failed logout. Never submit a new login on its own.
+        exit.click()
+      }
+      grid.append(b)
+    }
+    const cancel=makeButton('取消')
+    cancel.style.cssText='float:right;margin-top:20px;padding:0 20px;height:32px;font-size:14px'
+    cancel.onclick=()=>dialog.close()
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true})
+    dialog.append(title,note,grid,cancel)
+    document.body.append(dialog)
+    dialog.showModal()
+    cancel.focus()
+  }
+  function toolbar(){
+    const exit=location.href===target&&[...document.querySelectorAll('.desk-bar button,.auth-head button,.join-top button')]
+      .find(b=>b.textContent.trim()==='退出登录')
+    trackAdmin(!!exit&&!!exit.closest('.auth-head'))
+    if(control?.isConnected&&control.nextElementSibling===exit){
+      if(pendingChoice&&exit.disabled)pendingChoice.sent=true
+      if(pendingChoice?.sent&&!exit.disabled)discard()
+      if(control.disabled!==exit.disabled)control.disabled=exit.disabled
+      return
+    }
+    if(!exit&&!control)return
+    panel?.remove()
+    panel=undefined
+    control?.remove()
+    control=undefined
+    if(!exit)return
+    control=makeButton('切换账号')
+    control.style.cssText='margin:0 0 0 5px;color:#007669;border-color:#9cdcd2;background:#effbf8;height:26px'
+    control.disabled=exit.disabled
+    control.onclick=e=>{if(e.isTrusted)showMenu(exit)}
+    exit.before(control)
+  }
+  function userClick(e){
+    if(!e.isTrusted)return
+    const b=e.target.closest?.('button')
+    if(b?.textContent.trim()==='返回登录，切换管理员'&&choices.some(([k])=>k==='admin'))remember('admin')
+    else if(b?.textContent.trim()==='退出登录'||b?.textContent.trim()==='继续编辑'||b?.closest('.el-message-box__headerbtn'))discard()
+    else if(pendingChoice&&b?.closest('.el-message-box'))remember(pendingChoice.key)
+  }
+  function escape(e){if(e.key==='Escape')discard()}
+  document.addEventListener('keydown',escape,true)
+  document.addEventListener('click',userClick,true)
+
   function sync(){
+    toolbar()
     const form=location.href===target&&document.querySelector('.auth-login .login-form form')
     const number=form&&form.querySelector('input[autocomplete="username"]')
     const password=form&&form.querySelector('input[autocomplete="current-password"]')
@@ -88,7 +203,14 @@ export function mount({target,token,choices},pick,forget){
     const note=document.createElement('span')
     note.setAttribute('role','status')
     note.style.cssText='margin-left:auto;font-size:13px;color:#526c80'
-    label.append(note)
+    const choose=makeButton('选择角色')
+    choose.style.cssText='margin-left:8px;padding:0 6px;color:#087868;border-color:#9cdcd2'
+    choose.onclick=e=>{
+      if(!e.isTrusted)return
+      e.preventDefault()
+      showMenu(choose,key=>{select.value=key;void fill()})
+    }
+    label.append(choose,note)
     if(forget){
       const end=document.createElement('button')
       end.type='button'
@@ -119,8 +241,28 @@ export function mount({target,token,choices},pick,forget){
     }
     number.addEventListener('input',manual,capture)
     password.addEventListener('input',manual,capture)
-    form.addEventListener('submit',e=>{
-      if(select.dataset.pending){e.preventDefault();e.stopImmediatePropagation();return}
+    // An already open login tab can also replace the shared QMS cookie.
+    // Confirm no sibling is managing accounts before passing the original
+    // form back to Vue. A change during this check cancels the request.
+    let checking=false,resuming=false
+    form.addEventListener('submit',async e=>{
+      if(resuming)return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if(checking||select.dataset.pending)return
+      const user=number.value,entry=password.value
+      checking=true
+      try{
+        if(await anotherAdminPage()){
+          note.textContent='其他标签页正在管理账号，请先保存并返回工作台。'
+          return
+        }
+        if(!select.isConnected||location.href!==target||select.dataset.pending||
+          number.value!==user||password.value!==entry)return
+        resuming=true
+        form.requestSubmit()
+      }catch{note.textContent='暂时无法核对其他标签页，请稍后再试。'}
+      finally{checking=false;resuming=false}
     },capture)
     form.addEventListener('submit',()=>{
       // The Vue submit handler reads the ticket synchronously. A failed
@@ -135,8 +277,10 @@ export function mount({target,token,choices},pick,forget){
         })
       }
     },{signal:events.signal})
-    select.addEventListener('change',async e=>{
-      if(!e.isTrusted||location.href!==target)return
+    select.addEventListener('change',e=>{
+      if(e.isTrusted&&location.href===target)void fill()
+    },{signal:events.signal})
+    async function fill(){
       clearTimeout(expiry)
       const key=select.value
       if(password.type!=='password')password.closest('.el-input')?.querySelector('.el-input__password')?.click()
@@ -163,7 +307,15 @@ export function mount({target,token,choices},pick,forget){
       clear(number)
       clear(password)
       note.textContent=pick?'请刷新重新启用，或手动登录':'无法填入，请手动登录'
-    })
+    }
+    if(pendingChoice){
+      const {key,until}=pendingChoice
+      discard()
+      if(Date.now()<until){
+        select.value=key
+        void fill()
+      }
+    }
     previous={number,password,select,reset,remove(){
       clearTimeout(expiry)
       events.abort()
@@ -171,8 +323,20 @@ export function mount({target,token,choices},pick,forget){
       if(select.value&&number.isConnected&&password.isConnected){clear(number);clear(password)}
     }}
   }
-  new MutationObserver(sync).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['autocomplete']})
+  const observer=new MutationObserver(sync)
+  observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['autocomplete','disabled']})
   window.addEventListener('hashchange',sync)
   window.addEventListener('pageshow',sync)
   sync()
+  return ()=>{
+    trackAdmin(false)
+    document.removeEventListener('keydown',escape,true)
+    observer.disconnect()
+    window.removeEventListener('hashchange',sync)
+    window.removeEventListener('pageshow',sync)
+    document.removeEventListener('click',userClick,true)
+    control?.remove()
+    panel?.remove()
+    previous?.remove()
+  }
 }
