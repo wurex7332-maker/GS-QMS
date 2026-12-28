@@ -24,11 +24,14 @@ const state=z.strictObject({known:sheet.nullable(),batch:entry.nullable(),start:
 const receipt=z.strictObject({state:z.literal('done'),action:text(),id,requestId:id})
 const empty=z.strictObject({})
 const write=<T extends z.ZodType>(input:T)=>({method:'POST',input,output:receipt} as const)
-export const paperApi={
-  paperHome:{method:'POST',input:empty,output:z.strictObject({
+const home=z.strictObject({
     sites:z.array(z.strictObject({code:site,name:text(),start:z.boolean(),resolve:z.boolean()})),
     revision:z.hash('sha256'),today:z.iso.date(),manage:z.boolean(),calendar:calendar.nullable(),
-    active:z.array(entry),batches:z.array(entry),pending:z.array(issue),known:z.array(z.strictObject({paper:sheet,canStart:z.boolean(),waiting:z.boolean()}))})},
+    active:z.array(entry),batches:z.array(entry),pending:z.array(issue),known:z.array(z.strictObject({paper:sheet,canStart:z.boolean(),waiting:z.boolean()}))})
+export const paperApi={
+  paperHome:{method:'POST',input:empty,output:home},
+  paperQueue:{method:'POST',input:empty,output:home.extend({now:z.iso.datetime(),mine:z.array(id),
+    names:z.array(ref.extend({name:text(160),code:text(),template:id.nullable()}))})},
   paperFind:{method:'POST',input:ref,output:state},
   paperChoices:{method:'POST',input:z.strictObject({site,code:text()}),output:z.strictObject({
     template:info.nullable(),suppliers:z.array(z.strictObject({id:id.nullable(),name:text(160),history:z.boolean()}))})},

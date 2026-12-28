@@ -1,29 +1,17 @@
 <script setup>
 import {computed} from 'vue'
-import {ElButton,ElIcon,ElInput,ElSelect,ElDatePicker,ElRadioGroup,ElRadioButton,ElTable,ElTableColumn,ElTag} from 'element-plus'
-import {Plus,Calendar,CircleCheck,Clock,Warning,Search,ArrowRight} from '@element-plus/icons-vue'
-import {areas,operations} from '../../backend/src/permission'
+import {ElButton,ElIcon,ElRadioGroup,ElRadioButton,ElTag} from 'element-plus'
+import {Plus,Calendar,CircleCheck,Clock,Warning,ArrowRight} from '@element-plus/icons-vue'
 import '../src/quality/quality.css'
-import PaperList from './PaperList.vue'
-import {incomingRows} from './home.js'
 
 // UI-T06 IqcWorkbench, WorkMetrics and TimelinessStrip presentation.
 // Do not import their sample batches, local operator or inspection editor.
-const props=defineProps(['data','rows','emptyReason','lead','selected'])
-const search=defineModel('search'),onlyMine=defineModel('onlyMine')
-defineEmits(['open','inspect','templates','paper'])
-const paperSearch=defineModel('paperSearch'),paperState=defineModel('paperState')
+const props=defineProps(['data','lead','mine'])
+defineEmits(['open','templates','paper','mine'])
 const paper=computed(()=>props.data.paper)
 const mayStart=computed(()=>paper.value?.sites.some(s=>s.start))
 const canOpen=computed(()=>props.data.templates?.read)
 const categories=[['due','应完成',Calendar],['onTime','按时完成',CircleCheck],['lateDone','超期完成',Clock],['lateOpen','超期未完成',Warning]]
-const tasks=computed(()=>props.data.tasks.filter(t=>['ledger','reports'].includes(t.area)))
-const queue=computed(()=>{
-  const items=incomingRows(tasks.value,props.rows??[])
-  const term=search.value.trim().toLowerCase()
-  return items.filter(row=>(!onlyMine.value||row.op)&&
-    [row.progress,row.result,areas[row.area],operations[row.op]].some(v=>v?.toLowerCase().includes(term)))
-})
 const canSee=area=>props.data.menu.includes(area)
 </script>
 <template>
@@ -59,7 +47,7 @@ const canSee=area=>props.data.menu.includes(area)
         </div>
         <div class="mini-line">
           <ElButton size="small" disabled>完成合计 — 次</ElButton>
-          <ElButton size="small" @click="onlyMine=true;search='';$refs.queuePanel.scrollIntoView({block:'nearest'})">本人待办 {{tasks.length}} 项</ElButton>
+          <ElButton size="small" @click="$emit('mine');$refs.queuePanel.scrollIntoView({block:'nearest'})">本人待办 {{mine}} 项</ElButton>
           <ElButton size="small" disabled>临近超期 — 批</ElButton>
           <ElButton size="small" disabled>超期未交 — 批</ElButton>
           <small>待办不限日期</small><small>有效投诉涉及 — 份</small>
@@ -90,42 +78,7 @@ const canSee=area=>props.data.menu.includes(area)
           <g font-size="12" fill="#245d8e" font-family="Consolas"><text x="135" y="131">50 ± 0.10</text><text x="170" y="23">3 ± 0.03</text><text x="266" y="14" fill="#087e74">Φ10 ± 0.02</text></g>
         </svg>
         </div>
-        <PaperList v-if="paper?.sites.length" v-model:search="paperSearch" v-model:state="paperState" :data="paper" @open="(...args)=>$emit('paper',...args)"/>
-        <div ref="queuePanel" class="panel recent">
-          <div class="between">
-            <div class="line">
-              <h2>来料待办</h2>
-              <ElRadioGroup size="small" v-model="onlyMine" aria-label="待办范围">
-                <ElRadioButton :value="true">我的工作 {{tasks.length}}</ElRadioButton>
-                <ElRadioButton :value="false">全部可查</ElRadioButton>
-                <ElRadioButton disabled value="team">团队工作</ElRadioButton>
-              </ElRadioGroup>
-            </div>
-            <div>
-              <ElButton v-if="canSee('ledger')" size="small" @click="$emit('open','ledger')">来料检验台账</ElButton>
-              <ElButton v-if="canSee('reports')" size="small" @click="$emit('open','reports')">历史报告</ElButton>
-            </div>
-          </div>
-          <div class="between query">
-            <small>{{rows?.length?'可查台账 '+rows.length+' 条':rows?'来料台账 · '+emptyReason('ledger'):'仅显示已指派事项'}}</small>
-            <ElInput v-model="search" clearable :prefix-icon="Search" placeholder="搜索进度、结论或待办事项"/>
-          </div>
-          <div class="line filters">
-            <ElDatePicker type="daterange" disabled size="small" start-placeholder="来料起日" end-placeholder="来料止日" range-separator="至" style="max-width:245px"/>
-            <ElSelect size="small" disabled placeholder="全部供应商" style="width:130px"/>
-            <ElSelect size="small" disabled placeholder="检验状态" style="width:103px"/>
-            <ElButton size="small" @click="search='';onlyMine=false">重置筛选</ElButton>
-            <small>团队、日期、供应商和状态筛选暂未接入</small>
-          </div>
-          <ElTable :data="queue" max-height="360" :empty-text="search?'没有匹配的记录':onlyMine||!rows?'暂无已指派事项':emptyReason('ledger')"
-            :row-class-name="({row})=>row.id===selected?'current-row':''">
-            <ElTableColumn label="业务" min-width="108"><template #default="{row}">{{areas[row.area]}}</template></ElTableColumn>
-            <ElTableColumn label="进度" prop="progress" min-width="156"/>
-            <ElTableColumn v-if="queue.some(r=>r.result)" label="结论" prop="result" min-width="96"/>
-            <ElTableColumn label="待办事项" min-width="110"><template #default="{row}">{{operations[row.op]||'—'}}</template></ElTableColumn>
-            <ElTableColumn label="操作" width="104" fixed="right"><template #default="{row}"><ElButton size="small" @click="$emit('inspect',row)">查看明细</ElButton></template></ElTableColumn>
-          </ElTable>
-        </div>
+        <div ref="queuePanel"><slot/></div>
       </div>
       <div v-if="canSee('iqcBoard')" class="panel desk-board">
         <div class="between"><h2>供应商品质</h2><ElButton size="small" @click="$emit('open','iqcBoard')">来料品质看板</ElButton></div>
@@ -143,17 +96,11 @@ const canSee=area=>props.data.menu.includes(area)
 </template>
 <style scoped>
 .iqc-work.single{grid-template-columns:minmax(0,1fr)}
-.recent{padding:14px 16px}
-.line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.filters{padding-bottom:10px}
-.filters :deep(.el-date-editor){min-width:230px}
 .between{flex-wrap:wrap}
-.query{margin:12px 0}
-.query .el-input{width:min(100%,300px)}
 .start-panel .el-button{margin:4px 8px 0 0}
 .work-stats{border:1px solid var(--line);border-radius:10px;background:white}
 .work-stats .time-panel,.work-stats .stats-cards{margin-inline:-1px}
-.recent :deep(.el-table){--el-table-header-bg-color:#f3f7fb;--el-table-text-color:#193851;--el-table-header-text-color:#445e76}
+
 @container iqc (max-width:830px){.stats-cards .stats-card{padding-inline:8px}}
 .individual{grid-column:1 / -1}
 .individual + .desk-main .start-panel{padding:12px 22px}
@@ -169,7 +116,7 @@ const canSee=area=>props.data.menu.includes(area)
 .start-panel h2{font-size:25px;line-height:38px;margin-top:4px}
 .start-panel p{margin:0 0 16px;color:#476481}
 .start-panel .el-button{font-size:15px}
-.recent :deep(td.el-table__cell){height:56px!important}
+
 .desk-board{padding:18px 20px;align-self:start}
 .desk-summary{margin:16px 0 12px;padding:16px 18px;background:#153852;border-radius:8px;color:white}
 .desk-summary small{color:#cae2f4;margin:4px 0;font-size:12px}

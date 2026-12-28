@@ -58,7 +58,7 @@ async function clock(db:Client){
 const batchSql='select s.body,s.actor,s.author,s.calendar,s.started,s.due,b.id,b.saved from iqc_batch b join iqc_paper_start s on s.id=b.start_id'
 const arrivalSql='select a.* from iqc_arrival a where not exists(select 1 from iqc_batch b where b.site=a.site and b.number=a.number)'
 const issueSql='select * from iqc_paper_issue'
-async function home(db:Client,actor:Session,policy:Policy,sites:Site[],roles:Active){
+async function home(db:Client,actor:Session,policy:Policy,sites:Site[],roles:Active,mine=new Set<string>()){
   const {allow}=policy
   const manage=!!allow('calendar')
   // Hash the current person's effective paper grants, not an administrative
@@ -80,7 +80,10 @@ async function home(db:Client,actor:Session,policy:Policy,sites:Site[],roles:Act
   const unique=new Map(sites.map(s=>[s.code,s.name]))
   const active=(await db.query<Row>('select * from iqc_paper_start where closed is null and actor=$1 order by started desc',[actor.person]))
     .rows.filter(r=>allow('start',r.body.site,r.body)).map(entry)
-  const batches=(await db.query<Row>(batchSql+' order by b.saved desc')).rows.filter(r=>visible(r.body)).map(entry)
+  const batches=(await db.query<Row>(batchSql+' order by b.saved desc')).rows.filter(r=>visible(r.body)).map(r=>{
+    if(r.actor===actor.person)mine.add(r.id)
+    return entry(r)
+  })
   const issues=(await db.query<Issue>(issueSql+' where answer is null order by recorded_at')).rows
   const key=(p:Sheet)=>JSON.stringify([p.site,p.number])
   const waiting=new Set(issues.map(r=>key(r.body)))
@@ -88,10 +91,32 @@ async function home(db:Client,actor:Session,policy:Policy,sites:Site[],roles:Act
   const known=(await db.query(arrivalSql+' order by a.site,a.number')).rows.map(r=>sheet.parse(r.body)).filter(visible)
     .map(paper=>({paper,canStart:!!allow('start',paper.site,paper),waiting:waiting.has(key(paper))}))
   const pending=issues.filter(r=>allow('paperResolve',r.body.site,r.body)||r.actor===actor.person&&visible(r.body))
-    .map(r=>question(r,policy))
+    .map(r=>{
+      if(r.actor===actor.person)mine.add(r.id)
+      return question(r,policy)
+    })
+  for(const r of active)mine.add(r.id)
   return {revision,sites:[...unique].filter(([code])=>allow('view',code)).map(([code,name])=>({code,name,
     start:!!allow('start',code),resolve:!!allow('paperResolve',code)})),
     active,batches,known,pending,manage,calendar:await calendar(db),today:beijingDay(await clock(db))}
+}
+// Resolve only permitted materials. Never substitute a current name for a
+// missing historic revision or for an inspection started without a template.
+async function queue(db:Client,actor:Session,policy:Policy,sites:Site[],roles:Active){
+  const mine=new Set<string>()
+  const visible=await home(db,actor,policy,sites,roles,mine)
+  const papers=[...visible.active,...visible.batches,...visible.pending].map(r=>r.paper)
+  const pinned=papers.filter(p=>p.template&&authority(roles,p.code).read)
+  const known=visible.known.map(r=>r.paper).filter(p=>authority(roles,p.code).read)
+  const result=await db.query<{id:string,code_key:string,name:string}>(`
+    select r.id,m.code_key,r.body->>'name' as name from iqc_revision r join iqc_material m on r.material=m.id
+    where r.id=any($1::uuid[]) or m.code_key=any($2::text[]) order by r.version desc`,
+    [pinned.map(p=>p.template),known.map(p=>normalize(p.code))])
+  const names=[...pinned,...known].flatMap(({site,number,code,template})=>{
+    const match=result.rows.find(r=>r.code_key===normalize(code)&&(!template||r.id===template))
+    return match?[{site,number,code,template,name:match.name}]:[]
+  })
+  return {...visible,now:await clock(db),mine:[...mine],names}
 }
 async function find(db:Client,who:string,policy:Policy,ref:Ref){
   const args=[ref.site,ref.number]
@@ -147,6 +172,7 @@ export async function handlePaper(db:Client,actor:Session,kind:PaperAction,input
   return result
 
   async function execute(){
+    if(kind==='paperQueue')return queue(db,actor,policy,sites,active)
     if(kind==='paperHome')return home(db,actor,policy,sites,active)
     if(kind==='paperFind')return find(db,actor.person,policy,api.paperFind.input.parse(input))
     if(kind==='paperChoices'){

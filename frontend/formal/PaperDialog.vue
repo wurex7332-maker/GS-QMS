@@ -9,12 +9,20 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
 import PaperCalendar from './PaperCalendar.vue'
 import StandardPoints from './StandardPoints.vue'
 import {version} from './standards'
+import {ArrowLeft} from '@element-plus/icons-vue'
+import {beijing as dateTime} from './paperRows'
 
 const props=defineProps(['view','actor','call'])
-const emit=defineEmits(['close'])
+const emit=defineEmits(['close','page'])
 const {home,item}=props.view
 const mode=ref(props.view.mode)
 const busy=ref(false),loading=ref(false),problem=ref(''),notice=ref(''),field=ref('')
+defineExpose({busy})
+const page=computed(()=>['active','batch'].includes(mode.value))
+watch(page,value=>{
+  emit('page',value)
+  if(value)window.scrollTo(0,0)
+},{immediate:true})
 const sites=computed(()=>mode.value==='new'?home.sites.filter(s=>s.start):home.sites)
 const paper=ref(item?.paper?{...item.paper}:{site:sites.value[0]?.code,number:'',lot:'',supplier:'',supplierId:null,
   code:'',quantity:'',received:home.today,template:null})
@@ -40,12 +48,19 @@ watch(()=>props.view.home,latest=>{
     if(updated){
       if(current.value.waiting&&!updated.waiting)problem.value=''
       current.value=updated
-    }else find()
+    }else{
+      const saved=latest.batches.find(r=>r.paper.site===paper.value.site&&r.paper.number===paper.value.number)
+      if(saved)show('batch',saved,'已由首次保存者建立批次，原记录保持不变')
+      else emit('close')
+    }
   }
   if(mode.value==='known'){
     const updated=latest.known.find(r=>r.paper.site===paper.value.site&&r.paper.number===paper.value.number)
     if(updated)current.value=updated
-    else find()
+    else if(baseline!==snapshot()){
+      conflict.value=true
+      problem.value='该纸单已由他人建批，已保留本次输入。请核对原批次。'
+    }else find()
   }
   if(mode.value==='review'&&!latest.pending.some(r=>r.id===current.value.id)){
     current.value={...current.value,canResolve:false}
@@ -53,14 +68,15 @@ watch(()=>props.view.home,latest=>{
   }
 })
 const heading=computed(()=>({new:'开始来料检验',find:'查询纸单',review:'纸单来源核实',known:'已知来料 · 未检',
-  active:'初检 · 已开始计时',batch:'来料批次 · 已建立',calendar:'维护公司工作日历'})[mode.value])
+  calendar:'维护公司工作日历'})[mode.value])
 const payload=computed(()=>({...paper.value,quantity:Number(paper.value.quantity),template:choices.value?.template?.id??null}))
-const dateTime=v=>new Date(v).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'})
+
 const snapshot=()=>JSON.stringify([paper.value,calendar.value,note.value])
 let baseline=snapshot(),seq=0
 const standards=ref(),sourceError=ref('')
 let reading=0
-watch(()=>[mode.value,current.value],async()=>{
+const reload=ref(0)
+watch(()=>[mode.value,current.value,reload.value],async()=>{
   const n=++reading
   standards.value=null
   sourceError.value=''
@@ -125,6 +141,7 @@ function suggest(text,done){
   done((choices.value?.suppliers||[]).filter(s=>s.name.toLowerCase().includes(text.trim().toLowerCase())).map(s=>({...s,value:s.name})))
 }
 function show(next,data,message=''){
+  conflict.value=null
   mode.value=next;current.value=data
   if(data?.paper)paper.value={...data.paper}
   asking.value=false;note.value='';problem.value='';notice.value=message
@@ -171,6 +188,7 @@ async function done(r){
     const fresh=await props.call('paperHome')
     const record=(r.action==='paperStart'?fresh.active:fresh.batches).find(v=>v.id===r.id)
     if(record)return show(r.action==='paperStart'?'active':'batch',record,message)
+    ElMessage.warning('纸单状态已变化，请从来料待办核对最新记录')
   }
   emit('close')
 }
@@ -241,6 +259,9 @@ async function original(){
   if(!await mayDiscard(baseline!==snapshot(),'本次试填'))return
   await find()
 }
+async function openStart(){
+  if(await mayDiscard(!!note.value,'核实依据'))show('active',current.value.start)
+}
 function saveCalendar(){
   const value={...calendar.value,off:calendar.value.off||[],on:calendar.value.on||[]}
   if(!plan.safeParse(value).success)return warn('请填写有效日期、常规工作日和通知依据')
@@ -252,7 +273,61 @@ function saveCalendar(){
 </script>
 <template>
  <ElConfigProvider :locale="zhCn">
- <ElDialog :model-value="true" :title="heading" :before-close="close" width="min(740px,94vw)" class="paper-window">
+ <section v-if="page" class="inspection" aria-label="初检信息">
+  <div class="back-row">
+    <ElButton size="small" :icon="ArrowLeft" :disabled="busy" @click="emit('close','home')">返回 IQC 工作台</ElButton>
+    <ElButton v-if="view.source==='ledger'" size="small" :icon="ArrowLeft" :disabled="busy" @click="emit('close','ledger')">返回来料台账</ElButton>
+  </div>
+  <div class="report-title">
+    <h1>{{standards?.name||paper.code}} · IQC 检验报告</h1>
+    <ElTag :type="current.saved?'info':'primary'">{{current.saved?'初检 · 已建批':'初检 · 检验中'}}</ElTag>
+    <span class="spacer"/>
+    <template v-if="pending">
+      <ElButton type="danger" plain :disabled="busy" @click="lookup(true)">作废未提交请求</ElButton>
+      <ElButton type="primary" :loading="busy" @click="lookup(false)">核对提交结果</ElButton>
+    </template>
+    <template v-else-if="conflict">
+      <ElButton type="primary" :disabled="busy" @click="original">打开原批次</ElButton>
+    </template>
+    <template v-else-if="!current.saved">
+      <ElButton type="danger" plain :disabled="busy" @click="discard">放弃检验</ElButton>
+      <ElButton type="primary" :loading="busy" :disabled="waiting||!!paper.template&&!standards" @click="run(()=>send('paperSave',{startId:current.id}))">保存检验信息</ElButton>
+    </template>
+  </div>
+  <div class="report-info">
+    <div class="facts">
+      <span>收货厂区<b>{{site?.name}}</b></span><span>收货单号<b>{{paper.number}}</b></span>
+      <span>来料批次<b>{{paper.lot}}</b></span><span>检验员<b>{{current.by}}</b></span>
+      <span>料号<b>{{paper.code}}</b></span><span>供应商<b>{{paper.supplier}}</b></span>
+      <span>数量<b>{{paper.quantity}} 件</b></span><span>来料日期<b>{{paper.received}}</b></span>
+    </div>
+    <div class="basis">
+      <span>检验依据</span>
+      <template v-if="standards">
+        <b>{{standards.basis}} {{standards.drawing}} · {{standards.revision}}</b>
+        <ElTag size="small">模板 {{version(standards.version)}}</ElTag>
+      </template>
+      <template v-else-if="sourceError"><span class="bad" role="alert">{{sourceError}}</span>
+        <ElButton size="small" @click="reload++">重新读取</ElButton>
+      </template>
+      <span v-else>{{paper.template?'正在读取起检时的模板…':'起检时无模板，可先保存检验信息，后续补齐检验依据。'}}</span>
+    </div>
+    <div class="timing">
+      <span>进入初检 <b>{{dateTime(current.started)}}</b></span>
+      <span>初检截止 <b>{{dateTime(current.due)}}</b></span>
+      <span>北京时间 · 公司日历 {{version(current.calendar)}}</span>
+    </div>
+  </div>
+  <div class="notice" role="status" :class="{bad:problem||waiting}">
+    {{problem||(pending?'请先核对上次提交结果':waiting?'来源待组长核实，核实前暂停保存':notice)}}
+    <span v-if="current.saved">首次保存 {{dateTime(current.saved)}} · 已建批，尚未提交正式报告。</span>
+    <span v-else>返回后可继续检验，计时不重置。保存仅建立批次，暂未开放实测录入和报告提交。</span>
+  </div>
+  <div v-if="standards" class="report-points">
+    <StandardPoints :form="standards" readonly/>
+  </div>
+ </section>
+ <ElDialog v-else :model-value="true" :title="heading" :before-close="close" width="min(740px,94vw)" class="paper-window">
   <ElForm :disabled="busy||pending" label-position="top" @submit.prevent>
     <PaperCalendar v-if="mode==='calendar'" v-model="calendar" :current="cal"/>
     <template v-else-if="editing||mode==='find'">
@@ -302,26 +377,12 @@ function saveCalendar(){
         <dt>收货厂区</dt><dd>{{site?.name}}</dd><dt>收货单号</dt><dd>{{paper.number}}</dd>
         <dt>料号</dt><dd>{{paper.code}}</dd><dt>本批供应商</dt><dd>{{paper.supplier}}</dd>
         <dt>来料批次</dt><dd>{{paper.lot}}</dd><dt>数量</dt><dd>{{paper.quantity}} 件</dd>
-        <dt>来料日期</dt><dd>{{paper.received}}</dd><dt>经办人</dt><dd>{{current.by}}</dd>
+        <dt>来料日期</dt><dd>{{paper.received}}</dd><dt>提交人</dt><dd>{{current.by}}</dd>
       </dl>
       <template v-if="mode==='review'">
+        <ElButton v-if="current.start" size="small" @click="openStart">查看本次检验</ElButton>
         <p>待核实 · {{current.note}}</p>
         <ElFormItem v-if="current.canResolve" label="核实依据"><ElInput v-model.trim="note" placeholder="按纸质收货单填写核实结果" maxlength="500"/></ElFormItem>
-      </template>
-      <template v-else>
-        <div v-if="standards" class="template-line">
-          <b>{{standards.name}}</b>　{{version(standards.version)}}　{{standards.basis}} {{standards.drawing}} · {{standards.revision}}
-          <details><summary>查看起检时的检验点（{{standards.points.length}}）</summary>
-            <StandardPoints :form="standards" readonly/>
-          </details>
-        </div>
-        <p v-else-if="sourceError" role="alert">{{sourceError}}</p>
-        <p v-else>{{paper.template?'正在读取起检时的模板…':'起检时无模板，后续补齐检验依据。'}}</p>
-        <div class="times">
-          <span>进入初检 <b>{{dateTime(current.started)}}</b></span>
-          <span>初检截止 <b>{{dateTime(current.due)}}</b></span>
-        </div>
-        <p>北京时间 · 公司日历 {{version(current.calendar)}}　{{current.saved?'首次保存 '+dateTime(current.saved):'关闭后可继续本次检验，计时不重置。'}}</p>
       </template>
     </template>
   </ElForm>
@@ -337,13 +398,9 @@ function saveCalendar(){
     </template>
     <ElButton v-else-if="mode==='calendar'" type="primary" :loading="busy" @click="saveCalendar">保存公司日历</ElButton>
     <ElButton v-else-if="mode==='find'" type="primary" :loading="busy" @click="find">查询纸单</ElButton>
-    <template v-else-if="editing&&canStart&&!waiting">
+    <template v-else-if="editing&&canStart&&!waiting&&!conflict">
       <ElButton :disabled="busy" @click="toggleIssue">{{asking?'返回纸单':'来源有歧义'}}</ElButton>
       <ElButton type="primary" :loading="busy" @click="enter">{{asking?'交组长核实':'进入检验'}}</ElButton>
-    </template>
-    <template v-else-if="mode==='active'">
-      <ElButton type="danger" plain :disabled="busy" @click="discard">放弃检验</ElButton>
-      <ElButton type="primary" :loading="busy" :disabled="waiting||!!paper.template&&!standards" @click="run(()=>send('paperSave',{startId:current.id}))">首次保存</ElButton>
     </template>
     <ElButton v-else-if="mode==='review'&&current.canResolve" type="primary" :loading="busy"
       @click="note?run(()=>send('paperResolve',{issueId:current.id,note})):warn('请填写核实依据')">确认核实依据</ElButton>
@@ -352,14 +409,29 @@ function saveCalendar(){
  </ElConfigProvider>
 </template>
 <style scoped>
-.grid,.times{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
+.inspection{box-sizing:border-box;min-height:100vh;margin:auto;max-width:1700px;background:#f1f5fa;padding:18px clamp(14px,2.5vw,40px) 30px;color:#173553;font:14px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;overflow-wrap:anywhere}
+.back-row,.report-title,.basis,.timing,.notice{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.inspection .el-button{margin:0}
+.report-title{margin:18px 0}.report-title h1{font-size:24px;line-height:1.4;margin:0;color:#102d48}
+.spacer{flex:1}
+.report-info,.report-points{background:white;border:1px solid #dbe5ef;border-radius:10px;padding:18px 22px;box-shadow:0 3px 12px #1e456106}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+@media(max-width:1080px){.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.facts b{margin-left:10px}
+.basis{margin:16px 0}
+.timing{background:#eef6ff;padding:10px 14px;gap:8px 24px;border-radius:6px;color:#355778}
+.timing b{margin-left:6px;color:#163e66}
+.notice{margin:12px 4px;color:#456380}
+.report-points :deep(.el-table){font-size:14px;--el-table-header-bg-color:#f3f7fc;--el-table-header-text-color:#385575}
+.report-points :deep(.el-table__cell){padding:9px 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
 .grid :deep(.el-date-editor),:deep(.el-autocomplete){width:100%}
-.template-line,.times{padding:12px 14px;border-radius:6px;background:var(--el-color-primary-light-9);margin:0 0 14px;color:#21476a}
-.times b{display:block;font-size:17px;margin-top:4px}
+.template-line{padding:12px 14px;border-radius:6px;background:var(--el-color-primary-light-9);margin:0 0 14px;color:#21476a}
+
 dl{display:grid;grid-template-columns:85px minmax(0,1fr) 85px minmax(0,1fr);gap:12px}
 dd{margin:0;font-weight:bold;overflow-wrap:anywhere}
 .feedback{flex:1 1 160px;text-align:left}
-summary{cursor:pointer;color:var(--el-color-primary);margin-top:8px}
+
 .bad{color:var(--el-color-danger-dark-2)}
-@media(max-width:650px){.grid,.times{grid-template-columns:1fr}dl{grid-template-columns:90px 1fr}}
+@media(max-width:650px){.grid{grid-template-columns:1fr}dl{grid-template-columns:90px 1fr}}
 </style>
