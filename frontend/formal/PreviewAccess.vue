@@ -36,7 +36,7 @@ watch([()=>JSON.stringify([props.person,props.account,props.role,props.blocked])
   if(!props.account||props.blocked)return
   const timer=setTimeout(async()=>{
     try{
-      const data=await props.call('previewAccessV2',{person:props.person,account:props.account,role:props.role})
+      const data=await props.call('previewAccessV3',{person:props.person,account:props.account,role:props.role})
       if(id===seq){result.value=data;message.value=data.reasons.join('、');emit('verified',true)}
     }catch(e){if(id===seq)message.value=e.status?e.message:'预览读取失败，请重新选择成员核对'}
   },150)

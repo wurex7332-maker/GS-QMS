@@ -7,10 +7,12 @@ const recordAreas={ledger:'来料台账',reports:'历史报告',projects:'我的
 const recordOperations={view:'查看',add:'新增',edit:'编辑',inspect:'检验与处置',sign:'签核',close:'结案',
   print:'打印',export:'导出',measure:'实测字段',upload:'关联附件',download:'下载附件'}
 export const areas={...recordAreas,templates:'检验模板'}
-export const operations={...recordOperations,maintain:'新建、编辑、复制',raise:'提交来源歧义',resolve:'核实来源歧义'}
+const templateOps={...recordOperations,maintain:'新建、编辑、复制',raise:'提交来源歧义',resolve:'核实来源歧义'}
+export const operations={...templateOps,paperStart:'本人起检',paperResolve:'核实纸单歧义',calendar:'维护公司日历'}
+export const paperOnly=(op:string)=>['paperStart','paperResolve','calendar'].includes(op)
 function options<T extends Record<string,string>>(o:T){return z.enum(Object.keys(o) as [keyof T & string,...(keyof T & string)[]])}
 const area=options(recordAreas),op=options(recordOperations)
-const fullArea=options(areas),fullOp=options(operations)
+const fullArea=options(areas),fullOp=options(operations),v2Op=options(templateOps)
 export type Op=z.infer<typeof fullOp>
 export type Area=z.infer<typeof fullArea>
 const feature=z.strictObject({area,ops:z.array(op).min(1).max(11)})
@@ -47,6 +49,7 @@ export const deskOutput=z.strictObject({
 // Additive endpoints keep the existing role/receipt wire format stable.
 const legacyConfigured=role.extend({defaults:z.array(scope).max(50).optional()})
 export const configuredRole=fullRole.extend({defaults:legacyConfigured.shape.defaults})
+const v2Role=configuredRole.extend({features:z.array(fullFeature.extend({ops:z.array(v2Op).min(1).max(11)})).max(10)})
 export type ConfiguredRole=z.infer<typeof configuredRole>
 // Legacy templates have no defaults field. A reviewed role explicitly stores even an empty default.
 export function needsReview(defaults:string[]|undefined,limit:string[]){
@@ -98,23 +101,33 @@ const legacyApi={
 // Record, snapshot and attachment contracts remain limited to business records.
 const items=z.array(explanation.extend({area:fullArea,ops:z.array(fullOp)}))
 const preview=legacyApi.previewAccess.output.extend({items})
+const oldItems=z.array(explanation.extend({area:fullArea,ops:z.array(v2Op)}))
+const oldPreview=legacyApi.previewAccess.output.extend({items:oldItems})
 export const permissionApi={
   ...legacyApi,
   assignRolesV2:legacyApi.assignRoles,
   roleOptionsV2:{...legacyApi.roleOptions,output:legacyApi.roleOptions.output.extend({
+    roles:z.array(v2Role),history:z.array(record.extend({before:v2Role.nullable(),after:v2Role}))})},
+  configureRoleV2:{...legacyApi.configureRole,input:legacyApi.configureRole.input.extend({role:v2Role})},
+  previewAccessV2:{...legacyApi.previewAccess,input:legacyApi.previewAccess.input.extend({role:v2Role.optional()}),output:oldPreview},
+  previewAssignmentsV2:{...legacyApi.previewAssignments,output:oldPreview},
+  myAccessV2:{...legacyApi.myAccess,output:legacyApi.myAccess.output.extend({items:oldItems})},
+  assignRolesV3:legacyApi.assignRoles,
+  roleOptionsV3:{...legacyApi.roleOptions,output:legacyApi.roleOptions.output.extend({
     roles:z.array(configuredRole),history:z.array(record.extend({before:configuredRole.nullable(),after:configuredRole}))})},
-  configureRoleV2:{...legacyApi.configureRole,input:legacyApi.configureRole.input.extend({role:configuredRole})},
-  previewAccessV2:{...legacyApi.previewAccess,input:legacyApi.previewAccess.input.extend({role:configuredRole.optional()}),output:preview},
-  previewAssignmentsV2:{...legacyApi.previewAssignments,output:preview},
-  myAccessV2:{...legacyApi.myAccess,output:legacyApi.myAccess.output.extend({items})},
+  configureRoleV3:{...legacyApi.configureRole,input:legacyApi.configureRole.input.extend({role:configuredRole})},
+  previewAccessV3:{...legacyApi.previewAccess,input:legacyApi.previewAccess.input.extend({role:configuredRole.optional()}),output:preview},
+  previewAssignmentsV3:{...legacyApi.previewAssignments,output:preview},
+  myAccessV3:{...legacyApi.myAccess,output:legacyApi.myAccess.output.extend({items})},
   workbenchV2:{...legacyApi.workbench,output:deskOutput.extend({menu:z.array(fullArea),
-    rights:z.array(deskOutput.shape.rights.element.extend({area:fullArea,ops:z.array(fullOp)}))})}
+    rights:z.array(deskOutput.shape.rights.element.extend({area:fullArea,ops:z.array(v2Op)}))})}
 } as const
 export type Change=z.infer<typeof save>
 
 // Exclude impossible post/feature combinations before explaining effective grants.
 // Record-specific eligibility remains mandatory even when the area has no records yet.
 export function supports(profile:Role['profile'],area:Area,op:Op){
+  if(op==='paperStart'||op==='calendar'||op==='paperResolve')return area==='ledger'&&profile==='leader'
   if(area==='templates')return ['iqc','leader'].includes(profile)&&
     (['view','maintain','raise'].includes(op)||op==='resolve'&&profile==='leader')
   if(op==='maintain'||op==='raise'||op==='resolve')return false
@@ -139,7 +152,7 @@ export function applicable(g:Pick<Grant,'profile'|'features'>,area:Area,op:Op){
 }
 
 // 仅核对本角色明确限定的维度。未限定供应商时，不影响按项目和职责查阅。
-function matchesScope(limit:string[],keys:string[]){
+export function matchesScope(limit:string[],keys:string[]){
   if(!limit.length)return true
   const matched=new Map<string,boolean>()
   for(const key of limit){

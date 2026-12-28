@@ -287,3 +287,50 @@ test('UI-T04 逐批授权：兼岗不得拼接查看和办理，整组目标逐�
   db.scopes.manager=recommended()
   assert.equal(business(db,who).visibleBatch('inspect',open),true)
 })
+
+test('IN-02 按厂区和单号计一次、只显示本人可处理项、保留核实和跨期优先级',async()=>{
+  const {paperRows,filterRows,urgency}=await import('../formal/paperRows.js')
+  const paper={site:'A',number:'1',lot:'一批',supplier:'甲',code:'X',received:'2026-05-01'}
+  const due='2026-05-02T10:00:00Z'
+  const home={sites:[{code:'A'},{code:'B'}],active:[{id:'a',paper,due,by:'同名'}],
+    known:[{paper,canStart:true}],pending:[],batches:[{id:'b',paper:{...paper,site:'B'},by:'同名',due:'2026-05-01T10:00:00Z'}],
+    names:[{...paper,name:'轴'}],mine:['a']}
+  const rows=paperRows(home)
+  assert.deepEqual(rows.map(r=>r.mode),['batch','active'])
+  assert.equal(filterRows(rows,{scope:'mine',search:'轴'}).length,1)
+  assert.equal(filterRows(rows,{scope:'team',dates:['2026-05-02','2026-05-03']}).length,0)
+  assert.equal(filterRows(rows,{scope:'team',site:'B'})[0].action,'查看检验')
+  assert.equal(urgency(due,Date.parse(due)-43200000),'临近超期')
+  assert.equal(urgency(due,Date.parse(due)+1),'已超期')
+  assert.equal(urgency(null,Date.now()),'')
+  home.pending.push({paper,id:'c',by:'提交人',canResolve:true})
+  home.active[0].waiting=true
+  assert.equal(paperRows(home).length,2)
+  const review=paperRows(home).find(r=>r.paper.site==='A')
+  assert.equal(review.action,'核实来源')
+  assert.equal(review.by,'同名')
+  assert.equal(review.due,due)
+  assert.equal(review.issue.by,'提交人')
+  home.pending=[]
+  home.active=[]
+  assert.equal(filterRows(paperRows(home),{scope:'mine'}).length,0)
+  assert.equal(filterRows(paperRows(home),{scope:'shared'}).length,1)
+})
+
+test('IN-02 单一收货厂区自动带入，指定厂区不扩权且保留跨厂历史',async()=>{
+  const {receiving,restoreSite}=await import('../formal/paperRows.js')
+  const a={code:'A',start:true},b={code:'B',start:true}
+  const home={sites:[a],known:[],active:[],pending:[],batches:[]}
+  assert.deepEqual(receiving(home,''),{choices:[a],showSite:false})
+  home.sites.push(b)
+  assert.deepEqual(receiving(home,''),{choices:[a,b],showSite:true})
+  assert.deepEqual(receiving(home,'A'),{choices:[a],showSite:false})
+  assert.deepEqual(receiving(home,'Z').choices,[])
+  home.batches.push({paper:{site:'B'}})
+  assert.equal(receiving(home,'A').showSite,true)
+  const f={site:'B',sort:{prop:'site.name',order:'ascending'},search:'X'}
+  restoreSite(f,home,false)
+  assert.deepEqual(f,{site:'',sort:{},search:'X'})
+  a.start=false
+  assert.deepEqual(receiving(home,'A').choices,[])
+})

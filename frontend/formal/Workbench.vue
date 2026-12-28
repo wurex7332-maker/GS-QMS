@@ -1,16 +1,44 @@
 <script setup>
 import {actionLabels} from './actionLabels.js'
 import {condition as roleCondition} from './roleScope.js'
-import {computed,onMounted,onUnmounted,ref,shallowRef} from 'vue'
+import {computed,nextTick,reactive,onMounted,onUnmounted,ref,shallowRef} from 'vue'
 import {ElButton,ElTag,ElDrawer,ElTable,ElTableColumn,ElEmpty} from 'element-plus'
 import 'element-plus/theme-chalk/el-drawer.css'
 import 'element-plus/theme-chalk/el-overlay.css'
 import 'element-plus/theme-chalk/el-empty.css'
 import 'element-plus/theme-chalk/el-icon.css'
-import {homeFor} from './home.js'
+import {newFilters,paperRows} from './paperRows'
+import PaperList from './PaperList.vue'
+import {homeFor,incomingRows} from './home.js'
+import PaperDialog from './PaperDialog.vue'
 import IncomingHome from './IncomingHome.vue'
 import InspectionManager from './InspectionManager.vue'
 const templatesOpen=ref(false)
+const paperView=shallowRef(),paperPage=ref(false),paperDialog=ref()
+const filters=reactive({home:newFilters(),ledger:newFilters()})
+const position={home:0,ledger:0}
+let firstQueue=true
+const historySource=ref('home')
+const onHistory=computed(()=>view.value==='reports'&&iqc.value)
+const onLedger=computed(()=>view.value==='ledger'&&iqc.value)
+const assigned=computed(()=>data.value?.tasks.filter(t=>['ledger','reports'].includes(t.area))??[])
+const other=computed(()=>incomingRows(assigned.value,lists.value.ledger??[]))
+const personal=computed(()=>paperRows(data.value?.paper).filter(r=>r.mine).length)
+function openPaper(mode,item){
+  position[view.value]=window.scrollY
+  paperView.value={mode,item,home:data.value.paper,source:view.value}
+}
+function closePaper(target){
+  const source=view.value
+  paperView.value=null
+  load(target||source)
+  paperPage.value=false
+}
+function openArea(area){
+  if(area==='reports'&&view.value!=='reports')historySource.value=view.value==='ledger'?'ledger':'home'
+  if(view.value==='home'&&area==='ledger')Object.assign(filters.ledger,JSON.parse(JSON.stringify(filters.home)),{top:0,left:0})
+  load(area)
+}
 import ProjectHome from './ProjectHome.vue'
 import {pageMenus} from '../src/quality/iqcMenus.js'
 import {House,Checked,Folder,Grid,Document} from '@element-plus/icons-vue'
@@ -22,7 +50,13 @@ const props=defineProps(['actor','call','busy','error','locked','canLeave','admi
 const emit=defineEmits(['logout','adminTab'])
 const adminPages=[{id:'accounts',title:'组织人员',icon:User},{id:'roles',title:'角色管理',icon:Key},{id:'history',title:'授权记录',icon:Clock}]
 async function navigate(id){
-  if(!props.actor.duty||!adminPages.some(p=>p.id===id))return load(id)
+  if(paperView.value){
+    if(!paperPage.value||paperDialog.value?.busy)return
+    paperView.value=null
+    paperPage.value=false
+    data.value=undefined
+  }
+  if(!props.actor.duty||!adminPages.some(p=>p.id===id))return openArea(id)
   // An enabled admin entry can supersede the initial home request.
   // load() discards late responses using its request serial.
   if(props.busy||props.locked||(view.value==='admin'&&loading.value))return
@@ -59,6 +93,8 @@ const iqc=computed(()=>['iqc','combined'].includes(home.value))
 const qe=computed(()=>['qe','combined'].includes(home.value))
 const lead=computed(()=>data.value?.rights.some(r=>r.profile==='leader'))
 const heading=computed(()=>{
+  if(onLedger.value)return '来料检验台账'
+  if(onHistory.value)return '历史报告查询'
   if(view.value!=='home')return areas[view.value]
   if(home.value==='combined')return '我的工作台 · IQC / QE'
   if(iqc.value)return lead.value?'我的工作台 · IQC 组长':'我的工作台 · IQC'
@@ -69,7 +105,7 @@ const heading=computed(()=>{
 })
 const directory=shallowRef()
 const accounts=computed(()=>directory.value?.rows.filter(r=>r.account)??[])
-const search=ref(''),selected=ref(''),onlyMine=ref(false)
+const selected=ref('')
 const sourceAreas=computed(()=>data.value?.menu.filter(k=>
   !(iqc.value&&['reports','ledger','iqcBoard','templates'].includes(k))&&
   !(qe.value&&['projects','issues','verify'].includes(k)))??[])
@@ -78,11 +114,11 @@ function emptyReason(area){
   const items=access.value?.items.filter(r=>r.area===area)??[]
   return items.some(r=>r.reasons.includes('暂无接入记录'))?'暂无接入记录':'当前范围内暂无可查看的记录'
 }
-async function readHome(d){
+async function readHome(d,ledgerOnly){
   const kind=homeFor(d.rights)
   const needed=[]
   if(['iqc','combined'].includes(kind))needed.push('ledger')
-  if(['qe','combined'].includes(kind))needed.push('projects','issues','verify')
+  if(!ledgerOnly&&['qe','combined'].includes(kind))needed.push('projects','issues','verify')
   const entries=await Promise.all(needed.filter(area=>d.menu.includes(area)).map(async area=>{
     const {rows}=await props.call('records',{area})
     return [area,rows.map(({id,fields})=>({id,area,progress:fields.progress,defect:fields.defect,result:fields.result}))]
@@ -137,6 +173,7 @@ async function load(next=view.value,open=false,keepPage=0){
   if(view.value==='admin'&&next!=='admin'&&!await props.canLeave())return
   const n=++serial
   loading.value=true;problem.value='';clearTimeout(timer)
+  if(!paperPage.value&&data.value&&view.value in position)position[view.value]=window.scrollY
   const previous=snapshot.value
   lists.value={};access.value=directory.value=undefined
   rows.value=[];data.value=detail.value=snapshot.value=undefined;show.value=showDetail.value=false
@@ -146,26 +183,44 @@ async function load(next=view.value,open=false,keepPage=0){
     if(!(next==='admin'&&props.actor.duty)&&next!=='home'&&!d.menu.includes(next)) next='home'
     const roster=next==='home'&&props.actor.duty?await props.call('accounts'):undefined
     if(n!==serial)return
-    const rights=(open||(next!=='admin'&&d.menu.length))?await props.call('myAccessV2'):null
+    const rights=(open||(next!=='admin'&&d.menu.length))?await props.call('myAccessV3'):null
     if(n!==serial)return
     if(next==='home'&&d.menu.includes('templates')){
       d.templates=await props.call('templateAccess')
       if(n!==serial)return
     }
     if(!d.templates?.read)templatesOpen.value=false
-    const homeRows=next==='home'?await readHome(d):{}
+    const ledger=next==='ledger'&&['iqc','combined'].includes(homeFor(d.rights))
+    if((next==='home'||ledger)&&d.rights.some(r=>r.area==='ledger'&&['iqc','leader'].includes(r.profile))){
+      d.paper=await props.call('paperQueue')
+      if(n!==serial)return
+      if(firstQueue){
+        firstQueue=false
+        if(d.rights.some(r=>r.profile==='leader')||!d.paper.mine.length||!d.paper.sites.some(s=>s.start))
+          filters.home.scope=filters.ledger.scope='team'
+      }
+    }
+    if(paperView.value){
+      if(d.paper?.revision!==paperView.value.home.revision){
+        paperView.value=null;paperPage.value=false
+        problem.value='纸单授权已变化，请按最新范围重新打开。已开始的检验计时保留。'
+      }else paperView.value={...paperView.value,home:d.paper}
+    }
+    const homeRows=next==='home'||ledger?await readHome(d,ledger):{}
     if(n!==serial)return
-    const result=next==='home'||next==='admin'?null:
+    const result=next==='home'||next==='admin'||ledger?null:
       previous && next===previous.filter.area && (open||keepPage)
         ?await props.call('snapshotRead',{snapshotId:previous.snapshotId,mode:'page',page:keepPage||previous.page})
         :await props.call('snapshotOpen',{area:next,order:'progress',size:20})
     if(n!==serial)return
     directory.value=roster;access.value=rights;lists.value=homeRows
     data.value=d;view.value=next;snapshot.value=result;rows.value=result?.rows??[];show.value=open
+    if(!paperPage.value&&next in position)nextTick(()=>{if(n===serial)window.scrollTo(0,position[next])})
     const expires=Math.min(result?Date.parse(result.expires):Infinity,...d.rights.filter(r=>r.until).map(r=>Date.parse(r.until)))
     if(next!=='admin'&&Number.isFinite(expires))timer=setTimeout(()=>result?invalidate('查询已到期，请整体刷新'):load(),Math.min(2147483647,Math.max(1000,expires-Date.now())))
   }catch(e){
     if(n===serial){
+      if(paperPage.value||[401,403].includes(e.status)){paperView.value=null;paperPage.value=false}
       problem.value=e.status?e.message:'工作台读取失败，请刷新工作台后重试。'
       if(view.value!=='admin')view.value='home'
     }
@@ -186,14 +241,15 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
         <ElButton :disabled="busy" text :icon="SwitchButton" @click="exit">退出登录</ElButton>
       </div>
     </div>
-    <header v-else class="desk-bar" :class="qe&&!iqc?'qdesk-heading qhead':'desk-titlebar'">
+    <header v-else-if="!paperPage" class="desk-bar" :class="qe&&!iqc?'qdesk-heading qhead':'desk-titlebar'">
       <div>
         <small>GS QMS　/　{{qe&&!iqc?'新产品质量':iqc&&!qe?'来料检验':'品质管理'}}</small>
         <h1 :aria-label="view==='home'&&!heading.includes('我的工作台')?'我的工作台 · '+heading:heading">{{heading}}</h1>
       </div>
-      <small v-if="view==='home'&&data&&(qe||iqc)">我的待办 {{data.tasks.length}} 项</small>
+      <small v-if="view==='home'&&data&&(qe||iqc)">我的待办 {{data.tasks.length+personal}} 项</small>
       <span class="identity">{{actor.name}}　{{actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':''}}</span>
-      <ElButton size="small" v-if="view!=='home'" @click="load('home')">返回工作台</ElButton>
+      <ElButton size="small" v-if="view!=='home'" @click="load('home')">{{onLedger?'返回 IQC 工作台':'返回工作台'}}</ElButton>
+      <ElButton size="small" v-if="onHistory&&historySource==='ledger'&&data?.menu.includes('ledger')" @click="load('ledger')">返回来料台账</ElButton>
       <ElButton size="small" v-if="actor.duty" :disabled="locked||busy" @click="navigate('accounts')">账号管理</ElButton>
       <ElButton size="small" :loading="loading" @click="load()">刷新工作台</ElButton>
       <ElButton size="small" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
@@ -201,7 +257,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
     </header>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
     <div v-if="view==='admin' && actor.duty" :inert="loading"><slot/></div>
-    <div v-else class="formal-desk">
+    <div v-else-if="!paperPage" class="formal-desk">
       <p v-if="error" role="alert">{{error}}</p>
       <template v-if="data && view==='home'">
         <div class="auth-shell permission-host" v-if="actor.duty&&directory">
@@ -211,7 +267,11 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
               <ElTag type="info">已停用　{{accounts.filter(r=>!r.enabled).length}}</ElTag></div>
           </div></div>
         </div>
-        <IncomingHome v-if="iqc" :data="data" :rows="lists.ledger" :empty-reason="emptyReason" :lead="lead" :selected="selected" v-model:search="search" v-model:only-mine="onlyMine" @open="load" @inspect="inspect" @templates="templatesOpen=true"/>
+        <IncomingHome v-if="iqc" :data="data" :lead="lead" :mine="personal+assigned.length"
+          @open="openArea" @templates="templatesOpen=true" @paper="openPaper" @mine="Object.assign(filters.home,newFilters(),{otherSearch:''})">
+          <PaperList compact :data="data" :filters="filters.home" :other="other" :selected="selected"
+            @open="openPaper" @go="openArea" @inspect="inspect"/>
+        </IncomingHome>
         <ProjectHome v-if="qe" :data="data" :lists="lists" :empty-reason="emptyReason" :selected="selected" @open="load" @inspect="inspect"/>
         <section v-if="sourceAreas.length||!data.menu.length" class="desk">
           <div class="links">
@@ -231,15 +291,18 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
           </template>
         </section>
       </template>
+      <PaperList v-else-if="data&&onLedger" :data="data" :filters="filters.ledger" :other="other" :selected="selected"
+        @open="openPaper" @go="openArea" @inspect="inspect"/>
       <section class="desk" v-else-if="data&&snapshot">
       <div class="summary">
+        <ElTag v-if="onHistory" type="info">只读查询</ElTag>
         <span>数据截至 {{new Date(snapshot.cutoff).toLocaleString()}} · 共 {{snapshot.total}} 条</span>
         <span v-for="g in snapshot.groups" :key="g.value">{{g.value??'无结论'}} {{g.count}}</span>
       </div>
-      <ElTable :data="rows" :empty-text="emptyReason(view)" max-height="65vh">
+      <ElTable :data="rows" :empty-text="onHistory?'当前授权范围内暂无历史报告，已建批但未正式提交的来料请查台账。':emptyReason(view)" max-height="65vh">
         <ElTableColumn type="index" :index="(snapshot.page-1)*snapshot.filter.size+1" label="序号" width="68"/>
         <ElTableColumn v-for="k in columns" :key="k" :label="labels[k]" :prop="'fields.'+k" min-width="138"/>
-        <ElTableColumn width="90" label="详情"><template #default="{row}"><ElButton size="small" :disabled="loading" @click="drill(row.id)">下钻</ElButton></template></ElTableColumn>
+        <ElTableColumn width="90" label="详情"><template #default="{row}"><ElButton size="small" :disabled="loading" @click="drill(row.id)">{{onHistory?'查看详情':'下钻'}}</ElButton></template></ElTableColumn>
       </ElTable>
       <div class="summary" v-if="snapshot.total>snapshot.filter.size">
         <ElButton :disabled="snapshot.page===1||loading" @click="load(view,false,snapshot.page-1)">上一页</ElButton>
@@ -248,7 +311,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
       </div>
       </section>
     </div>
-    <ElDrawer v-model="showDetail" :title="snapshot?'快照明细':'记录明细'" destroy-on-close>
+    <ElDrawer v-model="showDetail" :title="onHistory?'历史报告详情':snapshot?'快照明细':'记录明细'" destroy-on-close>
       <template v-if="detail">
         <p>第 {{detail.version}} 版<span v-if="snapshot"> · {{new Date(snapshot.cutoff).toLocaleString()}}</span></p>
         <p v-for="(v,k) in detail.fields" :key="k"><b>{{labels[k]}}</b>　{{v}}</p>
@@ -273,6 +336,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
         <template #footer><div class="auth-bottom">查阅权限不包含修改、签核、结案或放行资格。<ElButton @click="show=false">关闭</ElButton></div></template>
       </ElDrawer>
     </div>
+    <PaperDialog v-if="paperView" ref="paperDialog" :view="paperView" :actor="actor" :call="call" @close="closePaper" @page="paperPage=$event"/>
   </Layout>
   <InspectionManager v-if="templatesOpen" :actor="actor" :call="call" @close="templatesOpen=false"/>
 </template>

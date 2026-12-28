@@ -11,7 +11,7 @@ const chosen=ref([]),approval=ref(false),confirmedBy=ref(''),cover=ref()
 const midnight=new Date(2000,0,1)
 onMounted(async()=>{
   try{
-    const data=await props.call('roleOptionsV2')
+    const data=await props.call('roleOptionsV3')
     const target=data.people.find(p=>p.person===props.person&&p.account===props.account.account)
     if(!target||target.masked!==props.account.masked||data.people.some(p=>p.person===target.person&&p.masked===target.masked&&p.account!==target.account)){message.value='账号已变化，请刷新后核对';return}
     managers.value=data.managers
@@ -42,7 +42,7 @@ const draft=computed(()=>dirty.value?{person:props.person,account:props.account.
 // and saved-account previews continue to use their original endpoint.
 const previewCall=computed(()=>{
   const payload=draft.value
-  return payload?()=>props.call('previewAssignmentsV2',payload):props.call
+  return payload?()=>props.call('previewAssignmentsV3',payload):props.call
 })
 const locked=computed(()=>props.busy||!!props.waiting)
 const invalid=()=>changes.value.some(c=>c.until&&Date.parse(c.until)<=Date.now())
