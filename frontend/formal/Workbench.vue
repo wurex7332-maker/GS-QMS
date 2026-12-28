@@ -71,7 +71,7 @@ const directory=shallowRef()
 const accounts=computed(()=>directory.value?.rows.filter(r=>r.account)??[])
 const search=ref(''),selected=ref(''),onlyMine=ref(false)
 const sourceAreas=computed(()=>data.value?.menu.filter(k=>
-  !(iqc.value&&['reports','ledger','iqcBoard'].includes(k))&&
+  !(iqc.value&&['reports','ledger','iqcBoard','templates'].includes(k))&&
   !(qe.value&&['projects','issues','verify'].includes(k)))??[])
 const otherTasks=computed(()=>data.value?.tasks.filter(t=>sourceAreas.value.includes(t.area))??[])
 function emptyReason(area){
@@ -103,9 +103,14 @@ async function inspect(row){
   finally{if(n===serial)loading.value=false}
 }
 function operationsText(r){
-  return actionLabels(r.ops).join('、')||(r.count?'仅查看':'暂无')
+  return actionLabels(r.ops).join('、')||(r.ops.includes('view')?'仅查看':'暂无')
 }
 function condition(r){
+  if(r.area==='templates')return r.reasons.join(' · ')||[
+    r.ops.includes('maintain')?'复制须在同一角色内覆盖源料号和目标料号':'',
+    r.ops.includes('raise')?'来源有歧义时可提交':'',
+    r.ops.includes('resolve')?'仅核实待处理的来源歧义':''
+  ].filter(Boolean).join(' · ')||'限授权料号，只读查阅'
   return [roleCondition(r.profile),...r.reasons.filter(reason=>reason!=='暂无接入记录')].join(' · ')
 }
 const snapshot=shallowRef(),detail=shallowRef(),showDetail=ref(false)
@@ -136,14 +141,14 @@ async function load(next=view.value,open=false,keepPage=0){
   lists.value={};access.value=directory.value=undefined
   rows.value=[];data.value=detail.value=snapshot.value=undefined;show.value=showDetail.value=false
   try{
-    const d=await props.call('workbench')
+    const d=await props.call('workbenchV2')
     if(n!==serial)return
     if(!(next==='admin'&&props.actor.duty)&&next!=='home'&&!d.menu.includes(next)) next='home'
     const roster=next==='home'&&props.actor.duty?await props.call('accounts'):undefined
     if(n!==serial)return
-    const rights=(open||(next!=='admin'&&d.menu.length))?await props.call('myAccess'):null
+    const rights=(open||(next!=='admin'&&d.menu.length))?await props.call('myAccessV2'):null
     if(n!==serial)return
-    if(next==='home'&&d.rights.some(r=>r.area==='ledger'&&['iqc','leader'].includes(r.profile))){
+    if(next==='home'&&d.menu.includes('templates')){
       d.templates=await props.call('templateAccess')
       if(n!==serial)return
     }
@@ -259,7 +264,7 @@ onUnmounted(()=>{serial++;clearTimeout(timer);window.removeEventListener('focus'
           </div>
           <ElTable :data="access.items" border empty-text="当前没有生效的业务权限">
             <ElTableColumn label="业务 / 项目" min-width="136" class-name="auth-target"><template #default="{row}">{{areas[row.area]}}</template></ElTableColumn>
-            <ElTableColumn label="可查看" min-width="136"><template #default="{row}">{{row.range}}<small>{{row.reasons.includes('暂无接入记录')?'暂无接入记录':'可查 '+row.count+' 条'}}</small></template></ElTableColumn>
+            <ElTableColumn label="可查看" min-width="136"><template #default="{row}">{{row.range}}<small>{{row.area==='templates'?(row.ops.includes('view')?'可查 '+row.count+' 个料号':'未生效'):row.reasons.includes('暂无接入记录')?'暂无接入记录':'可查 '+row.count+' 条'}}</small></template></ElTableColumn>
             <ElTableColumn label="可操作" min-width="118"><template #default="{row}"><b :style="{color:row.ops.some(k=>k!=='view')?'#087868':'#506780'}">{{operationsText(row)}}</b></template></ElTableColumn>
             <ElTableColumn label="操作条件" min-width="182"><template #default="{row}">{{condition(row)}}</template></ElTableColumn>
             <ElTableColumn label="权限来源" min-width="137"><template #default="{row}"><span class="auth-source">{{row.name}}</span><small v-if="row.name!==profiles[row.profile]">{{profiles[row.profile]}}</small><small>{{row.until?'截至 '+new Date(row.until).toLocaleString():'长期有效'}}</small></template></ElTableColumn>

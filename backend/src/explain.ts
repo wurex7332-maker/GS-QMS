@@ -25,7 +25,7 @@ export function scopeNames(rows:ObjectRow[]){
   }
   return new Map([...labels].filter(([key,name])=>name&&!conflicts.has(key)))
 }
-export function explain(person:string,active:Source[],rows:ObjectRow[]){
+export function explain(person:string,active:Source[],rows:ObjectRow[],materials:string[]=[]){
   const labels=scopeNames(rows)
   function scopeText(keys:string[]){
     const groups=new Map<string,string[]>()
@@ -45,8 +45,19 @@ export function explain(person:string,active:Source[],rows:ObjectRow[]){
     const permitted:Op[]=[]
     if(expired)reasons.push('授权已过期')
     else if(held)reasons.push('旧混合范围待核对，授权暂未生效')
-    else if(!all.length)reasons.push('暂无接入记录')
-    else if(!matching.length)reasons.push('无符合职责与范围的记录')
+    if(area==='templates'){
+      const access=authority(expired||held?[]:[g])
+      if(!access.read&&!reasons.length)reasons.push('需具备模板查看权限，范围仅支持料号或不限料号')
+      if(access.read)permitted.push('view')
+      if(access.write)permitted.push('maintain')
+      if(access.raise)permitted.push('raise')
+      if(access.lead)permitted.push('resolve')
+      const range=[scopeText(g.defaults??[]),scopeText(g.limit)].filter(Boolean).join('，同时限定 ')||'全部料号'
+      const count=access.read?materials.filter(code=>authority([g],code).read).length:0
+      return {name:g.name,profile:g.profile,area,until:g.until,range,ops:permitted,reasons,count}
+    }
+    if(!expired&&!held&&!all.length)reasons.push('暂无接入记录')
+    else if(!expired&&!held&&!matching.length)reasons.push('无符合职责与范围的记录')
     for(const op of held?[]:ops){
       if(!applicable(g,area,op)){
         reasons.push(operations[op]+'不适用于本岗位或功能')
@@ -58,9 +69,6 @@ export function explain(person:string,active:Source[],rows:ObjectRow[]){
     const personal=scopeText(g.limit)
     const range=[defaults,personal].filter(Boolean).join('，同时限定 ')||
       (g.profile==='manager'?'全公司品质记录':'本人职责范围')
-    const templates=authority(!expired&&!held&&area==='ledger'?[g]:[])
-    const hint=templates.write?' · 可维护共用模板'+(templates.lead?'及核实来源歧义':''):
-      templates.read?' · 共用模板只读':''
-    return {name:g.name,profile:g.profile,area,until:g.until,range:range+hint,ops:permitted,reasons,count:matching.length}
+    return {name:g.name,profile:g.profile,area,until:g.until,range,ops:permitted,reasons,count:matching.length}
   }))
 }

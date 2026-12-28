@@ -7,5 +7,5 @@ const availability={
   print:'仅快照数据',export:'仅快照数据'
 }
 export function actionLabels(ops){
-  return ops.filter(k=>k!=='view').map(k=>operations[k]+'（'+(availability[k]??'办理暂未接入')+'）')
+  return ops.filter(k=>k!=='view').map(k=>['maintain','raise','resolve'].includes(k)?operations[k]:operations[k]+'（'+(availability[k]??'办理暂未接入')+'）')
 }

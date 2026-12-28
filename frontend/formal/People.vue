@@ -36,7 +36,7 @@ async function load(){
       map.get(row.personId).push(row.path)
     }
     departments.value=map
-    const result=await props.call('roleOptions')
+    const result=await props.call('roleOptionsV2')
     if(token!==revision)return
     roles.value=result.roles
     ready.value=true
