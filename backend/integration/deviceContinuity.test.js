@@ -77,14 +77,23 @@ test('AUTH-02 授权跨浏览器与服务重启，8 小时后自动恢复，撤�
   await expect(picker()).toBeVisible({timeout:15000})
   await fill()
   await submit(200)
+  assert.equal(storage().read()[0].used,now)
   await button('退出登录').click()
   await expect(picker()).toBeVisible()
   // Simulate a stopped service with the page retained after logout.
   server.server.closeAllConnections()
   await server.close()
   await boot(env)
+  const validUntil=storage().read()[0].used
+  now+=3600000
   await fill()
-  storage().write([])
+  const correct=creds
+  creds={...correct,pw:crypto.randomUUID()}
+  await submit(401)
+  assert.equal(storage().read()[0].used,validUntil)
+  creds=correct
+  await fill()
+  storage().retire(storage().read()[0].id)
   await submit(403)
   await p.reload()
   await expect(p.getByText(/授权已撤销/)).toBeVisible()

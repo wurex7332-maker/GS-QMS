@@ -5,6 +5,43 @@ export function browserUi(mount){
   const banner=document.getElementById('qms-helper-status')
   if(window!==top)return
   const page=crypto.randomUUID()
+  // Track editors for the lifetime of the document, including outages,
+  // pairing retries and revocation. A sign-in replaces the shared cookie.
+  const editorLock='qms-accept-admin-'+page
+  let release
+  function protectEditors(){
+    if(!navigator.locks)return
+    const editing=document.querySelector('.auth-head,.inspection,.el-overlay:not([style*="display: none"]) [role="dialog"]')
+    if(!editing){release?.();release=undefined;return}
+    if(!release){
+      const held=new Promise(done=>{release=done})
+      navigator.locks.request(editorLock,()=>held).catch(()=>{release=undefined})
+    }
+  }
+  // A manual login can also replace the shared QMS session while an
+  // authorization check is offline. Do not allow it to discard another tab.
+  let resubmitting=false,verifying=false
+  document.addEventListener('submit',async e=>{
+    const form=e.target
+    if(dispose||resubmitting||!navigator.locks||!form.matches('.auth-login .login-form form')||
+       !form.querySelector('input[autocomplete="current-password"]'))return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if(verifying)return
+    verifying=true
+    try{
+      const {held,pending}=await navigator.locks.query()
+      if([...held,...pending].some(l=>l.name.startsWith('qms-accept-admin-')&&l.name!==editorLock)){
+        if(banner)banner.textContent='其他标签页正在管理账号或办理业务，请先保存并返回工作台。'
+        return
+      }
+      if(!form.isConnected||!locationOK())return
+      if(banner)banner.textContent=''
+      resubmitting=true
+      form.requestSubmit()
+    }catch{if(banner)banner.textContent='无法核对其他标签页，请重试'}
+    finally{verifying=resubmitting=false}
+  },true)
   const signal='qms.acceptance.changed'
   const channel=typeof BroadcastChannel==='function'?new BroadcastChannel(signal):null
   const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)))
@@ -106,7 +143,7 @@ export function browserUi(mount){
       }
       return true
     }
-    dispose=mount({target,choices:reply.choices},pick,forget)
+    dispose=mount({target,choices:reply.choices,editorLock},pick,forget)
   }
   const host=()=>document.querySelector('[data-qms-entry],.auth-login .login-form form:has(input[autocomplete="current-password"]),.desk-bar,.auth-head,.join-top,.inspection .back-row')
   async function sync(){
@@ -180,6 +217,8 @@ export function browserUi(mount){
     }
   }
   if(channel)channel.onmessage=()=>reset()
+  new MutationObserver(protectEditors).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['style']})
+  protectEditors()
   new MutationObserver(sync).observe(document,{childList:true,subtree:true})
   window.addEventListener('hashchange',()=>reset())
   window.addEventListener('focus',refreshStatus)

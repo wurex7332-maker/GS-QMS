@@ -89,7 +89,7 @@ export function browserPasses({phones,credential,approved,devices,now=Date.now})
       pages.set(page,{sequence,ticket:{phone,password,key,end:now()+300000}})
       return {phone,password}
     },
-    redeem(cookie,{phone,password}){
+    redeem(cookie,{phone,password},accepted){
       const owner=active(sessions,cookie)
       if(!owner||devices&&!devices.active(owner.id))return null
       const page=[...owner.pages.values()].find(p=>p.ticket?.password===password)
@@ -97,9 +97,10 @@ export function browserPasses({phones,credential,approved,devices,now=Date.now})
       const ticket=page.ticket
       delete page.ticket
       if(ticket.end<=now()||phone!==ticket.phone)return null
-      if(devices&&!devices.touch(owner.id))return null
       const record=credential(ticket.key)
-      return record?.phone===phone&&typeof record.pw==='string'&&record.pw?record.pw:null
+      if(record?.phone!==phone||typeof record.pw!=='string'||!record.pw)return null
+      accepted?.(owner.id)
+      return record.pw
     }
   }
 }

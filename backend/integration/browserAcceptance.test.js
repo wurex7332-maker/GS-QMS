@@ -187,6 +187,10 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await button('继续编辑').click()
   const draft=p.locator('.role-head').filter({hasText:'切换保护'})
   await expect(draft).toBeVisible()
+  // A failed focus check must never release the other tab's draft guard.
+  await p.route('**/_accept/challenge',r=>r.abort(),{times:1})
+  await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await expect(button('重试恢复')).toBeVisible()
   // A tab that stayed on the login form must also respect this draft.
   await other.bringToFront()
   await other.getByRole('combobox',{name:'模拟账号'}).press('i')
@@ -195,6 +199,7 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await expect(other.getByText(/其他标签页正在管理账号/)).toBeVisible()
   await expect(draft).toBeVisible()
   await p.bringToFront()
+  await button('重试恢复').click()
   await switchTo('QE 工程师')
   await button('放弃修改').click()
   await expect(picker).toHaveValue('qe')

@@ -20,6 +20,7 @@ export async function startBrowserAcceptance(env,options){
     storage:options.storage,now:options.now})
   const passes=browserPasses({...options,devices})
   const {app,port}=await buildApp(env)
+  const renewal=new WeakMap()
   const matches=req=>req.protocol==='https'&&req.ip==='127.0.0.1'&&req.headers.host===host
   const trusted=req=>matches(req)&&req.headers.origin===origin&&req.headers['x-qms-client']==='web'&&
     req.headers['sec-fetch-site']==='same-origin'&&req.headers['content-type']==='application/json'
@@ -30,6 +31,12 @@ export async function startBrowserAcceptance(env,options){
   // Serve verified assets unchanged to the normal readiness probe. Only
   // a top-level document in the isolated harness receives the extra script.
   app.addHook('onSend',async (req,reply,payload)=>{
+    // Only renew a completed, successful QMS login. Never rewrite its result.
+    if(renewal.has(req)&&reply.statusCode===200){
+      try{devices.touch(renewal.get(req))}
+      catch{console.error('验收设备续期失败，请检查本机授权存储')}
+      renewal.delete(req)
+    }
     if(req.method!=='GET'||req.url.split('?')[0]!=='/'||reply.statusCode!==200||!matches(req)||
       req.headers['sec-fetch-dest']!=='document')return payload
     reply.header('x-frame-options','DENY')
@@ -76,7 +83,7 @@ export async function startBrowserAcceptance(env,options){
     const reject=(message='验收凭证已失效，请重新选择角色或手动登录')=>reply.code(403).send({code:'FORBIDDEN',requestId:req.id,message})
     if(!trusted(req))return reject()
     let secret
-    try{secret=passes.redeem(cookie(req),req.body)}catch{return reject('本机凭据暂不可用，请检查验收存储或手动登录')}
+    try{secret=passes.redeem(cookie(req),req.body,id=>renewal.set(req,id))}catch{return reject('本机凭据暂不可用，请检查验收存储或手动登录')}
     if(!secret)return reject()
     req.body.password=secret
   })

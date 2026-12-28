@@ -55,16 +55,16 @@ export async function installLoginPicker(page,{environment,origin,credential,add
   await page.addInitScript(mount,{target,token,choices})
 }
 
-export function mount({target,token,choices},pick,forget){
+export function mount({target,token,choices,editorLock},pick,forget){
   if(window!==top)return
   let previous
   let pendingChoice,control,panel,releaseAdmin
   // QMS session cookies span tabs. Protect other account-management editors
   // in this browser without storing any form data or locking business APIs.
   const prefix='qms-accept-admin-'
-  const own=prefix+crypto.randomUUID()
+  const own=editorLock||prefix+crypto.randomUUID()
   function trackAdmin(open){
-    if(!navigator.locks)return
+    if(editorLock||!navigator.locks)return
     if(!open){releaseAdmin?.();releaseAdmin=undefined;return}
     if(releaseAdmin)return
     const lifetime=new Promise(resolve=>{releaseAdmin=resolve})
