@@ -8,10 +8,13 @@ import ToolPicker from '../src/ToolPicker.vue'
 import {limits} from '../src/matchPoints.mjs'
 import {modes,recommendMode} from '../src/iqcReading'
 import {pointIssue} from '../../backend/src/inspectionContract'
-import {standard,title,requirement,matchNeeded,unitOf} from './standards'
+import {standard,title,requirement,matchNeeded,unitOf,lineage} from './standards'
 import StandardImport from './StandardImport.vue'
 
 const props=defineProps({form:{type:Object,required:true},base:Object,readonly:Boolean,history:Boolean})
+const emit=defineEmits(['trace'])
+const origins=computed(()=>new Map(props.base?.points.map(p=>[p.id,p])))
+const tones={'沿用上版':'info','新增项目':'success','标准变更':'warning','名称变更':'primary','点号变更':'primary','独立建点':'primary'}
 const draft=ref(),index=ref(-1),error=ref(''),initial=ref(''),importing=ref(false)
 const previous=computed(()=>props.base?.points.find(p=>p.id===draft.value?.previous))
 const table=ref(),add=ref()
@@ -83,8 +86,8 @@ defineExpose({locate})
           <span v-if="row.name&&row.original&&row.original!==row.name&&!pointIssue(row)">{{row.original}} · </span>{{requirement(row)}}
         </div>
         <small v-if="row.imported">Excel · {{row.imported.sheet}} 第 {{row.imported.line}} 行</small>
-        <small v-if="row.match==='same'">已核对 · 同一特性</small>
-        <small v-if="row.match==='separate'">独立特性</small>
+        <small v-if="!history&&row.match==='same'">已核对 · 同一特性</small>
+        <small v-if="!history&&row.match==='separate'">独立特性</small>
       </template>
     </ElTableColumn>
     <ElTableColumn label="类型" width="108"><template #default="{row}">{{row.kind}}<div>{{row.readingMode}}</div></template></ElTableColumn>
@@ -94,7 +97,14 @@ defineExpose({locate})
     <ElTableColumn v-if="!readonly" label="操作" width="80" fixed="right"><template #default="{$index}">
       <ElButton size="small" @click="open($index)">编辑</ElButton>
     </template></ElTableColumn>
-    <ElTableColumn v-if="history" label="跨版标识 / 本版点位" width="190"><template #default="{row}"><small>{{row.feature}}</small><small>{{row.id}}</small></template></ElTableColumn>
+    <ElTableColumn v-if="history" label="版本沿用情况" width="202">
+      <template #default="{row}">
+        <div class="states">
+          <ElButton v-for="tag in lineage(origins.get(row.previous),row)" :key="tag" size="small"
+            :type="tones[tag]" :class="{separate:tag==='独立建点'}" plain @click="emit('trace',row)">{{tag}}</ElButton>
+        </div>
+      </template>
+    </ElTableColumn>
   </ElTable>
   <StandardImport v-if="importing" :form="form" :base="base" @cancel="importing=false" @confirm="append"/>
   <ElDialog v-if="draft" :model-value="true" :before-close="close" width="500px" :title="index<0?'新增检验点':'编辑检验点'">
@@ -137,6 +147,9 @@ defineExpose({locate})
   </ElDialog>
 </template>
 <style scoped>
+.states{display:flex;flex-wrap:wrap;gap:4px}
+.states .el-button{margin:0}
+.separate{--el-button-text-color:#69409b;--el-button-bg-color:#f5f0fb;--el-button-border-color:#d7c1ef}
 .point-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 8px}
 .point-head small{margin-right:auto}
 small{display:block;overflow-wrap:anywhere;color:var(--el-text-color-secondary)}

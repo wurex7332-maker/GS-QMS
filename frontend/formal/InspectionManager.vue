@@ -3,7 +3,8 @@ import {computed,ref,shallowRef,onMounted,onUnmounted,nextTick,watch} from 'vue'
 import {ElButton,ElInput,ElSelect,ElOption,ElCheckbox,ElMessage,ElTag,ElForm,ElFormItem} from 'element-plus'
 import {Clock,CopyDocument,Plus,ArrowLeft} from '@element-plus/icons-vue'
 import {ElDialog,ElMessageBox,mayDiscard} from '../src/iqcDialog'
-import TemplateChanges from '../src/TemplateChanges.vue'
+import VersionChanges from './VersionChanges.vue'
+import PointHistory from './PointHistory.vue'
 import {inspectionApi,pointIssue} from '../../backend/src/inspectionContract'
 import {pendingAction} from './pending'
 import StandardPoints from './StandardPoints.vue'
@@ -22,6 +23,8 @@ const changes=computed(()=>differences(mode.value==='copy'?null:current.value,fo
 const dirty=computed(()=>form.value&&initial.value!==JSON.stringify(form.value)||!!note.value)
 const active=computed(()=>checks.value[0]?.issue===null?checks.value[0]:null)
 const record=computed(()=>snapshot.value?.record)
+const historicalChanges=computed(()=>differences(snapshot.value?.prior,record.value))
+const tracing=shallowRef()
 const timeline=shallowRef([]),filter=ref('')
 const versions=computed(()=>timeline.value.filter(r=>!filter.value||r.code===filter.value))
 const tracker=pendingAction({
@@ -257,9 +260,10 @@ function codeChanged(){
           </div>
           <p><b>{{record.code}} · {{record.name}} · {{version(record.version)}}</b>　{{record.copy?'复制自 '+record.copy.code+' '+version(record.copy.version):record.mode==='copy'?'复制模板 · 来源受限':record.mode==='sync'?'本批同步':'模板管理'}}　{{record.reason}}</p>
           <p v-if="record.confirmation">采用的核实依据 · {{snapshot.checks.find(c=>c.id===record.confirmation)?.note}}</p>
-          <TemplateChanges :items="differences(snapshot.prior,record)"/>
-          <StandardPoints :form="record" readonly history/>
-          <small>跨版标识用于追溯，统计可比性需另行核对。</small>
+          <VersionChanges :items="historicalChanges"/>
+          <StandardPoints :form="record" :base="snapshot.prior" readonly history @trace="p=>tracing=p"/>
+          <small>点击版本沿用情况可查该检验点的历次变更。跨版统计需另行核对可比性。</small>
+          <PointHistory v-if="tracing" :point="tracing" :record="record" :call="call" @close="tracing=null"/>
         </template>
         <template v-else-if="review">
           <div class="review">
@@ -268,7 +272,7 @@ function codeChanged(){
             <p v-if="access.confirmation">本次核实 · {{checks[0].by}}　{{checks[0].note}}</p>
             <span>{{form.reason}}</span>
           </div>
-          <TemplateChanges :items="changes"/>
+          <VersionChanges :items="changes"/>
           <ElCheckbox v-model="checked">已核对料号、依据版本和检验标准</ElCheckbox>
         </template>
         <template v-else-if="current||editable">
@@ -297,7 +301,7 @@ function codeChanged(){
           </div>
           <StandardPoints ref="table" :form="form" :base="mode==='copy'?null:current" :readonly="!editable"/>
           <template v-if="editable">
-            <TemplateChanges :items="changes"/>
+            <VersionChanges :items="changes"/>
             <ElInput v-model.trim="form.reason" maxlength="500" aria-label="变更说明" placeholder="变更说明（选填）"/>
           </template>
         </template>
