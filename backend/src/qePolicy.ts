@@ -60,7 +60,16 @@ export async function projectPolicy(db:Client,person:string,account:string){
   const create=(g:Source)=>g.profile==='qe'?allows(g,{id:'',lead:person,assist:[]},'add'):
     potential.some(lead=>allows(g,{id:'',lead,assist:[]},'add'))
   const names=(ids:string[])=>ids.flatMap(id=>directory.get(id)??[])
-  return {allows,candidates,create,names,eligible,qualified:[...qualified.keys()]}
+  // A project relationship, issue operation and visible fields must all come
+  // from this one effective grant. Other departments have no QE-02 duty edge.
+  function issues(g:Source,p:Subject,action:'view'|'add'|'edit'|'manage'){
+    if(!allows(g,p,'view'))return false
+    const ops=g.features.find(f=>f.area==='issues')?.ops
+    if(!ops?.includes('view'))return false
+    if(action==='manage')return allows(g,p,'edit')
+    return action==='view'||(g.profile==='qe'&&ops.includes(action)&&applicable(g,'issues',action))
+  }
+  return {allows,issues,candidates,create,names,eligible,qualified:[...qualified.keys()]}
 }
 
 export async function qeScopeNames(db:Client){

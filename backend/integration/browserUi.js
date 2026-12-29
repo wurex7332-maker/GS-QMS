@@ -143,7 +143,7 @@ export function browserUi(mount,sessionGate){
   let release
   function protectEditors(){
     if(!navigator.locks)return
-    const editing=document.querySelector('.auth-head,.inspection,.el-overlay:not([style*="display: none"]) [role="dialog"]')
+    const editing=document.querySelector('.auth-head,.inspection,[data-qe-editing],.el-overlay:not([style*="display: none"]) [role="dialog"]')
     const waiting=receipts().length&&document.querySelector('.desk-bar,[data-qms-exit]')
     if(!editing&&!waiting){release?.();release=undefined;return}
     if(!release){
@@ -350,7 +350,7 @@ export function browserUi(mount,sessionGate){
     }
   }
   if(channel)channel.onmessage=()=>reset()
-  new MutationObserver(protectEditors).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['style']})
+  new MutationObserver(protectEditors).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['style','data-qe-editing']})
   protectEditors()
   new MutationObserver(sync).observe(document,{childList:true,subtree:true})
   window.addEventListener('hashchange',()=>reset())

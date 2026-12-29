@@ -32,6 +32,7 @@ export const qeApi={
   qeCreate:post(z.strictObject({key,project:draft}),done),
   qeUpdate:post(request.extend({project:draft}),done),
   qeAdvance:post(request,done),
+  qeAdvanceOpen:post(request.extend({confirmedOpen:z.int().positive()}),done),
   qeReceipt:post(z.strictObject({key,cancel:z.boolean()}),z.union([done,z.strictObject({state:z.enum(['void','unknown'])})]))
 }
 export type QeAction=keyof typeof qeApi

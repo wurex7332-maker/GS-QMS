@@ -13,6 +13,7 @@ import 'element-plus/theme-chalk/el-alert.css'
 import {nextTrial} from './qePlan.js'
 import {pendingAction} from './pending'
 
+const openCount=ref(0)
 const props=defineProps(['actor','info','call','drafts','rechecking'])
 let active=true
 const emit=defineEmits(['refresh','closed','recheck'])
@@ -104,9 +105,16 @@ async function open(row,action){
   }
   opened.value=true;busy.value=true
   try{
-    if(action==='history')await loadHistory()
+    if(action==='advance'){
+      openCount.value=null
+      const {items}=await props.call('issueProjects')
+      const authorized=items.find(r=>r.id===source.id&&r.manage)
+      if(!authorized)throw Error('项目权限已变化，请返回后重新核对。')
+      openCount.value=authorized.open
+    }
+    else if(action==='history')await loadHistory()
     else if(form.value&&!readOnly.value)await loadChoices()
-  }catch(e){message.value=e.message}
+  }catch(e){message.value=e.message;if(action==='advance')optionsFailed.value=true}
   finally{busy.value=false}
 }
 async function loadChoices(){
@@ -216,7 +224,7 @@ function success(result){
 }
 const checking=ref(false)
 const reasons=ref({})
-const operation=entry=>({qeCreate:'建立项目',qeUpdate:'项目设置',qeAdvance:'阶段推进'})[entry.operation]
+const operation=entry=>({qeCreate:'建立项目',qeUpdate:'项目设置',qeAdvance:'阶段推进',qeAdvanceOpen:'阶段推进'})[entry.operation]
 const retryText='暂时无法确认是否保存成功，请重新查询。'
 // A lost response never triggers another write of the project. If the first
 // lookup finds no result, fence the old key before enabling a manual save.
@@ -288,10 +296,11 @@ async function submit(action,payload){
 }
 function save(){
   if(props.rechecking||readOnly.value||busy.value||pending.value||optionsFailed.value||!opened.value)return
-  const action=mode.value==='advance'?'qeAdvance':p.value?'qeUpdate':'qeCreate'
+  const action=mode.value==='advance'?(openCount.value?'qeAdvanceOpen':'qeAdvance'):p.value?'qeUpdate':'qeCreate'
   const {id,version,membersVersion,stageVersion}=p.value??{}
   const cmd=id?{id,version,membersVersion,stageVersion}:{}
-  if(action!=='qeAdvance'){
+  if(action==='qeAdvanceOpen')cmd.confirmedOpen=openCount.value
+  if(mode.value!=='advance'){
     cmd.project=prepare()
     if(!cmd.project)return
   }
@@ -346,6 +355,7 @@ async function loadHistory(){
           <ElIcon :size="22"><Right/></ElIcon>
           <div><small>下一阶段</small><strong>{{nextPhase.name}}{{/^TR\d*$/i.test(nextPhase.name)?' · 试产':''}}</strong><small>目标完成　{{nextPhase.target||'未填写'}}</small></div>
         </div>
+        <ElAlert v-if="openCount" type="warning" show-icon :closable="false" :title="'还有 '+openCount+' 个未结问题，进入下一阶段后可继续跟进。'"/>
         <p>确认后，系统将以服务器当天日期记录 {{p.phases[p.current].name}} 的实际结束日期，原目标日期保留。</p>
         <ElAlert type="warning" show-icon :closable="false" :title="'进入 '+nextPhase.name+' 后，项目不能回退到 '+p.phases[p.current].name+'。'"/>
       </div>

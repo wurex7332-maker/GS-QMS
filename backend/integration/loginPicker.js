@@ -147,7 +147,7 @@ export function mount({target,token,choices,editorLock,gate},pick,forget){
     const exit=location.href===target&&(document.querySelector('button[data-qms-exit]')||
       [...document.querySelectorAll('.desk-bar button,.auth-head button,.join-top button')]
         .find(b=>b.textContent.trim()==='退出登录'))
-    trackAdmin(!!document.querySelector('.auth-head,.inspection,.el-overlay:not([style*="display: none"]) [role="dialog"]'))
+    trackAdmin(!!document.querySelector('.auth-head,.inspection,[data-qe-editing],.el-overlay:not([style*="display: none"]) [role="dialog"]'))
     if(control?.isConnected&&control.nextElementSibling===exit){
       if(pendingChoice&&exit.disabled)pendingChoice.sent=true
       if(pendingChoice?.sent&&!exit.disabled)discard()
@@ -371,7 +371,7 @@ export function mount({target,token,choices,editorLock,gate},pick,forget){
     }}
   }
   const observer=new MutationObserver(sync)
-  observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['autocomplete','disabled']})
+  observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['autocomplete','disabled','data-qe-editing']})
   window.addEventListener('hashchange',sync)
   window.addEventListener('pageshow',sync)
   sync()
