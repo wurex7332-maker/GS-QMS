@@ -33,8 +33,24 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - run: npm --prefix ../backend run test:p0
-  integration:
-    name: P1
+  frontend_p1:
+    name: P1 frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+      - run: npm run build
+      - run: npm run test:p1
+        env:
+          QE_BROWSER: chrome
+  backend_p1:
+    name: P1 backend
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -51,6 +67,21 @@ jobs:
       - run: npm --prefix ../backend run test:p1
         env:
           QE_BROWSER: chrome
-      - run: npm run test:p1
+  integration:
+    name: P1
+    needs: [frontend_p1, backend_p1]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require both P1 suites to succeed
+        working-directory: .
+        shell: bash
         env:
-          QE_BROWSER: chrome
+          FRONTEND_RESULT: ${{ needs.frontend_p1.result }}
+          BACKEND_RESULT: ${{ needs.backend_p1.result }}
+        run: |
+          printf 'frontend=%s backend=%s\n' "$FRONTEND_RESULT" "$BACKEND_RESULT"
+          if [[ "$FRONTEND_RESULT" != success || "$BACKEND_RESULT" != success ]]; then
+            exit 1
+          fi
