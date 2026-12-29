@@ -4,10 +4,9 @@ import {buildApp} from '../dist/main.js'
 import {browserPasses,checkTestTarget} from './browserPasses.js'
 import {mount} from './loginPicker.js'
 import {deviceAuthority} from './devices.js'
-import {browserUi} from './browserUi.js'
+import {browserUi,sessionGate} from './browserUi.js'
 
-const cookieName='__Host-qms-accept='
-function cookie(req){
+function cookie(req,cookieName){
   const found=req.headers.cookie?.split(/;\s*/).filter(x=>x.startsWith(cookieName))
   return found?.length===1?found[0].slice(cookieName.length):''
 }
@@ -24,13 +23,27 @@ export async function startBrowserAcceptance(env,options){
   const matches=req=>req.protocol==='https'&&req.ip==='127.0.0.1'&&req.headers.host===host
   const trusted=req=>matches(req)&&req.headers.origin===origin&&req.headers['x-qms-client']==='web'&&
     req.headers['sec-fetch-site']==='same-origin'&&req.headers['content-type']==='application/json'
-  const client='('+browserUi.toString()+')('+mount.toString()+')'
+  const client='('+browserUi.toString()+')('+mount.toString()+','+sessionGate.toString()+')'
+  // Cookies are shared across ports. Translate only this instance's session
+  // at the local harness boundary, including sign-out and directory requests.
+  const cookieName='__Host-qms-accept-'+port+'='
+  const local='__Host-qms-local-'+port+'='
+  const product='__Host-qms='
+  app.addHook('onRequest',async req=>{
+    const value=cookie(req,local)
+    req.headers.cookie=[value&&product+value,cookieName+cookie(req,cookieName)].filter(Boolean).join('; ')
+  })
   const denied=reply=>reply.code(403).send({error:'本机验收未启用'})
   const setCookie=(reply,value,age)=>reply.header('set-cookie',cookieName+value+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+age)
 
   // Serve verified assets unchanged to the normal readiness probe. Only
   // a top-level document in the isolated harness receives the extra script.
   app.addHook('onSend',async (req,reply,payload)=>{
+    const header=reply.getHeader('set-cookie')
+    if(typeof header==='string'&&header.startsWith(product)){
+      reply.removeHeader('set-cookie')
+      reply.header('set-cookie',local+header.slice(product.length))
+    }
     // Only renew a completed, successful QMS login. Never rewrite its result.
     if(renewal.has(req)&&reply.statusCode===200){
       try{devices.touch(renewal.get(req))}
@@ -83,7 +96,7 @@ export async function startBrowserAcceptance(env,options){
     const reject=(message='验收凭证已失效，请重新选择角色或手动登录')=>reply.code(403).send({code:'FORBIDDEN',requestId:req.id,message})
     if(!trusted(req))return reject()
     let secret
-    try{secret=passes.redeem(cookie(req),req.body,id=>renewal.set(req,id))}catch{return reject('本机凭据暂不可用，请检查验收存储或手动登录')}
+    try{secret=passes.redeem(cookie(req,cookieName),req.body,id=>renewal.set(req,id))}catch{return reject('本机凭据暂不可用，请检查验收存储或手动登录')}
     if(!secret)return reject()
     req.body.password=secret
   })
