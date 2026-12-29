@@ -6,7 +6,7 @@ import {grants} from './access.ts'
 import {deny} from './authRoutes.ts'
 import {lockRequest} from './operations.ts'
 import {inspectionApi as api,changed,pointIssue,needsMatch,
-  type Standard,type Revision,type InspectionAction} from './inspectionContract.ts'
+  type Standard,type Revision,type InspectionAction,type SubmittedPoint} from './inspectionContract.ts'
 
 import {normalize,authority,materialIndex} from './inspectionScope.ts'
 
@@ -53,28 +53,32 @@ async function read(db:Client,active:Active,code:string,version?:number){
 // A workbook without a source-code header can still reveal its original material
 // in the sheet name. Follow the immutable copy links, including indirect copies
 // and later revisions that no longer carry a direct copy field.
-async function importGrants(db:Client,active:Active,material:string){
+export async function importGrants(db:Client,active:Active,code:string){
   const ancestors=await db.query(`
     with recursive lineage(material) as (
-      select $1::uuid
+      select id from iqc_material where code_key=$1
       union
       select source.material from lineage l
         join iqc_revision first_version on first_version.material=l.material and first_version.version=1
         join iqc_revision source on source.id=first_version.copied_from
     )
-    select m.code from lineage l join iqc_material m on m.id=l.material`,[material])
+    select m.code from lineage l join iqc_material m on m.id=l.material`,[normalize(code)])
   const codes=ancestors.rows.map(r=>r.code)
-  return active.filter(grant=>authority([grant],undefined,codes).read)
+  // New material drafts can precede their first template.
+  return active.filter(grant=>authority([grant],code,codes).read)
+}
+
+export function visiblePoint<T extends SubmittedPoint>(trace:Active,p:T):T{
+  if(!p.imported||trace.length&&(!p.imported.sourceCode||authority(trace,p.imported.sourceCode).read))return p
+  const result={...p}
+  delete result.imported
+  return result
 }
 
 function visible(active:Active,row:Revision|null,trace:Active){
   if(!row)return null
   const copy=row.copy&&authority(active,row.code,[row.copy.code]).read?row.copy:null
-  const points=row.points.map(p=>{
-    if(!p.imported||trace.length&&(!p.imported.sourceCode||authority(trace,p.imported.sourceCode).read))return p
-    const {imported:_,...rest}=p
-    return rest
-  })
+  const points=row.points.map(p=>visiblePoint(trace,p))
   return {...row,copy,points}
 }
 
@@ -121,7 +125,7 @@ async function execute(db:Client,active:Active,actor:Session,kind:InspectionActi
   if(kind==='templateRead'||kind==='templateReadV2'){
     const {code,version,copyFrom}=api.templateRead.input.parse(input)
     const data=await read(db,active,code,version)
-    const trace=data.record?await importGrants(db,active,data.record.material):[]
+    const trace=data.record?await importGrants(db,active,data.record.code):[]
     const {canCopy,write,lead,raise}=authority(active,code,copyFrom?[copyFrom]:[])
     return {...data,...(kind==='templateReadV2'?{raise}:{}),canCopy,write,lead,record:visible(active,data.record,trace),prior:visible(active,data.prior,trace)}
   }

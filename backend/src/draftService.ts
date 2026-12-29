@@ -13,6 +13,7 @@ import {png,storage,verified} from './attachments.ts'
 import {handlePaper,policyFor} from './paperService.ts'
 import type {Sheet} from './paperContract.ts'
 import type {Revision} from './inspectionContract.ts'
+import {importGrants,visiblePoint} from './inspection.ts'
 import {normalize} from './inspectionScope.ts'
 import {draftApi as api,draftForm,reportProgress,planUpgrade,applyUpgrade,emptyDraft,
   type Draft,type DraftAction,type SaveDraft} from './draftContract.ts'
@@ -36,7 +37,26 @@ async function revision(db:Client,p:Sheet,id:string|null){
   if(!r)deny(422)
   return {...r.body,id:r.id,version:r.version} as Revision
 }
-async function validate(db:Client,b:Batch,cmd:SaveDraft){
+// The same row may lose its template reference when detached or retained.
+// Restore provenance only from the locked draft or the linked template,
+// never from a client replacement for an existing row.
+function restoreImports(points:Draft['points'],stored:Draft|null,base:Revision|null,trace:Roles){
+  const saved=new Map(stored?.points.map(p=>[p.row,p]))
+  const standard=new Map(base?.points.map(p=>[p.id,p]))
+  for(const p of points){
+    const prior=saved.get(p.row)
+    const linked=standard.get(p.previous??'')
+    const origin=standard.get(prior?.previous??p.row)
+    if(p.previous&&prior&&prior.previous!==p.previous)deny(422)
+    if(linked&&origin&&linked.id!==origin.id)deny(422)
+    if(!prior&&!origin&&!linked)continue // a new, batch-only workbook row
+    const imported=prior?.imported??origin?.imported??linked?.imported
+    if(p.imported&&!isDeepStrictEqual(p.imported,visiblePoint(trace,{...p,imported}).imported))deny(422)
+    if(imported)p.imported=imported
+  }
+}
+
+async function validate(db:Client,b:Batch,cmd:SaveDraft,active:Roles){
   const body=cmd.body
   const from=b.draft?b.draft.template:b.body.template
   const current=await revision(db,b.body,body.template)
@@ -51,8 +71,10 @@ async function validate(db:Client,b:Batch,cmd:SaveDraft){
       if([point.low,point.high].some(v=>v&&!num.test(v)))deny(422)
     }
   }
+  const trace=await importGrants(db,active,b.body.code)
   if(body.template===from){
     if(cmd.upgrade)deny(409)
+    restoreImports(body.points,b.draft,current,trace)
     return null
   }
   if(!current||!cmd.upgrade||cmd.upgrade.from!==from)deny(409)
@@ -68,15 +90,18 @@ async function validate(db:Client,b:Batch,cmd:SaveDraft){
     if(p.retained||refs.has(p.previous)||!original?.points.some(v=>v.id===p.previous))deny(422)
     refs.add(p.previous)
   }
+  restoreImports(input.data.points,b.draft,original,trace)
   const plan=planUpgrade(original,input.data,current)
   const answers=cmd.upgrade.choices
   const required=plan.conflicts.map(c=>c.key)
   if(plan.basisConflict)required.push('basis')
   if(!isDeepStrictEqual(Object.keys(answers).sort(),required.sort()))deny(422)
   const expected=applyUpgrade(plan,answers)
-  if(!isDeepStrictEqual(expected.points,body.points)||body.decision!==''||
+  // Replay with full server records, compare exactly the view available to this actor.
+  if(!isDeepStrictEqual(expected.points.map(p=>visiblePoint(trace,p)),body.points)||body.decision!==''||
     body.basis!==expected.basis||body.revision!==expected.revision||body.drawing!==expected.drawing)deny(422)
-  return {...cmd.upgrade,to:current.id,fromVersion:original?.version??0,toVersion:current.version,previous:plan.changes.map(c=>({feature:c.key,
+  body.points=expected.points
+  return {...cmd.upgrade,before:{...cmd.upgrade.before,points:input.data.points},to:current.id,fromVersion:original?.version??0,toVersion:current.version,previous:plan.changes.map(c=>({feature:c.key,
     from:c.base.id,to:c.latest?.id??null})),added:current.points.filter(p=>!original?.points.some(o=>o.feature===p.feature)).map(p=>p.feature)}
 }
 
@@ -171,7 +196,11 @@ export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input
       const history=(await db.query(`select version,action,author as by,previous_name as "from",handler_name as "to",
         recorded_at,reason,upgrade is not null as upgrade from iqc_draft_event where batch=$1 order by version`,[batch.id])).rows
       const body=batch.draft?draftForm.parse(batch.draft):null
-      if(body)await images(db,root,batch.id,batch.version,body,null)
+      if(body){
+        const trace=await importGrants(db,active,batch.body.code)
+        body.points=body.points.map(p=>visiblePoint(trace,p))
+        await images(db,root,batch.id,batch.version,body,null)
+      }
       return {version:batch.version,body,history:history.map(({recorded_at,...event})=>({...event,time:recorded_at.toISOString()}))}
     }
     const cmd=api[kind].input.parse(input)
@@ -218,7 +247,7 @@ export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input
     let next=actor.person,name=actor.name,reason='',upgrade=null
     if('body' in cmd){
       if(b.handler!==actor.person)deny(403)
-      upgrade=await validate(db,b,cmd)
+      upgrade=await validate(db,b,cmd,active)
       await images(db,root,id,b.version+1,cmd.body,created)
     }else if('to' in cmd){
       const transfer=api.draftTransfer.input.parse(cmd)

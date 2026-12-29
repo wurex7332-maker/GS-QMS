@@ -167,6 +167,116 @@ test('IN-03 first save rollback, image ownership, template revision, two competi
  assert.equal((await query('select count(*) from iqc_draft_event')).rows[0].count,'3')
 })
 
+// Direct copy A → B, then indirect copy B → C. A second role that can
+// read A alone must not complete a lineage for the role that reads B/C.
+async function copiedDrafts(t){
+ const env=await setup(t)
+ const {accounts:[a,b],call,configure,create,key,object}=env
+ const source=create()
+ const origin=(sourceCode,line)=>({sourceCode,line,sheet:'IN-100-受控'+line,digest:String(line).repeat(64)})
+ source.points[0].imported=origin(source.code,1)
+ source.points.push({...source.points[0],no:'02',name:'槽宽',imported:origin('',2)})
+ await call(a,'templatePublish',source)
+ const copy=async(code,from)=>call(a,'templatePublish',{...source,key:key(),mode:'copy',code,copy:{code:from,version:1}})
+ await copy('IN-200',source.code)
+ await copy('IN-300','IN-200')
+ for(const code of [source.code,'IN-200','IN-300']){
+  await object({progress:'模拟限定'},{keys:['item:'+code],names:{['item:'+code]:code}})
+ }
+ const restrict=async user=>{
+  const prior=(await env.post('roleOptionsV4',{},env.admin)).roles.find(r=>r.id===user.role.id)
+  await configure({...prior,defaults:['item:IN-200','item:IN-300']})
+  await configure({...user.role,id:randomUUID(),version:0,name:'独立来源查看'+user.name,
+   defaults:['item:IN-100'],features:[{area:'templates',ops:['view']}]})
+ }
+ const template=async(u,code,version)=>(await call(u,'templateReadV2',{code,version})).record
+ const clean=result=>assert.doesNotMatch(JSON.stringify(result),/imported|IN-100|受控|([123])\1{63}/)
+ return {...env,a,b,source,origin,restrict,template,clean}
+}
+
+test('IN-03 R02 direct and indirect draft origins follow current rights after narrowing and handoff',async t=>{
+ const {a,b,call,key,template,start,restrict,clean,source,query}=await copiedDrafts(t)
+ const {emptyDraft}=await import('../dist/draftContract.js')
+ const save=async code=>{
+  const startId=await start(a,'ORIGIN-'+code,'模拟甲',code)
+  const body=emptyDraft(await template(a,code))
+  body.points[0].values[0]='0.0100'
+  // Simulate removing an already measured item while preserving the reading.
+  Object.assign(body.points[1],{previous:null,retained:true,match:'new',remark:'复核'})
+  const {id}=await call(a,'draftSave',{startId,key:key(),expected:0,body})
+  return {startId,id}
+ }
+ const direct=await save('IN-200'),indirect=await save('IN-300')
+ await restrict(a)
+ clean(await call(a,'draftRead',{id:direct.id}))
+ await restrict(b)
+ await call(b,'draftTake',{id:indirect.id,key:key(),expected:1})
+ const result=await call(b,'draftRead',{id:indirect.id})
+ clean(result)
+ assert.equal(result.body.points[1].retained,true)
+ assert.equal(result.body.points[0].values[0],'0.0100')
+ const submit=(body,status)=>call(b,'draftSave',{startId:indirect.startId,key:key(),expected:2,body},status)
+ for(const i of [0,1]){
+  const forged=structuredClone(result.body)
+  forged.points[i].imported={...source.points[i].imported,sheet:'伪造来源'}
+  await submit(forged,422)
+ }
+ result.body.note='仅续填'
+ await submit(result.body)
+ clean(await call(b,'draftRead',{id:indirect.id}))
+ const records=await query("select body from iqc_draft_event where batch=$1 and action='save' order by version",[indirect.id])
+ assert.equal(records.rowCount,2)
+ for(const {body} of records.rows)assert.deepEqual(body.points.map(p=>p.imported),source.points.map(p=>p.imported))
+})
+
+test('IN-03 R02 projected upgrade validates every field and restores authoritative workbook origins',async t=>{
+ const {a,b,call,key,template,start,restrict,clean,source,origin,query}=await copiedDrafts(t)
+ const {emptyDraft,planUpgrade,applyUpgrade}=await import('../dist/draftContract.js')
+ const code='IN-300'
+ const first=await template(a,code)
+ await restrict(b)
+ const old=await template(b,code)
+ clean(old.points)
+ const startId=await start(b,'UPGRADE-ORIGIN','模拟乙',code)
+ const body=emptyDraft(old)
+ body.points[0].values[0]='0.0100'
+ body.points[1].values[0]='0.0200'
+ const {id}=await call(b,'draftSave',{startId,key:key(),expected:0,body})
+ const changed={...source.points[0],high:'0.03',match:'keep',previous:first.points[0].id}
+ const extra={...source.points[0],name:'新增点',no:'03',imported:origin('',3)}
+ await call(a,'templatePublish',{...source,key:key(),code,mode:'edit',version:1,revision:'B',points:[changed,extra]})
+ const current=await template(b,code)
+ clean(current.points)
+ clean((await template(b,code,1)).points)
+ const draft=(await call(b,'draftRead',{id})).body
+ const {basis,drawing,revision,points}=draft
+ const upgraded=applyUpgrade(planUpgrade(old,draft,current),{})
+ const upgrade={from:first.id,before:{basis,drawing,revision,points},choices:{}}
+ const save=(body,change,status)=>call(b,'draftSave',{startId,expected:1,key:key(),body,upgrade:change},status)
+ const tampered=structuredClone(upgraded)
+ tampered.points[1].high='999'
+ await save(tampered,upgrade,422)
+ const injected=structuredClone(upgraded)
+ injected.points[1].imported=origin('IN-300',3)
+ await save(injected,upgrade,422)
+ const falseHistory=structuredClone(upgrade)
+ falseHistory.before.points[1].imported=origin('IN-300',2)
+ await save(upgraded,falseHistory,422)
+ await save(upgraded,upgrade)
+ const result=await call(b,'draftRead',{id})
+ clean(result)
+ assert.equal(result.body.points[0].values[0],'0.0100')
+ assert.equal(result.body.points[1].values[0],'')
+ assert.ok(result.body.points[2].retained)
+ assert.equal(result.body.points[2].values[0],'0.0200')
+ const stored=(await query("select body,upgrade from iqc_draft_event where batch=$1 and version=2",[id])).rows[0]
+ assert.deepEqual(stored.upgrade.before.points.map(p=>p.imported),source.points.map(p=>p.imported))
+ await call(a,'draftTake',{id,expected:2,key:key()})
+ const full=(await call(a,'draftRead',{id})).body
+ assert.deepEqual(full.points.map(p=>p.imported),[changed.imported,extra.imported,source.points[1].imported])
+ assert.deepEqual(stored.body,full)
+})
+
 test('IN-03 real HTTPS: partial draft, lost receipt, two inspectors, old page and leader',async t=>{
  const x=await setup(t)
  const {accounts:[a,b,c,d],post,create}=x
