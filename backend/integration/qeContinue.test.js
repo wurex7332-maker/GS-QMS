@@ -93,4 +93,17 @@ test('QE-02 delayed receipts, offline permissions and editor isolation across pr
   assert.equal(updated.events.at(-1).phase,'TR')
   assert.equal(updated.events.at(-1).entry.description,'乙项目保留输入')
   assert.equal((await post('issueRead',{id:x.id},session)).events.length,0)
+  await click('‹ 返回工作台')
+  await click('未结案')
+  await btn(p.locator('.qe-lane-body section').filter({hasText:'乙项目'}),'进入台账 ›').click()
+  await expect(p.locator('.qledger')).toContainText('乙项目保留输入')
+  await click('‹ 返回工作台')
+  await expect(p.locator('.qwork h2').first()).toHaveText('未结案')
+  // Revoke X on another connection before the old project card is used.
+  await save({...role,version:2,features:[role.features[0],{area:'issues',ops:['view','add','edit']}],
+    members:role.members.map(m=>m.person===user?{...m,limit:['project:'+y.id]}:m)})
+  await btn(p.locator('.qe-lane-body section').filter({hasText:'甲项目'}),'进入台账 ›').click()
+  await expect(p.locator('.error').filter({hasText:'原项目已不在可查看范围'})).toBeVisible()
+  await expect(p.locator('.qledger')).toHaveCount(0)
+  await expect(p.locator('.qcards')).toContainText('乙项目')
 })

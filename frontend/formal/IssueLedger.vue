@@ -121,15 +121,32 @@ async function abandon(){
 function guard(e){if(dirty()||busy.value||processing.value)e.preventDefault()}
 let generation=0,alive=true,pictureSerial=0
 const request=computed(()=>pendingAction(storage,prefix+state.project))
+async function loadImage(file){
+  const id=state.project
+  const result=await props.call('issueImage',{id,file})
+  if(!alive||id!==state.project||unavailable.value||!project.value)throw Error('无法查看图片')
+  return result.data
+}
+async function thumbnail(data){
+  const image=new Image()
+  image.src=data
+  await image.decode()
+  const canvas=document.createElement('canvas')
+  const scale=Math.min(1,130/Math.max(image.width,image.height))
+  canvas.width=Math.max(1,Math.round(image.width*scale))
+  canvas.height=Math.max(1,Math.round(image.height*scale))
+  canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height)
+  return canvas.toDataURL('image/png')
+}
 async function preview(files){
-  const n=++pictureSerial,id=state.project
+  const n=++pictureSerial
   const pending=[...new Set(files)].filter(k=>!k.startsWith('data:')&&!pictures.value[k])
   async function worker(){
     while(n===pictureSerial&&pending.length){
       const file=pending.shift()
       try{
-        const result=await props.call('issueImage',{id,file})
-        if(n===pictureSerial)pictures.value={...pictures.value,[file]:result.data}
+        const small=await thumbnail(await loadImage(file))
+        if(n===pictureSerial)pictures.value={...pictures.value,[file]:small}
       }catch(e){
         if(n!==pictureSerial)return
         pictures.value={...pictures.value,[file]:null}
@@ -176,7 +193,14 @@ async function read(target='',quiet=false){
     void preview(pictureFiles(result))
     const {left,top}=q
     await nextTick()
-    if(target||locate)scrollToRow(true)
+    if(q.resume&&project.value?.add){
+      const category=q.resume
+      delete q.resume
+      if(book.value.categories.includes(category)){
+        busy.value=false
+        start('create',null,null,category)
+      }else error.value='原类别已调整，请重新选择。'
+    }else if(target||locate)scrollToRow(true)
     else if(!quiet){grid.value?.setScrollTop(top);grid.value?.setScrollLeft(left)}
   }catch(e){
     if(n!==generation||!alive)return
@@ -201,7 +225,7 @@ async function check(){
   unavailable.value=false
   if(adding.value)void suggest()
 }
-function suspend(){unavailable.value=true;matches.value=[];error.value='暂时无法核对权限，请重新核对后继续。'}
+function suspend(){pictures.value={};pictureSerial++;unavailable.value=true;matches.value=[];error.value='暂时无法核对权限，请重新核对后继续。'}
 defineExpose({editing,canLeave,check,suspend})
 async function enter(id){
   if(busy.value||!await canLeave())return
@@ -262,8 +286,8 @@ async function saved(result,destination){
   const message={progress:'已记录进展',repeat:'已登记再次发生',create:'已登记问题',edit:'已保存本行',draft:'已保存草稿',discard:'已删除草稿',settings:'已应用栏位设置'}
   ElMessage.closeAll('success')
   ElMessage.success({message:message[result.action]+(result.number?' '+result.number+(result.ordinal?'.'+result.ordinal:''):''),duration:1600})
+  if(nextCategory)snapshot.value.resume=nextCategory
   await read(destination||(result.number?result.id:''))
-  if(nextCategory&&book.value&&project.value?.add&&!unavailable.value)start('create',null,null,nextCategory)
   emit('reload')
 }
 async function submit(change,destination){
@@ -472,7 +496,7 @@ onUnmounted(()=>{
           </template>
           <template #default="{row}">
             <template v-if="row.writing">
-              <Pictures v-if="c.name==='description'" :entry="entry" :cache="pictures" write :label="repeat?'本次发生情况':'问题点说明'" @processing="processing=$event"/>
+              <Pictures :load-image="loadImage" v-if="c.name==='description'" :entry="entry" :cache="pictures" write :label="repeat?'本次发生情况':'问题点说明'" @processing="processing=$event"/>
               <ElSelect v-else-if="c.name==='grade'" v-model="entry.grade" size="small" aria-label="严重等级">
                 <ElOption v-for="v in ['A','B','C']" :key="v" :value="v"/></ElSelect>
               <span v-else-if="c.name==='phase'">{{adding||repeat?book.phase:focus?.phase}}</span>
@@ -489,7 +513,7 @@ onUnmounted(()=>{
               <ElInput v-else v-model="entry.values[c.name]" size="small" maxlength="1000" :aria-label="c.label"/>
             </template>
             <div v-else-if="c.name==='description'" class="qi-text">
-              <Pictures :entry="row.entry" :cache="pictures" label="问题图片"/>
+              <Pictures :load-image="loadImage" :entry="row.entry" :cache="pictures" label="问题图片"/>
               <ElButton link size="small" :type="row.old?'default':'primary'" :disabled="editing"
                 @click="project?.edit&&!row.old?start('edit',row):select(row)">{{row.entry.description}}</ElButton>
             </div>
@@ -551,7 +575,7 @@ onUnmounted(()=>{
           <small v-if="progress">{{progress.author}}　{{timestamp(progress.at)}}</small></article>
       </div>
       <div class="qflex progress" v-if="project?.edit&&!focus.old" :inert="!!draft">
-        <Pictures write compact :entry="note" :cache="pictures" label="最新进展" :placeholder="draft?'请先保存或取消本次编辑，再记录进展':'填写最新进展，例如送样或复测情况。记录进展不占用发生编号。'" @processing="processing=$event"/>
+        <Pictures :load-image="loadImage" write compact :entry="note" :cache="pictures" label="最新进展" :placeholder="draft?'请先保存或取消本次编辑，再记录进展':'填写最新进展，例如送样或复测情况。记录进展不占用发生编号。'" @processing="processing=$event"/>
         <ElButton v-if="hasNote" size="small" :disabled="processing" @click="abandon">放弃进展</ElButton>
         <ElButton type="primary" plain :disabled="processing||!!draft" @click="saveNote">记录进展</ElButton>
       </div>
@@ -563,7 +587,7 @@ onUnmounted(()=>{
           <div>{{e.entry.description}}
             <small v-if="e.entry.models">{{e.entry.category}} · {{e.entry.grade}} 级　{{display(e,'models')}}　{{e.entry.part}} {{e.entry.code}}</small>
             <small v-for="[id,v] in Object.entries(e.entry.values??{})" :key="id">{{book.fields.find(f=>f.id===id)?.label}}　{{v}}</small>
-          </div><Pictures :entry="e.entry" :cache="pictures" label="履历图片"/>
+          </div><Pictures :load-image="loadImage" :entry="e.entry" :cache="pictures" label="履历图片"/>
         </div>
       </details>
     </section>

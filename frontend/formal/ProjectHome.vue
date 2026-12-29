@@ -17,7 +17,8 @@ const ledgers=computed(()=>props.data.issues??[])
 const issueInfo=row=>ledgers.value.find(r=>r.id===row.project.id)
 const metric=name=>name==='未结案'?'open':name==='A 级未结'?'high':null
 const total=name=>ledgers.value.reduce((sum,r)=>sum+r[metric(name)],0)
-const focus=ref(''),work=ref()
+const focus=ref(props.scroll.issueFocus??''),work=ref()
+watch(focus,value=>{props.scroll.issueFocus=value})
 function openStat(name,area){
   if(!metric(name))return emit('open',area)
   focus.value=focus.value===name?'':name

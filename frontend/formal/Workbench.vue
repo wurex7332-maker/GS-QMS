@@ -46,9 +46,7 @@ const ledgerPage=ref()
 const issueState=reactive({project:'',source:'home',books:{},locate:null})
 async function openIssues(id,issue,grade){
   if(view.value==='projects'||view.value==='home')issueState.source=view.value
-  if(id)issueState.project=id
-  issueState.locate=issue?{issue}:grade?{grade}:null
-  await load('issues')
+  await load('issues',false,0,undefined,{id,issue,grade})
 }
 async function recheckLedger(){
   await nextTick()
@@ -299,7 +297,7 @@ async function drill(id){
     }
   }finally{if(n===serial)loading.value=false}
 }
-async function load(next=view.value,open=false,keepPage=0,locate){
+async function load(next=view.value,open=false,keepPage=0,locate,requested){
   if(editor.value?.opened)return
   if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
   if((props.locked||props.pendingAccount&&view.value==='admin') && next!=='admin')return
@@ -346,6 +344,16 @@ async function load(next=view.value,open=false,keepPage=0,locate){
     if(['projects','home','issues'].includes(next)&&d.menu.includes('issues')){
       d.issues=(await props.call('issueProjects')).items
       if(n!==serial)return
+    }
+    if(requested?.id){
+      if(!d.issues?.some(r=>r.id===requested.id)){
+        const source=issueState.source
+        await load(source)
+        if(n+1===serial)problem.value='原项目已不在可查看范围，请重新选择项目。'
+        return
+      }
+      issueState.project=requested.id
+      issueState.locate=requested.issue?{issue:requested.issue}:null
     }
     if((next==='issues'||next==='projects'||next==='home'&&['qe','combined'].includes(homeFor(d.rights)))&&d.menu.includes('projects')){
       d.qe=await props.call('qeProjects')
