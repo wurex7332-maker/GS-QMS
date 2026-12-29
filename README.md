@@ -4,6 +4,8 @@
 
 ## 当前阶段
 
+**✅ 2026-12-29 · IN-03 初检草稿与交接已合入。** [PR #65](https://github.com/wurex7332-maker/GS-QMS/pull/65) 以终审提交 `9faa49d` 合入 [main@4c1536f](https://github.com/wurex7332-maker/GS-QMS/commit/4c1536f45c30eb5ed9717b29f647396c3089aa9b)，主工程回归通过。[49270 统一验收](https://127.0.0.1:49270/#/auth)保留业务签认版 `9b2fa8f`，未换包。两项来源信息处理修复在隔离环境验证，详见 [IN-03 签认、整改及回归](docs/testing/业务验收标准.md#in-03-初检草稿与交接验证)。
+
 **✅ 2026-12-29 · QE-01 项目与阶段整体验收通过。** [PR #57](https://github.com/wurex7332-maker/GS-QMS/pull/57) 已合入 [main@72bf7ed](https://github.com/wurex7332-maker/GS-QMS/commit/72bf7ed7f93d7ff4fd30124c84a963d5d941f26e)，文件树与 [49270 统一验收](#验收入口) 的 `eac5358` 一致。见 [S03-01 签认与回归](docs/testing/业务验收标准.md#qe-01-项目与阶段验证)。
 
 **✅ 第二阶段业务验收通过 · 2026-12-27**　产品负责人已签认主工程 [`main@e450811`](https://github.com/wurex7332-maker/GS-QMS/commit/e450811125213992e0729cd7b48502d9a5f9bb88) 的 AUTH-01～05 和 STAT-01。见[签认范围与验证证据](docs/testing/业务验收标准.md#第二阶段业务签认)、[可随仓库检出的验收材料](docs/testing/业务验收标准.md#第二阶段版本证据)及[统一验收入口](#验收入口)。
@@ -61,7 +63,7 @@ git log -1 --oneline
 1. 执行 `node tools/acceptance/build.mjs <业务工作区> <原型目录> <新标签>`。在 tmp 下从提交重新安装依赖、构建正式包和独立验收包。先用一次性库核对注册审批、岗位授权、工作台切号和模块回归。
 2. 从最新主线核对 PR、独立复核和两层 CI。经协调后执行 `node tools/acceptance/activate.mjs <验收目录> <新标签> --stage`。检查前一业务与辅助提交均保留，未合入的试点需先整合到已获准的组合版本。原型、迁移或服务依赖变化须单独验证。
 3. 确认无未保存操作，备份生效清单与数据，核对 PID 后执行 `node tools/acceptance/activate.mjs <验收目录> <新标签> --switch <原服务PID>`。保留旧包。启动失败先核对旧指针、端口和实际进程，禁止强停其他进程或重建库。
-4. 每次交付须从统一入口复测现有测试身份（本次含 QE 工程师 B，共 10 个）、刷新重开、持续授权、权限和业务数据摘要，核对生产产物隔离。授权异常先点「重试恢复」。在验收目录中执行 `node runtime.mjs list` 查询授权标识，`node runtime.mjs revoke <标识>` 撤销指定配置。清除浏览器数据或连续 90 天未使用后重新确认。
+4. 每次交付须从统一入口复测现有测试身份（含 QE 工程师 B 和 IQC 检验员 2，现共 11 个）、刷新重开、持续授权、权限和业务数据摘要，核对生产产物隔离。授权异常先点「重试恢复」。在验收目录中执行 `node runtime.mjs list` 查询授权标识，`node runtime.mjs revoke <标识>` 撤销指定配置。清除浏览器数据或连续 90 天未使用后重新确认。
 
 **已验收原型 · 5173**　下列 IQC、QE 和看板入口用于交互对照，使用模拟身份与本机数据，不能替代 49270 正式交付验收。
 
