@@ -249,6 +249,11 @@ test('IN-03 R02 projected upgrade validates every field and restores authoritati
  clean(current.points)
  clean((await template(b,code,1)).points)
  const draft=(await call(b,'draftRead',{id})).body
+ // The inspector can import a batch-only point and adopt a newer template
+ // immediately, without saving the local addition first.
+ const local={...draft.points[0],row:randomUUID(),previous:null,match:'new',no:'04',name:'本批加测',
+  values:['0.0120'],imported:{...origin(code,4),sheet:'本批检验'}}
+ draft.points.push(local)
  const {basis,drawing,revision,points}=draft
  const upgraded=applyUpgrade(planUpgrade(old,draft,current),{})
  const upgrade={from:first.id,before:{basis,drawing,revision,points},choices:{}}
@@ -262,18 +267,23 @@ test('IN-03 R02 projected upgrade validates every field and restores authoritati
  const falseHistory=structuredClone(upgrade)
  falseHistory.before.points[1].imported=origin('IN-300',2)
  await save(upgraded,falseHistory,422)
+ const edited=structuredClone(upgraded)
+ edited.points[2].imported.line=5
+ await save(edited,upgrade,422)
  await save(upgraded,upgrade)
  const result=await call(b,'draftRead',{id})
  clean(result)
  assert.equal(result.body.points[0].values[0],'0.0100')
  assert.equal(result.body.points[1].values[0],'')
- assert.ok(result.body.points[2].retained)
- assert.equal(result.body.points[2].values[0],'0.0200')
+ assert.equal(result.body.points[2].row,local.row)
+ assert.deepEqual(result.body.points[2].values,local.values)
+ assert.ok(result.body.points[3].retained)
+ assert.equal(result.body.points[3].values[0],'0.0200')
  const stored=(await query("select body,upgrade from iqc_draft_event where batch=$1 and version=2",[id])).rows[0]
- assert.deepEqual(stored.upgrade.before.points.map(p=>p.imported),source.points.map(p=>p.imported))
+ assert.deepEqual(stored.upgrade.before.points.map(p=>p.imported),[...source.points.map(p=>p.imported),local.imported])
  await call(a,'draftTake',{id,expected:2,key:key()})
  const full=(await call(a,'draftRead',{id})).body
- assert.deepEqual(full.points.map(p=>p.imported),[changed.imported,extra.imported,source.points[1].imported])
+ assert.deepEqual(full.points.map(p=>p.imported),[changed.imported,extra.imported,local.imported,source.points[1].imported])
  assert.deepEqual(stored.body,full)
 })
 

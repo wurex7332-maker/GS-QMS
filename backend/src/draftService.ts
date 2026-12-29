@@ -42,6 +42,7 @@ async function revision(db:Client,p:Sheet,id:string|null){
 // never from a client replacement for an existing row.
 function restoreImports(points:Draft['points'],stored:Draft|null,base:Revision|null,trace:Roles){
   const saved=new Map(stored?.points.map(p=>[p.row,p]))
+  const localImports=new Set<string>()
   const standard=new Map(base?.points.map(p=>[p.id,p]))
   for(const p of points){
     const prior=saved.get(p.row)
@@ -49,11 +50,15 @@ function restoreImports(points:Draft['points'],stored:Draft|null,base:Revision|n
     const origin=standard.get(prior?.previous??p.row)
     if(p.previous&&prior&&prior.previous!==p.previous)deny(422)
     if(linked&&origin&&linked.id!==origin.id)deny(422)
-    if(!prior&&!origin&&!linked)continue // a new, batch-only workbook row
+    if(!prior&&!origin&&!linked){
+      if(!p.previous&&p.imported)localImports.add(p.row)
+      continue
+    }
     const imported=prior?.imported??origin?.imported??linked?.imported
     if(p.imported&&!isDeepStrictEqual(p.imported,visiblePoint(trace,{...p,imported}).imported))deny(422)
     if(imported)p.imported=imported
   }
+  return localImports
 }
 
 async function validate(db:Client,b:Batch,cmd:SaveDraft,active:Roles){
@@ -90,15 +95,19 @@ async function validate(db:Client,b:Batch,cmd:SaveDraft,active:Roles){
     if(p.retained||refs.has(p.previous)||!original?.points.some(v=>v.id===p.previous))deny(422)
     refs.add(p.previous)
   }
-  restoreImports(input.data.points,b.draft,original,trace)
+  const localImports=restoreImports(input.data.points,b.draft,original,trace)
   const plan=planUpgrade(original,input.data,current)
   const answers=cmd.upgrade.choices
   const required=plan.conflicts.map(c=>c.key)
   if(plan.basisConflict)required.push('basis')
   if(!isDeepStrictEqual(Object.keys(answers).sort(),required.sort()))deny(422)
   const expected=applyUpgrade(plan,answers)
-  // Replay with full server records, compare exactly the view available to this actor.
-  if(!isDeepStrictEqual(expected.points.map(p=>visiblePoint(trace,p)),body.points)||body.decision!==''||
+  // A new batch-only row still has the inspector's own workbook fields.
+  // Compare it exactly as captured before adoption. Stored and template rows
+  // must match the server's projection for the current inspector.
+  const expectedView=expected.points.map(p=>
+    !p.previous&&localImports.has(p.row)?p:visiblePoint(trace,p))
+  if(!isDeepStrictEqual(expectedView,body.points)||body.decision!==''||
     body.basis!==expected.basis||body.revision!==expected.revision||body.drawing!==expected.drawing)deny(422)
   body.points=expected.points
   return {...cmd.upgrade,before:{...cmd.upgrade.before,points:input.data.points},to:current.id,fromVersion:original?.version??0,toVersion:current.version,previous:plan.changes.map(c=>({feature:c.key,
