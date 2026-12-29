@@ -7,7 +7,7 @@ import 'element-plus/theme-chalk/el-drawer.css'
 import 'element-plus/theme-chalk/el-overlay.css'
 import 'element-plus/theme-chalk/el-empty.css'
 import 'element-plus/theme-chalk/el-icon.css'
-import {newFilters,paperRows} from './paperRows'
+import {newFilters,paperRows,attachDrafts} from './paperRows'
 import PaperList from './PaperList.vue'
 import {homeFor,incomingRows} from './home.js'
 import PaperDialog from './PaperDialog.vue'
@@ -140,7 +140,7 @@ const emit=defineEmits(['logout','adminTab'])
 const adminPages=[{id:'accounts',title:'组织人员',icon:User},{id:'roles',title:'角色管理',icon:Key},{id:'history',title:'授权记录',icon:Clock}]
 async function navigate(id){
   if(paperView.value){
-    if(!paperPage.value||paperDialog.value?.busy)return
+    if(!paperPage.value||!await paperDialog.value?.canLeave())return
     paperView.value=null
     paperPage.value=false
     data.value=undefined
@@ -275,7 +275,7 @@ async function load(next=view.value,open=false,keepPage=0,locate){
     if(!(next==='admin'&&props.actor.duty)&&next!=='home'&&!d.menu.includes(next)) next='home'
     const roster=next==='home'&&props.actor.duty?await props.call('accounts'):undefined
     if(n!==serial)return
-    const rights=(open||(next!=='admin'&&d.menu.length))?await props.call('myAccessV3'):null
+    const rights=(open||(next!=='admin'&&d.menu.length))?await props.call('myAccessV4'):null
     if(n!==serial)return
     if(next==='home'&&d.menu.includes('templates')){
       d.templates=await props.call('templateAccess')
@@ -284,7 +284,9 @@ async function load(next=view.value,open=false,keepPage=0,locate){
     if(!d.templates?.read)templatesOpen.value=false
     const ledger=next==='ledger'&&['iqc','combined'].includes(homeFor(d.rights))
     if((next==='home'||ledger)&&d.rights.some(r=>r.area==='ledger'&&['iqc','leader'].includes(r.profile))){
-      d.paper=await props.call('paperQueue')
+      const queue=await props.call('paperQueue')
+      if(n!==serial)return
+      d.paper=attachDrafts(queue,(await props.call('draftDesk',{})).items)
       if(n!==serial)return
       if(firstQueue){
         firstQueue=false
@@ -294,7 +296,7 @@ async function load(next=view.value,open=false,keepPage=0,locate){
     }
     if(paperView.value){
       if(d.paper?.revision!==paperView.value.home.revision){
-        paperView.value=null;paperPage.value=false
+        if(!paperDialog.value?.protect()){paperView.value=null;paperPage.value=false}
         problem.value='纸单授权已变化，请按最新范围重新打开。已开始的检验计时保留。'
       }else paperView.value={...paperView.value,home:d.paper}
     }
@@ -319,7 +321,7 @@ async function load(next=view.value,open=false,keepPage=0,locate){
     if(next!=='admin'&&Number.isFinite(expires))timer=setTimeout(()=>expireView(result),Math.min(2147483647,Math.max(1000,expires-Date.now())))
   }catch(e){
     if(n===serial){
-      if(paperPage.value||[401,403].includes(e.status)){paperView.value=null;paperPage.value=false}
+      if((paperPage.value||[401,403].includes(e.status))&&(e.status===401||!paperDialog.value?.protect())){paperView.value=null;paperPage.value=false}
       problem.value=e.status?e.message:'工作台读取失败，请刷新工作台后重试。'
       if(view.value!=='admin')view.value='home'
     }

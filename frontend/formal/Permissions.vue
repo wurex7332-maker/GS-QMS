@@ -26,7 +26,7 @@ const groups=[
  ['来料检验',Document,[
   ['来料台账','ledger',['view','inspect','paperStart','paperResolve','calendar']],['检验模板','templates',['view','maintain','raise','resolve']],
   ['历史报告','reports',['view','inspect','measure','print','export','upload','download']],
-  ['班组管理'],['指定报告签核','reports',['sign']],['采购特别申请','purchase',['view','add']],['品质经理复核','purchase',['edit']]]],
+  ['初检交接','ledger',['takeDraft','transferDraft']],['指定报告签核','reports',['sign']],['采购特别申请','purchase',['view','add']],['品质经理复核','purchase',['edit']]]],
  ['品质看板',Grid,[['来料品质看板','iqcBoard',['view']],['项目问题看板','qeBoard',['view']]]]
 ]
 const captions={
@@ -168,6 +168,10 @@ function edit(role){
 }
 function ops(area){return draft.value.features.find(f=>f.area===area)?.ops||[]}
 function toggle(area,op,checked){
+  if(checked&&['takeDraft','transferDraft'].includes(op)&&!applicable(draft.value,'ledger',op)){
+    ElMessageBox.alert('请先在同一角色勾选「检验模板 · 查看」和「来料台账 · 检验与处置」或组长的「本人起检」。','核对交接资格')
+    return
+  }
   if(checked&&area==='projects'&&op==='edit'&&!ops('issues').includes('view'))toggle('issues','view',true)
   if(!checked&&area==='issues'&&op==='view'&&ops('projects').includes('edit'))toggle('projects','edit',false)
   const values=new Set(ops(area))
@@ -176,6 +180,10 @@ function toggle(area,op,checked){
   else values.delete(op)
   draft.value.features=draft.value.features.filter(f=>f.area!==area)
   if(values.size)draft.value.features.push({area,ops:[...values]})
+  if(!checked){
+    const ledger=draft.value.features.find(f=>f.area==='ledger')
+    if(ledger)ledger.ops=ledger.ops.filter(k=>!['takeDraft','transferDraft'].includes(k)||applicable(draft.value,'ledger',k))
+  }
 }
 async function run(fn){
   if(busy.value)return
@@ -183,7 +191,7 @@ async function run(fn){
   try{await fn()}catch(e){message.value=e.status||/[一-龥]/.test(e.message)?e.message:'连接失败，请核对请求结果'}finally{busy.value=false}
 }
 async function refresh(id){
-  const options=await props.call('roleOptionsV3')
+  const options=await props.call('roleOptionsV4')
   const order=Object.keys(profiles)
   options.roles.sort((a,b)=>order.indexOf(a.profile)-order.indexOf(b.profile)||a.name.localeCompare(b.name,'zh'))
   failed.value=false
@@ -209,11 +217,11 @@ async function complete(id,notice){
 }
 function save(){return run(async()=>{
   if(invalid.value||owns.value||legacy.value&&!removal.value&&!reviewed.value)throw Error(invalid.value||'请先核对授权资格及范围')
-  const parsed=permissionApi.configureRoleV3.input.safeParse({role:proposal.value,confirmedBy:confirmedBy.value,reviewed:reviewed.value,
+  const parsed=permissionApi.configureRoleV4.input.safeParse({role:proposal.value,confirmedBy:confirmedBy.value,reviewed:reviewed.value,
     cover:cover.value,key:props.actor.epoch+'.'+crypto.randomUUID()})
   if(!parsed.success)throw Error('请核对角色名称、确认人、范围和有效期')
   pending(parsed.data.key)
-  try{await props.call('configureRoleV3',parsed.data)}
+  try{await props.call('configureRoleV4',parsed.data)}
   catch(e){
     if([400,401,403,409].includes(e.status))pending(null)
     else approval.value=false

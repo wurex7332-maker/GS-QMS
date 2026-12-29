@@ -9,7 +9,7 @@ import {readReport} from '../src/matchPoints.mjs'
 import {modes,recommendMode} from '../src/iqcReading'
 import {pointIssue,sameStandard} from '../../backend/src/inspectionContract'
 import {standard,requirement} from './standards'
-const props=defineProps(['form','base'])
+const props=defineProps(['form','base','locked'])
 const emit=defineEmits(['cancel','confirm'])
 const sheets=ref([]),index=ref(0),rows=ref([]),name=ref(''),checked=ref(false),busy=ref(false),error=ref('')
 const sheet=computed(()=>sheets.value[index.value])
@@ -70,6 +70,7 @@ const blocked=computed(()=>{
   return ''
 })
 function confirm(){
+  if(props.locked)return
   if(blocked.value)return ElMessage.warning(blocked.value)
   emit('confirm',chosen.value.map(standard))
 }
@@ -135,7 +136,7 @@ if(props.base)current()
     <template #footer>
       <span role="status">{{blocked||('跳过 '+(rows.length-chosen.length)+' 行（未选、已存在或有误），待核对项发布前须补齐')}}</span>
       <ElButton @click="cancel">取消</ElButton>
-      <ElButton type="primary" :loading="busy" @click="confirm">追加 {{chosen.length}} 个检验点</ElButton>
+      <ElButton type="primary" :disabled="locked" :loading="busy" @click="confirm">追加 {{chosen.length}} 个检验点</ElButton>
     </template>
   </ElDialog>
 </template>

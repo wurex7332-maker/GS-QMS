@@ -156,7 +156,7 @@ test('AUTH-03 UI-T04 role layout, permission dependencies, member cancellation a
   await expect(p.getByRole('dialog',{name:'保存配置'})).toContainText('移除成员　测试2 · 100****0003')
   await p.getByText('请选择确认人',{exact:true}).click()
   await p.getByRole('option',{name:'测试3'}).click()
-  await p.route('**/api/v1/auth/configureRoleV3',route=>route.abort('failed'),{times:1})
+  await p.route('**/api/v1/auth/configureRoleV4',route=>route.abort('failed'),{times:1})
   await click('确认保存')
   await drawer.getByRole('button',{name:'作废未提交请求'}).click()
   await expect(drawer).toContainText('保存后移除此项授权')
@@ -191,7 +191,7 @@ test('AUTH-03 UI-T04 role layout, permission dependencies, member cancellation a
   const lookup=async()=>post('records',{area:'issues'},qe.session)
   assert.equal((await lookup()).rows.length,0)
   const writes=[]
-  p.on('request',r=>{if(r.url().endsWith('/auth/configureRoleV3'))writes.push(r.postDataJSON().role)})
+  p.on('request',r=>{if(r.url().endsWith('/auth/configureRoleV4'))writes.push(r.postDataJSON().role)})
   await click('编辑测试5的授权')
   await drawer.locator('.el-checkbox').click()
   await click('暂存调整')

@@ -12,7 +12,7 @@ const attrs={
   low:text(48),high:text(48),unit:text(32),tool:text(120),spec:text(300),
   readingMode:z.enum(['','数值测量','通止组合','人工记录'])
 }
-const point=z.strictObject({...attrs,previous:id.nullable(),match:z.enum(['new','keep','same','separate']),
+export const point=z.strictObject({...attrs,previous:id.nullable(),match:z.enum(['new','keep','same','separate']),
   imported:z.strictObject({sheet:text(64),line:z.int().positive(),sourceCode:text(96),digest:z.hash('sha256')}).optional()})
 const input=z.strictObject({mode:z.enum(['new','edit','copy','sync']),code,version:z.int().nonnegative(),
   copy,name:text(160).min(1),basis:z.enum(['图纸','SIP']),drawing:text(160).min(1),revision:text(64).min(1),

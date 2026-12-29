@@ -5,6 +5,18 @@ export function urgency(due,now){
   const left=Date.parse(due)-now
   return left<0?'已超期':left<=43200000?'临近超期':''
 }
+export function attachDrafts(home,items){
+  const map=new Map(items.map(d=>[d.id,d]))
+  const mine=new Set(home.mine)
+  const batches=home.batches.map(b=>{
+    const draft=map.get(b.id)
+    if(!draft)throw Error('批次已变化，请刷新工作台')
+    if(draft.mine)mine.add(b.id)
+    else mine.delete(b.id)
+    return {...b,by:draft.by,creator:b.by,draft}
+  })
+  return {...home,batches,mine:[...mine]}
+}
 export function paperRows(home){
   if(!home)return []
   const sites=new Map(home.sites.map(s=>[s.code,s]))
@@ -27,7 +39,11 @@ export function paperRows(home){
     add({...start,...r,by:start?.by??r.by,issue:r,start},'review','来源待核实',
       r.canResolve?'核实来源':'查看纸单',!!start)
   }
-  for(const r of home.batches)add(r,'batch','已建批','查看检验')
+  for(const r of home.batches){
+    const status=r.draft?.saved?'草稿':'已建批'
+    const action=r.draft?.canEdit?'继续检验':r.draft?.canTake?'接手工作':'查看检验'
+    add(r,'batch',status,action)
+  }
   return [...rows.values()].sort((a,b)=>(a.due||'~').localeCompare(b.due||'~')||b.paper.received.localeCompare(a.paper.received))
 }
 export function filterRows(rows,{scope,site,supplier,dates,person,search}){

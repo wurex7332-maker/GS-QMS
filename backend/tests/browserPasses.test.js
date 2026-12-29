@@ -112,6 +112,14 @@ test('AUTH-02 paired pages can choose roles independently, revoke for the whole 
   assert.ok(!gate.issue(id,cookie,'admin',3,right))
 })
 
+test('IN-03 second inspector is opt-in and retains existing identities',()=>{
+  const phones={iqc:'10000000003',qe2:'10000000009'}
+  const old=browserPasses({phones,approved:()=>true})
+  assert.throws(()=>browserPasses({phones:{...phones,iqc2:phones.iqc},approved:()=>true}))
+  const current=browserPasses({phones:{...phones,iqc2:'10000000010'},approved:()=>true})
+  assert.deepEqual(current.choices,[...old.choices,['iqc2','IQC 检验员 2']])
+})
+
 test('QE-01 second engineer requires its own configured test account',()=>{
   const options={approved:()=>true,phones:{qe:'10000000008'}}
   const original=browserPasses(options)

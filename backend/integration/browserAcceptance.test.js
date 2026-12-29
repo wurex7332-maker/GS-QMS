@@ -37,13 +37,13 @@ test('AUTH-02 normal server, production output and non-test launch have no brows
     ...Object.keys(JSON.parse(readFileSync(new URL('assets.json',dist)))).map(n=>new URL(n,root))]
   for(const f of files){
     const file=readFileSync(f)
-    for(const marker of ['_accept/','qs-test-','qms.acceptance.tab','启用本机测试账号','browserPasses','qms.acceptance.browser','切换账号','模拟账号','__qmsPick','gs-qms-acceptance','acceptance-devices','qms-helper-status','data-qms-exit','qms-accept-transition','__Host-qms-local-','seat-vault','10000000001','10000000007','10000000008','10000000009','QE 工程师 B','10000000101','10000000106',x.pw,x.pass])assert.ok(!file.includes(marker))
+    for(const marker of ['_accept/','qs-test-','qms.acceptance.tab','启用本机测试账号','browserPasses','qms.acceptance.browser','切换账号','模拟账号','__qmsPick','gs-qms-acceptance','acceptance-devices','qms-helper-status','data-qms-exit','qms-accept-transition','__Host-qms-local-','seat-vault','10000000001','10000000007','10000000008','10000000009','QE 工程师 B','IQC 检验员 2','10000000010','10000000101','10000000106',x.pw,x.pass])assert.ok(!file.includes(marker))
   }
 })
 
 test('AUTH-02 local approval, manual fallback, account switching, wrong password and revocation use QMS',async t=>{
   let approvalDir,credentials={},reads=0
-  const phones={admin:'10000000001',iqc:'10000000003',qe2:'10000000009',qe:'10000000008'}
+  const phones={admin:'10000000001',iqc:'10000000003',iqc2:'10000000010',qe2:'10000000009',qe:'10000000008'}
   const x=await setup(t,env=>startBrowserAcceptance(env,{
     phones,approved:(code,started)=>localApproval(approvalDir)(code,started),
     credential:key=>{reads++;return {phone:phones[key],pw:credentials[key]}}
@@ -65,7 +65,13 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
     select $1,org,'QE-B','项目测试乙',batch_id from directory_person where person_id=$2`,[engineer,user])
   const second=await add(engineer,phones.qe2)
   const qeB=await member(engineer)
-  credentials={admin:x.pw,iqc:x.pass,qe:alt.pass,qe2:second.pass}
+  const inspector=randomUUID()
+  await x.query(`insert into directory_person(person_id,org,external_id,name,batch_id)
+    select $1,org,'IQC-B','来料测试乙',batch_id from directory_person where person_id=$2`,[inspector,user])
+  const inspectorB=await add(inspector,phones.iqc2)
+  const iqcB=await member(inspector)
+  credentials={admin:x.pw,iqc:x.pass,iqc2:inspectorB.pass,qe:alt.pass,qe2:second.pass}
+  await save({...sample(iqcB),name:'来料检验岗乙',profile:'iqc'})
   await save({...sample(iqc),name:'来料检验岗',profile:'iqc'})
   await save({...sample(await member(user,'0008')),profile:'qe',name:'项目品质岗',features:[{area:'projects',ops:['view']}]})
   await save({...sample(qeB),profile:'qe',name:'项目协作岗',features:[{area:'projects',ops:['view']}]})
@@ -99,6 +105,11 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   assert.equal(reads,0)
   confirmBrowser(approvalDir,(await note.innerText()).match(/[A-F0-9]{8}/)[0])
   await expect(picker).toBeVisible()
+  // Two IQC labels share an initial. Repeated type-ahead cycles through both.
+  const selectInspector=async page=>{
+    await page.getByRole('button',{name:'选择角色',exact:true}).click()
+    await page.getByRole('dialog',{name:'切换测试账号'}).getByRole('button',{name:'IQC 检验员',exact:true}).click()
+  }
   const other=await ctx.newPage()
   await other.goto(url)
   await expect(other.getByRole('combobox',{name:'模拟账号'})).toBeVisible()
@@ -112,7 +123,8 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await expect(picker).toHaveValue('')
   const choose=async(id,k)=>{
     const n=attempts
-    await picker.press(k)
+    if(id==='iqc')await selectInspector(p)
+    else await picker.press(k)
     await expect(picker).toHaveValue(id)
     await expect(number).toHaveValue(phones[id])
     await expect(password).toHaveAttribute('type','password')
@@ -130,7 +142,7 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
     await expect(password).toHaveValue('')
   }
   await button('选择角色').click()
-  await p.getByRole('dialog',{name:'切换测试账号'}).getByRole('button',{name:'IQC 检验员'}).click()
+  await p.getByRole('dialog',{name:'切换测试账号'}).getByRole('button',{name:'IQC 检验员',exact:true}).click()
   await expect(number).toHaveValue(phones.iqc)
   await expect(password).toHaveValue(/^qs-test-/)
   assert.equal(attempts,0)
@@ -203,7 +215,7 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   }finally{continueExit.resolve()}
   try{
     await expect(p.getByText('正在填入…',{exact:true})).toBeVisible()
-    await other.getByRole('combobox',{name:'模拟账号'}).press('i')
+    await selectInspector(other)
     await expect(other.getByPlaceholder('请输入手机号')).toHaveValue(phones.iqc)
     await other.getByRole('button',{name:'登录',exact:true}).click()
     await expect(other.getByText('正在切换账号，请稍后再试')).toBeVisible()
@@ -243,7 +255,7 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await expect(draft).toBeVisible()
   // Keep the existing draft during a save and an unresolved receipt.
   const finish=Promise.withResolvers()
-  await p.route('**/auth/configureRoleV3',async route=>{
+  await p.route('**/auth/configureRoleV4',async route=>{
     await finish.promise
     await route.abort()
   },{times:1})
@@ -255,7 +267,7 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await expect(confirm).toBeDisabled()
   try{
     await other.bringToFront()
-    await other.getByRole('combobox',{name:'模拟账号'}).press('i')
+    await selectInspector(other)
     await expect(other.getByPlaceholder('请输入手机号')).toHaveValue(phones.iqc)
     await other.getByRole('button',{name:'登录',exact:true}).click()
     await expect(other.getByText(/其他标签页正在管理账号/)).toBeVisible()
@@ -275,7 +287,7 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await expect(button('重试恢复')).toBeVisible()
   // A tab that stayed on the login form must also respect this draft.
   await other.bringToFront()
-  await other.getByRole('combobox',{name:'模拟账号'}).press('i')
+  await selectInspector(other)
   await expect(other.getByPlaceholder('请输入手机号')).toHaveValue(phones.iqc)
   await other.getByRole('button',{name:'登录',exact:true}).click()
   await expect(other.getByText(/其他标签页正在管理账号/)).toBeVisible()
@@ -319,6 +331,13 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   assert.equal(active.account,qeB.account)
   assert.equal(active.person,engineer)
   assert.equal(attempts,previousAttempts+1)
+  await switchTo('IQC 检验员 2')
+  await expect(p.locator('header.desk-bar')).toContainText('来料测试乙')
+  const next=(await ctx.cookies(origin)).find(c=>c.name+'='===sessionCookie)
+  const who=(await api(sessionCookie+next.value)).json()
+  assert.equal(who.person,inspector)
+  assert.equal(who.account,iqcB.account)
+  assert.equal(attempts,previousAttempts+2)
   await logout()
   assert.equal(leaked,false)
   await button('关闭辅助').click()

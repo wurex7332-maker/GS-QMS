@@ -11,8 +11,8 @@ import {pointIssue} from '../../backend/src/inspectionContract'
 import {standard,title,requirement,matchNeeded,unitOf,lineage} from './standards'
 import StandardImport from './StandardImport.vue'
 
-const props=defineProps({form:{type:Object,required:true},base:Object,readonly:Boolean,history:Boolean})
-const emit=defineEmits(['trace'])
+const props=defineProps({form:{type:Object,required:true},base:Object,readonly:Boolean,history:Boolean,measure:Boolean,locked:Boolean})
+const emit=defineEmits(['trace','revise','append','remove'])
 const origins=computed(()=>new Map(props.base?.points.map(p=>[p.id,p])))
 const tones={'沿用上版':'info','新增项目':'success','标准变更':'warning','名称变更':'primary','点号变更':'primary','独立建点':'primary'}
 const draft=ref(),index=ref(-1),error=ref(''),initial=ref(''),importing=ref(false)
@@ -35,15 +35,18 @@ function parse(){
   if(p.unit==='mm'||!p.unit)p.unit=unitOf({...p,unit:undefined})
 }
 function update(){
+  if(props.locked)return
   const p=standard(draft.value)
   error.value=pointIssue(p)
+  if(props.measure&&p.kind==='尺寸'&&p.original&&(!p.low&&!p.high||error.value==='请核对单位'))error.value=''
   if(index.value<0&&props.form.points.length>=2001)error.value='检验点超过上限，请核对导入范围'
   if(error.value)return
   if(previous.value&&matchNeeded(props.base,p)&&p.match==='keep'){
     error.value='请确认是否沿用原检验特性'
     return
   }
-  if(index.value===-1)props.form.points.push(p)
+  if(props.measure)emit('revise',index.value,p)
+  else if(index.value===-1)props.form.points.push(p)
   else props.form.points.splice(index.value,1,p)
   draft.value=null
 }
@@ -53,30 +56,35 @@ async function close(){
 async function remove(){
   try{await ElMessageBox.confirm('从本次编辑中移除「'+title(props.form.points[index.value])+'」，原版本保留。','移除检验点？',{confirmButtonText:'移除检验点',cancelButtonText:'保留检验点'})}
   catch{return}
-  props.form.points.splice(index.value,1)
+  if(props.locked)return
+  if(props.measure)emit('remove',index.value)
+  else props.form.points.splice(index.value,1)
   draft.value=null
 }
 function append(rows){
-  props.form.points.push(...rows)
+  if(props.locked)return
+  if(props.measure)emit('append',rows)
+  else props.form.points.push(...rows)
   importing.value=false
-  ElMessage.success('已追加 '+rows.length+' 项，核对后再发布')
+  ElMessage.success('已追加 '+rows.length+(props.measure?' 项，仅影响本批':' 项，核对后再发布'))
 }
 async function locate(i){
   await nextTick()
   if(i>=0)open(i)
   else add.value?.$el.focus()
 }
-defineExpose({locate})
+defineExpose({locate,open})
 </script>
 <template>
   <div class="point-head">
-    <b>模板检验点</b><small>{{form.points.length}} 个检验点</small>
+    <b>{{measure?'检验点与实测数据':'模板检验点'}}</b><small>{{form.points.length}} 个检验点</small>
+    <slot name="actions"/>
     <template v-if="!readonly">
       <ElButton :icon="Upload" @click="importing=true">导入检验点</ElButton>
       <ElButton ref="add" :icon="Plus" @click="open()">新增检验点</ElButton>
     </template>
   </div>
-  <ElTable :data="form.points" ref="table" max-height="340" size="small" empty-text="可对照图纸新增，或从 Excel 选择检验点">
+  <ElTable v-if="!measure" :data="form.points" ref="table" max-height="340" size="small" empty-text="可对照图纸新增，或从 Excel 选择检验点">
     <ElTableColumn label="点号" prop="no" width="72"/>
     <ElTableColumn label="项目 / 标准与限值" min-width="178">
       <template #default="{row,$index}">
@@ -106,9 +114,9 @@ defineExpose({locate})
       </template>
     </ElTableColumn>
   </ElTable>
-  <StandardImport v-if="importing" :form="form" :base="base" @cancel="importing=false" @confirm="append"/>
+  <StandardImport v-if="importing" :locked="locked" :form="form" :base="base" @cancel="importing=false" @confirm="append"/>
   <ElDialog v-if="draft" :model-value="true" :before-close="close" width="500px" :title="index<0?'新增检验点':'编辑检验点'">
-    <ElForm label-width="96px" @submit.prevent="update">
+    <ElForm :disabled="locked" label-width="96px" @submit.prevent="update">
       <ElFormItem label="项目类型">
         <ElSelect v-model="draft.kind" @change="draft.match=draft.previous?'keep':'new'">
           <ElOption v-for="v in ['尺寸','螺纹','外观']" :key="v" :value="v"/>
@@ -141,8 +149,8 @@ defineExpose({locate})
       <div v-if="error" role="alert" class="bad">{{error}}</div>
     </ElForm>
     <template #footer>
-      <ElButton v-if="index>=0" style="margin-right:auto" type="danger" plain @click="remove">移除检验点</ElButton>
-      <ElButton @click="close">取消</ElButton><ElButton type="primary" @click="update">{{index<0?'添加检验点':'保存检验点'}}</ElButton>
+      <ElButton v-if="index>=0" style="margin-right:auto" type="danger" plain :disabled="locked" @click="remove">移除检验点</ElButton>
+      <ElButton @click="close">取消</ElButton><ElButton type="primary" :disabled="locked" @click="update">{{index<0?'添加检验点':'保存检验点'}}</ElButton>
     </template>
   </ElDialog>
 </template>

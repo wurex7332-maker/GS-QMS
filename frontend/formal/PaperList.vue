@@ -19,7 +19,7 @@ const shared=computed(()=>all.value.filter(r=>r.shared))
 const scope=computed(()=>f.scope==='mine'?mine.value:f.scope==='shared'?shared.value:all.value)
 const options=values=>Array.from(new Set(values.filter(Boolean)))
 const matches=computed(()=>filterRows(all.value,f))
-const statuses=['全部','未检','检验中','来源待核实','已建批']
+const statuses=['全部','未检','检验中','草稿','来源待核实','已建批']
 const rowsFor=s=>s==='全部'?matches.value:matches.value.filter(r=>r.status===s)
 const rows=computed(()=>rowsFor(f.status))
 const extra=computed(()=>props.other.filter(r=>(f.scope!=='mine'||r.op)&&
@@ -52,7 +52,7 @@ function open(row){
   const wrap=table.value?.$el.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')
   if(wrap){f.left=wrap.scrollLeft;f.top=wrap.scrollTop}
   f.selected=row.key
-  emit('open',row.mode,row.issue?{...row.issue,start:row.start}:row)
+  emit('open',row.draft?.canTake?'take':row.mode,row.issue?{...row.issue,start:row.start}:row)
 }
 const stamp=v=>beijing(v).slice(0,16)
 const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'info':'primary'
@@ -105,6 +105,7 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
     <ElTableColumn prop="paper.quantity" label="数量" width="86" align="right" sortable/>
     <ElTableColumn prop="status" label="检验状态" min-width="119" sortable><template #default="{row}">
       <ElTag size="small" :type="color(row)">{{row.status}}</ElTag>
+      <small v-if="row.draft?.saved">{{row.draft.filled}} / {{row.draft.total}} 格</small>
     </template></ElTableColumn>
     <ElTableColumn prop="by" label="经办人" min-width="106" sortable><template #default="{row}">{{row.by||'共同待检'}}</template></ElTableColumn>
     <ElTableColumn prop="due" label="初检截止" min-width="158" sortable><template #default="{row}">
@@ -115,8 +116,12 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
     <ElTableColumn prop="paper.received" label="来料日期" min-width="120" sortable/>
     <ElTableColumn v-if="!compact" prop="started" label="进入初检" min-width="158" sortable><template #default="{row}">{{row.started?stamp(row.started):'—'}}</template></ElTableColumn>
     <ElTableColumn v-if="!compact" prop="saved" label="首次保存" min-width="158" sortable><template #default="{row}">{{row.saved?stamp(row.saved):'—'}}</template></ElTableColumn>
-    <ElTableColumn label="操作" width="112" fixed="right" align="center"><template #default="{row}">
+    <ElTableColumn v-if="!compact" label="草稿保存时间" min-width="158"><template #default="{row}">{{row.draft?.saved?stamp(row.draft.saved):'—'}}</template></ElTableColumn>
+    <ElTableColumn label="操作" :width="all.some(r=>r.draft?.canTransfer)?180:112" fixed="right" align="center"><template #default="{row}">
+      <div class="buttons">
       <ElButton size="small" :type="row.action.startsWith('查看')?'default':'primary'" @click="open(row)">{{row.action}}</ElButton>
+      <ElButton v-if="row.draft?.canTransfer" size="small" @click="f.selected=row.key;emit('open','transfer',row)">转交</ElButton>
+      </div>
     </template></ElTableColumn>
    </ElTable>
    <small>共 {{rows.length}} 单 · 北京时间 · 已建批仍待检验完成。</small>
@@ -139,6 +144,8 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
 </ElConfigProvider>
 </template>
 <style scoped>
+.buttons{display:flex;align-items:center;gap:6px}
+.receipts :deep(.el-table .buttons .el-button+.el-button){min-width:54px;margin-left:0}
 .receipts{box-sizing:border-box;width:100%;max-width:none;margin:0;min-width:0;padding:16px;background:white;border:1px solid #dce6f0;border-radius:10px}
 .ledger{margin:18px auto;max-width:1660px;width:calc(100% - 32px)}
 .receipts :deep(.el-table .el-button.el-button--small){height:24px;min-width:83px;padding:5px 8px;color:var(--el-button-text-color);text-decoration:none}

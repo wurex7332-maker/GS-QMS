@@ -24,7 +24,8 @@ test('AUTH-02 验收构建复用产品退出、账号接口，缺少挂载位置
   assert.throws(()=>inspection(''))
   const page=inspection(source('PaperDialog'))
   assert.equal(page.match(/data-qms-exit/g).length,1)
-  assert.match(page,/data-qms-exit :disabled="busy\|\|loading\|\|pending"/)
+  assert.match(page,/data-qms-exit :disabled="busy\|\|loading\|\|pending\|\|editingPhotos"/)
+  assert.throws(()=>inspection(source('PaperDialog').replace('editingPhotos=ref(false)','noPhotos=ref(false)')),/图片处理状态/)
   assert.match(page,/await mayDiscard\([^\n]+emit\('switch-user'\)/)
 })
 test('AUTH-02 阻止业务或辅助版本丢失、原型漂移与未核对的库升级',()=>{

@@ -85,7 +85,9 @@ export function build({business,prototypeDir,tag,offline=false}){
   const chunks=Object.keys(manifest).filter(f=>f.endsWith('.js')).map(f=>read(join(out,f),'utf8')).join('')
   for(const marker of ['申请开通账号','开通申请','data-qms-exit','data-qms-entry','检验模板管理'])assert.ok(chunks.includes(marker),marker)
   if(paper){
-    for(const symbol of [settings.receivingSite,'paperQueue','workbenchV2','myAccessV3','assignRolesV3'])
+    const draft=existsSync(join(formal,'DraftEditor.vue'))
+    const required=draft?['myAccessV4','assignRolesV4','draftDesk','draftSave']:['myAccessV3','assignRolesV3']
+    for(const symbol of [settings.receivingSite,'paperQueue','workbenchV2',...required])
       assert.ok(chunks.includes(symbol),'需复核原有来料接线 '+symbol)
     assert.ok(chunks.includes('switch-user')||chunks.includes('onSwitchUser'))
   }
