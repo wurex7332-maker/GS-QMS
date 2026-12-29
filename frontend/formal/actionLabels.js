@@ -6,6 +6,7 @@ const availability={
   upload:'接口已接入',download:'接口已接入',measure:'查阅',
   print:'仅快照数据',export:'仅快照数据'
 }
-export function actionLabels(ops){
+export function actionLabels(ops,area){
+  if(area==='projects')return ops.filter(k=>k==='add'||k==='edit').map(k=>k==='add'?'建立项目':'维护项目及阶段')
   return ops.filter(k=>k!=='view').map(k=>['maintain','raise','resolve','paperStart','paperResolve','calendar'].includes(k)?operations[k]:operations[k]+'（'+(availability[k]??'办理暂未接入')+'）')
 }

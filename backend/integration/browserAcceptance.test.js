@@ -37,13 +37,13 @@ test('AUTH-02 normal server, production output and non-test launch have no brows
     ...Object.keys(JSON.parse(readFileSync(new URL('assets.json',dist)))).map(n=>new URL(n,root))]
   for(const f of files){
     const file=readFileSync(f)
-    for(const marker of ['_accept/','qs-test-','qms.acceptance.tab','启用本机测试账号','browserPasses','qms.acceptance.browser','切换账号','模拟账号','__qmsPick','gs-qms-acceptance','acceptance-devices','qms-helper-status','data-qms-exit','qms-accept-transition','__Host-qms-local-','seat-vault','10000000001','10000000007','10000000008','10000000101','10000000106',x.pw,x.pass])assert.ok(!file.includes(marker))
+    for(const marker of ['_accept/','qs-test-','qms.acceptance.tab','启用本机测试账号','browserPasses','qms.acceptance.browser','切换账号','模拟账号','__qmsPick','gs-qms-acceptance','acceptance-devices','qms-helper-status','data-qms-exit','qms-accept-transition','__Host-qms-local-','seat-vault','10000000001','10000000007','10000000008','10000000009','QE 工程师 B','10000000101','10000000106',x.pw,x.pass])assert.ok(!file.includes(marker))
   }
 })
 
 test('AUTH-02 local approval, manual fallback, account switching, wrong password and revocation use QMS',async t=>{
   let approvalDir,credentials={},reads=0
-  const phones={admin:'10000000001',iqc:'10000000003',qe:'10000000008'}
+  const phones={admin:'10000000001',iqc:'10000000003',qe2:'10000000009',qe:'10000000008'}
   const x=await setup(t,env=>startBrowserAcceptance(env,{
     phones,approved:(code,started)=>localApproval(approvalDir)(code,started),
     credential:key=>{reads++;return {phone:phones[key],pw:credentials[key]}}
@@ -60,9 +60,15 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   assert.equal((await api(foreign+'; '+admin.cookie)).statusCode,200)
   const iqc=await member(user)
   const alt=await add(user,phones.qe)
-  credentials={admin:x.pw,iqc:x.pass,qe:alt.pass}
+  const engineer=randomUUID()
+  await x.query(`insert into directory_person(person_id,org,external_id,name,batch_id)
+    select $1,org,'QE-B','项目测试乙',batch_id from directory_person where person_id=$2`,[engineer,user])
+  const second=await add(engineer,phones.qe2)
+  const qeB=await member(engineer)
+  credentials={admin:x.pw,iqc:x.pass,qe:alt.pass,qe2:second.pass}
   await save({...sample(iqc),name:'来料检验岗',profile:'iqc'})
   await save({...sample(await member(user,'0008')),profile:'qe',name:'项目品质岗',features:[{area:'projects',ops:['view']}]})
+  await save({...sample(qeB),profile:'qe',name:'项目协作岗',features:[{area:'projects',ops:['view']}]})
   const headers={host:new URL(origin).host,origin,'sec-fetch-site':'same-origin','x-qms-client':'web','content-type':'application/json'}
   const attempt=(path,payload,extra)=>app.inject({url:'/_accept/'+path,method:'POST',headers:{...headers,...extra},payload})
   for(const change of [{origin:'https://example.org'},{'sec-fetch-site':'cross-site'},{host:'localhost'},{'x-qms-client':'other'}]){
@@ -300,6 +306,20 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await choose('iqc','i')
   await login(401)
   assert.equal(reads,6)
+  // Use the original QE first, then switch to a distinct person in the same window.
+  await choose('qe','End')
+  await login(200)
+  await expect(button('我的项目')).toBeVisible()
+  const previousAttempts=attempts
+  await switchTo('QE 工程师 B')
+  await expect(p.locator('header.desk-bar')).toContainText('项目测试乙')
+  await expect(button('我的项目')).toBeVisible()
+  const switched=(await ctx.cookies(origin)).find(c=>c.name+'='===sessionCookie)
+  const active=(await api(sessionCookie+switched.value)).json()
+  assert.equal(active.account,qeB.account)
+  assert.equal(active.person,engineer)
+  assert.equal(attempts,previousAttempts+1)
+  await logout()
   assert.equal(leaked,false)
   await button('关闭辅助').click()
   await expect(button('启用本机测试账号')).toBeVisible()
