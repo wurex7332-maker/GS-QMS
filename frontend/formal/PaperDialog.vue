@@ -603,7 +603,8 @@ function saveCalendar(){
   <div v-else-if="standards" class="report-points">
     <StandardPoints :form="standards" readonly/>
   </div>
-  <div ref="saveBar" v-if="pending||conflict||form&&!stale" class="submit-strip">
+  </template>
+  <div ref="saveBar" v-if="pending||(!receipt&&(conflict||form&&!stale))" class="submit-strip">
     <small v-if="shownIssue&&reportCheck?.issue&&!problem&&!pending&&!waiting" class="bad" role="alert">{{reportCheck.issue.message}}</small>
     <small v-else :class="{bad:problem}">{{problem||(waiting?'待核实后再保存':pending?'请核对上次结果':'草稿未正式提交')}}</small>
     <span class="spacer"/>
@@ -621,7 +622,6 @@ function saveCalendar(){
       <ElButton v-if="initial" type="primary" :disabled="waiting||loading||editingPhotos||!!upgrade" :loading="busy" @click="submitInitial">正式提交初检</ElButton>
     </template>
   </div>
-  </template>
  </section>
  <ElDialog v-else :model-value="true" :title="heading" :before-close="close" width="min(740px,94vw)" class="paper-window">
   <ElForm :disabled="busy||pending||stale" label-position="top" @submit.prevent>

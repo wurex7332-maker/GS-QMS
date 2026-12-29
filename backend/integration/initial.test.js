@@ -123,6 +123,14 @@ test('IN-04 upgraded copy retains trusted origins and projects current history p
   assert.equal(report.body.points[0].high,'0.03')
   assert.equal(report.body.points[0].values[2],'0.0200')
   assert.equal(report.links[0].feature,first.points[0].feature)
+  const sourceRole={...b.role,id:randomUUID(),version:0,name:'独立标准查看',features:[{area:'templates',ops:['view']}]}
+  const added=await configure(sourceRole)
+  assert.equal((await call(b,'initialRead',{id})).body.points[0].imported,undefined)
+  const together={...sourceRole,version:added.version,features:[...sourceRole.features,{area:'reports',ops:['view']}]}
+  const joined=await configure(together)
+  assert.deepEqual((await call(b,'initialRead',{id})).body.points[0].imported,original.points[0].imported)
+  await configure({...sourceRole,version:joined.version})
+  assert.equal((await call(b,'initialRead',{id})).body.points[0].imported,undefined)
   const facts={area:'reports',formal:true,keys:['document:'+id],fields:{},
     relations:{[a.role.members[0].person]:{iqc:['linked']},[d.role.members[0].person]:{warehouse:['responsible'],purchase:['responsible']}}}
   await query('insert into access_object(id,facts) values ($1,$2)',[id,facts])

@@ -46,8 +46,20 @@ function readable(roles:Roles,actor:Session,r:RecordRow){
   const record:Facts={area:'reports',formal:true,keys,relations:{[actor.person]:relations},
     fields:{decision:r.decision,measure:'read',picture:'read',defect:'read'}}
   const canonical=(limits:string[])=>limits.map(k=>k.startsWith('item:')?'item:'+normalize(k.slice(5)):k)
-  const scoped=roles.map(g=>({...g,limit:canonical(g.limit),defaults:canonical(g.defaults??[])}))
-  return project(actor.person,scoped,record,'view')
+  // Neither template access on another role nor report summary access
+  // entitles the viewer to the source of a measurement in this report.
+  const measurementRoles:Roles=[]
+  let visible=false,picture=false,defect=false
+  for(const g of roles){
+    const scoped={...g,limit:canonical(g.limit),defaults:canonical(g.defaults??[])}
+    const fields=project(actor.person,[scoped],record,'view')
+    if(!fields)continue
+    visible=true
+    if(fields.measure)measurementRoles.push(g)
+    if(fields.picture)picture=true
+    if(fields.defect)defect=true
+  }
+  return visible?{measurementRoles,picture,defect}:null
 }
 
 export function recoverInitialFiles(db:Client,root:string,created:string[]){
@@ -101,14 +113,14 @@ export async function handleInitial(db:Client,actor:Session,kind:InitialAction|D
       const access=r&&readable(active,actor,r)
       if(!access)deny(403)
       const {body,system,links,creator,started,due,calendar,templateVersion,rules}=r.snapshot
-      const trace=await importGrants(db,active,r.paper.code)
       const snapshot=initialSnapshot.parse({body,system,links,creator,started,due,calendar,templateVersion,rules})
-      if(!access.measure){
+      if(!access.measurementRoles.length){
         const visual=snapshot.body.visual
         if(!access.picture)visual.photos=[]
         else await images(db,root,r.batch,{report:id},snapshot.body,null)
         return {...summary(r),limited:true,defect:access.defect?visual.note:null,photos:visual.photos}
       }
+      const trace=await importGrants(db,access.measurementRoles,r.paper.code)
       snapshot.body.points=snapshot.body.points.map(p=>visiblePoint(trace,p))
       await images(db,root,r.batch,{report:id},snapshot.body,null)
       return {...summary(r),...snapshot}
