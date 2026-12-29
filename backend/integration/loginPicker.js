@@ -55,7 +55,7 @@ export async function installLoginPicker(page,{environment,origin,credential,add
   await page.addInitScript(mount,{target,token,choices})
 }
 
-export function mount({target,token,choices,editorLock},pick,forget){
+export function mount({target,token,choices,editorLock,gate},pick,forget){
   if(window!==top)return
   let previous
   let pendingChoice,control,panel,releaseAdmin
@@ -76,10 +76,13 @@ export function mount({target,token,choices,editorLock},pick,forget){
     return [...held,...pending].some(x=>x.name.startsWith(prefix)&&x.name!==own)
   }
   function discard(){
+    pendingChoice?.intent?.cancel()
     pendingChoice=undefined
   }
-  function remember(key){
-    pendingChoice={key,until:Date.now()+30000}
+  function remember(key,exit){
+    discard()
+    const intent=exit&&gate?.begin(async()=>!await anotherAdminPage()&&!await gate.pending()&&exit.isConnected&&location.href===target)
+    pendingChoice={key,intent,until:Date.now()+30000}
   }
   function makeButton(label){
     const b=document.createElement('button')
@@ -96,8 +99,9 @@ export function mount({target,token,choices,editorLock},pick,forget){
     const title=document.createElement('strong')
     title.style.fontSize='19px'
     title.textContent='切换测试账号'
+    const prototype=!!exit.closest('.join-top')
     const note=document.createElement('p')
-    note.textContent=onSelect?'选择测试账号后自动填入，点击登录进入工作台。':'选择后退出当前账号，自动填入新账号。其他标签页也会退出，请先保存工作。'
+    note.textContent=onSelect||prototype?'选择测试账号后自动填入，点击登录进入工作台。':gate?'选择后退出当前账号并自动登录所选账号。其他标签页也会退出，请先保存工作。':'选择后退出当前账号，自动填入新账号。其他标签页也会退出，请先保存工作。'
     note.style.cssText='font-size:13px;color:#536d84;margin:8px 0 16px'
     const grid=document.createElement('div')
     grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:10px'
@@ -112,16 +116,19 @@ export function mount({target,token,choices,editorLock},pick,forget){
             note.textContent='其他标签页正在管理账号或办理业务，请先保存并返回工作台。'
             return
           }
-        }catch{note.textContent='暂时无法核对其他标签页，请稍后再试。';return}
+          if(await gate?.pending()){
+            note.textContent='本账号有正在保存或待核对的结果，请先回到原页面核对。'
+            return
+          }
+        }catch{note.textContent='暂时无法核对登录状态或其他标签页，请刷新核对。';return}
         if(!dialog.open||!exit.isConnected||exit.disabled||location.href!==target)return
         if(document.querySelector('.auth-body .handoff,.auth-body .bar')){
           note.textContent='请先交付临时密码或核对保存结果，再切换账号。'
           return
         }
         dialog.close()
-        remember(key)
-        // Reuse the application's guarded exit: it can cancel for drafts
-        // or a failed logout. Never submit a new login on its own.
+        remember(key,prototype?undefined:exit)
+        // Only a successful response to this guarded exit can arm sign-in.
         exit.click()
       }
       grid.append(b)
@@ -169,7 +176,7 @@ export function mount({target,token,choices,editorLock},pick,forget){
     const b=e.target.closest?.('button')
     if(b?.textContent.trim()==='返回登录，切换管理员'&&choices.some(([k])=>k==='admin'))remember('admin')
     else if(b?.textContent.trim()==='退出登录'||b?.textContent.trim()==='继续编辑'||b?.closest('.el-message-box__headerbtn'))discard()
-    else if(pendingChoice&&b?.closest('.el-message-box'))remember(pendingChoice.key)
+    else if(pendingChoice&&b?.closest('.el-message-box')&&!b.classList.contains('el-button--primary'))discard()
   }
   function escape(e){if(e.key==='Escape')discard()}
   document.addEventListener('keydown',escape,true)
@@ -235,8 +242,13 @@ export function mount({target,token,choices,editorLock},pick,forget){
       field.value=''
       field.dispatchEvent(new Event('input',{bubbles:true}))
     }
-    let expiry
+    let expiry,automatic
+    function cancelAuto(){
+      automatic?.cancel()
+      automatic=undefined
+    }
     function reset(){
+      cancelAuto()
       clearTimeout(expiry)
       delete select.dataset.pending
       select.value=''
@@ -258,6 +270,7 @@ export function mount({target,token,choices,editorLock},pick,forget){
       e.preventDefault()
       e.stopImmediatePropagation()
       if(checking||select.dataset.pending)return
+      const intent=automatic
       const user=number.value,entry=password.value
       checking=true
       try{
@@ -267,10 +280,21 @@ export function mount({target,token,choices,editorLock},pick,forget){
         }
         if(!select.isConnected||location.href!==target||select.dataset.pending||
           number.value!==user||password.value!==entry)return
+        if(intent){
+          if(intent!==automatic||!intent.submit()){
+            if(intent===automatic){reset();clear(password);note.textContent='切换已取消，请重新选择账号'}
+            return
+          }
+          automatic=undefined
+        }
         resuming=true
         form.requestSubmit()
       }catch{note.textContent='暂时无法核对其他标签页，请稍后再试。'}
-      finally{checking=false;resuming=false}
+      finally{
+        if(intent&&automatic===intent){cancelAuto();clear(password);select.value=''}
+        if(intent?.state==='submit')intent.cancel()
+        checking=false;resuming=false
+      }
     },capture)
     form.addEventListener('submit',()=>{
       // The Vue submit handler reads the ticket synchronously. A failed
@@ -288,7 +312,9 @@ export function mount({target,token,choices,editorLock},pick,forget){
     select.addEventListener('change',e=>{
       if(e.isTrusted&&location.href===target)void fill()
     },{signal:events.signal})
-    async function fill(){
+    async function fill(intent){
+      cancelAuto()
+      automatic=intent
       clearTimeout(expiry)
       const key=select.value
       if(password.type!=='password')password.closest('.el-input')?.querySelector('.el-input__password')?.click()
@@ -303,6 +329,17 @@ export function mount({target,token,choices,editorLock},pick,forget){
       if(!select.isConnected||select.dataset.pending!==request)return
       delete select.dataset.pending
       if(ok){
+        if(intent){
+          if(automatic!==intent||!intent.ready()||select.value!==key||!password.value.startsWith('qs-test-')){
+            reset()
+            clear(password)
+            note.textContent='切换已取消，请重新选择账号'
+            return
+          }
+          note.textContent='正在登录所选账号…'
+          form.requestSubmit()
+          return
+        }
         note.textContent='已填入，请点击登录'
         if(pick)expiry=setTimeout(()=>{
           reset()
@@ -317,14 +354,15 @@ export function mount({target,token,choices,editorLock},pick,forget){
       note.textContent=pick?'请刷新重新启用，或手动登录':'无法填入，请手动登录'
     }
     if(pendingChoice){
-      const {key,until}=pendingChoice
-      discard()
-      if(Date.now()<until){
+      const {key,until,intent}=pendingChoice
+      pendingChoice=undefined
+      if(Date.now()<until&&(!intent||intent.ready())){
         select.value=key
-        void fill()
-      }
+        void fill(intent)
+      }else intent?.cancel()
     }
     previous={number,password,select,reset,remove(){
+      cancelAuto()
       clearTimeout(expiry)
       events.abort()
       block.remove()
@@ -337,6 +375,7 @@ export function mount({target,token,choices,editorLock},pick,forget){
   window.addEventListener('pageshow',sync)
   sync()
   return ()=>{
+    discard()
     trackAdmin(false)
     document.removeEventListener('keydown',escape,true)
     observer.disconnect()

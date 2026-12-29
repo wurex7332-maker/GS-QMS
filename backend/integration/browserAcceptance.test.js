@@ -37,7 +37,7 @@ test('AUTH-02 normal server, production output and non-test launch have no brows
     ...Object.keys(JSON.parse(readFileSync(new URL('assets.json',dist)))).map(n=>new URL(n,root))]
   for(const f of files){
     const file=readFileSync(f)
-    for(const marker of ['_accept/','qs-test-','qms.acceptance.tab','启用本机测试账号','browserPasses','qms.acceptance.browser','切换账号','模拟账号','__qmsPick','gs-qms-acceptance','acceptance-devices','qms-helper-status','data-qms-exit','seat-vault','10000000001','10000000007','10000000008','10000000101','10000000106',x.pw,x.pass])assert.ok(!file.includes(marker))
+    for(const marker of ['_accept/','qs-test-','qms.acceptance.tab','启用本机测试账号','browserPasses','qms.acceptance.browser','切换账号','模拟账号','__qmsPick','gs-qms-acceptance','acceptance-devices','qms-helper-status','data-qms-exit','qms-accept-transition','__Host-qms-local-','seat-vault','10000000001','10000000007','10000000008','10000000101','10000000106',x.pw,x.pass])assert.ok(!file.includes(marker))
   }
 })
 
@@ -50,6 +50,14 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   }))
   approvalDir=x.db.root
   const {app,origin,user,member,save,sample,add,post,admin,quality,key}=x
+  const sessionCookie='__Host-qms-local-'+x.address+'='
+  assert.ok(admin.cookie.startsWith(sessionCookie))
+  const api=cookie=>app.inject({url:'/api/v1/auth/session',headers:{cookie,host:new URL(origin).host}})
+  const foreign=admin.cookie.replace(sessionCookie,'__Host-qms=')
+  assert.equal((await api(foreign)).statusCode,401)
+  assert.equal((await api(admin.cookie.replace(sessionCookie,'__Host-qms-local-1='))).statusCode,401)
+  assert.equal((await api(admin.cookie+'; '+admin.cookie)).statusCode,401)
+  assert.equal((await api(foreign+'; '+admin.cookie)).statusCode,200)
   const iqc=await member(user)
   const alt=await add(user,phones.qe)
   credentials={admin:x.pw,iqc:x.pass,qe:alt.pass}
@@ -75,6 +83,8 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   const button=name=>p.getByRole('button',{name,exact:true})
   const picker=p.getByRole('combobox',{name:'模拟账号'})
   const number=p.getByPlaceholder('请输入手机号'),password=p.getByPlaceholder('请输入密码')
+  const original=randomUUID()
+  await ctx.addCookies([{name:'__Host-qms',value:original,url:origin,secure:true,httpOnly:true}])
   await p.goto(url)
   await button('启用本机测试账号').click()
   const note=p.getByText(/本机确认码 [A-F0-9]{8}/)
@@ -156,13 +166,51 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
     await dialog.getByRole('button',{name,exact:true}).click()
   }
   const before=attempts
+  const beforeCookie=(await ctx.cookies(origin)).find(c=>c.name+'='===sessionCookie)
+  assert.ok(beforeCookie?.secure&&beforeCookie.httpOnly&&beforeCookie.sameSite==='Strict')
+  await p.route('**/auth/logout',r=>r.abort(),{times:1})
   await switchTo('主管理员')
-  await expect(picker).toHaveValue('admin')
-  await expect(number).toHaveValue(phones.admin)
-  await expect(password).toHaveValue(/^qs-test-/)
+  await expect(p.getByText(/服务异常|退出未确认/).first()).toBeVisible()
+  await expect(button('历史报告')).toBeVisible()
   assert.equal(attempts,before)
-  await login(200)
+  // While the new ticket is being issued, a competing tab cannot replace
+  // the shared session, even when its login form was already open.
+  const peer=await ctx.newPage()
+  await peer.goto(url)
+  await expect(peer.getByRole('button',{name:'历史报告',exact:true})).toBeVisible()
+  await p.bringToFront()
+  const exiting=p.waitForRequest(r=>r.url().endsWith('/auth/logout')),continueExit=Promise.withResolvers()
+  await p.route('**/auth/logout',async route=>{
+    await continueExit.promise
+    await route.continue()
+  },{times:1})
+  const resume=Promise.withResolvers()
+  await p.route('**/_accept/issue',async route=>{
+    await resume.promise
+    await route.continue()
+  },{times:1})
+  await switchTo('主管理员')
+  try{
+    await exiting
+    // Neither workbench may begin editing between the last guard and response.
+    for(const tab of [p,peer])await expect(tab.locator('body')).toHaveAttribute('inert','')
+  }finally{continueExit.resolve()}
+  try{
+    await expect(p.getByText('正在填入…',{exact:true})).toBeVisible()
+    await other.getByRole('combobox',{name:'模拟账号'}).press('i')
+    await expect(other.getByPlaceholder('请输入手机号')).toHaveValue(phones.iqc)
+    await other.getByRole('button',{name:'登录',exact:true}).click()
+    await expect(other.getByText('正在切换账号，请稍后再试')).toBeVisible()
+    assert.equal(attempts,before)
+  }finally{resume.resolve()}
   await expect(button('账号管理')).toBeVisible()
+  await expect(peer.getByRole('combobox',{name:'模拟账号'})).toBeVisible()
+  await expect(peer.getByRole('button',{name:'历史报告',exact:true})).toHaveCount(0)
+  await peer.close()
+  assert.equal((await api(sessionCookie+beforeCookie.value)).statusCode,401)
+  assert.ok((await ctx.cookies(origin)).some(c=>c.name==='__Host-qms'&&c.value===original))
+  assert.equal(attempts,before+1)
+  await expect(button('历史报告')).toHaveCount(0)
   await button('账号管理').click()
   const secondary=await ctx.newPage()
   await secondary.goto(url)
@@ -187,6 +235,34 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await button('继续编辑').click()
   const draft=p.locator('.role-head').filter({hasText:'切换保护'})
   await expect(draft).toBeVisible()
+  // Keep the existing draft during a save and an unresolved receipt.
+  const finish=Promise.withResolvers()
+  await p.route('**/auth/configureRoleV3',async route=>{
+    await finish.promise
+    await route.abort()
+  },{times:1})
+  await button('保存配置').click()
+  await p.getByText('请选择确认人',{exact:true}).click()
+  await p.getByRole('option',{name:'测试3'}).click()
+  await button('确认保存').click()
+  const confirm=p.getByRole('button',{name:'确认保存',exact:true})
+  await expect(confirm).toBeDisabled()
+  try{
+    await other.bringToFront()
+    await other.getByRole('combobox',{name:'模拟账号'}).press('i')
+    await expect(other.getByPlaceholder('请输入手机号')).toHaveValue(phones.iqc)
+    await other.getByRole('button',{name:'登录',exact:true}).click()
+    await expect(other.getByText(/其他标签页正在管理账号/)).toBeVisible()
+  }finally{finish.resolve()}
+  await p.bringToFront()
+  await expect(button('查询授权结果')).toBeVisible()
+  await switchTo('QE 工程师')
+  await expect(dialog).toContainText('待核对的结果')
+  await dialog.getByRole('button',{name:'取消',exact:true}).click()
+  assert.equal(attempts,before+1)
+  await expect(draft).toBeVisible()
+  await button('作废未提交请求').click()
+  await expect(button('查询授权结果')).toHaveCount(0)
   // A failed focus check must never release the other tab's draft guard.
   await p.route('**/_accept/challenge',r=>r.abort(),{times:1})
   await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
@@ -202,16 +278,21 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await button('重试恢复').click()
   await switchTo('QE 工程师')
   await button('放弃修改').click()
-  await expect(picker).toHaveValue('qe')
-  await expect(other.getByRole('combobox',{name:'模拟账号'})).toBeVisible()
-  await expect(number).toHaveValue(phones.qe)
-  await login(200)
   await expect(button('我的项目')).toBeVisible()
+  await expect(other.getByRole('combobox',{name:'模拟账号'})).toBeVisible()
+  assert.equal(attempts,before+2)
   await expect(button('账号管理')).toHaveCount(0)
-  await logout()
+  const qeSession=(await ctx.cookies(origin)).find(c=>c.name+'='===sessionCookie)
+  const current=(await api(sessionCookie+qeSession.value)).json()
+  assert.equal(current.account,(await member(user,'0008')).account)
+  await post('roles',{}, {cookie:sessionCookie+qeSession.value,'x-qms-csrf':current.csrf},403)
   credentials.iqc=randomUUID()
-  await choose('iqc','i')
-  await login(401)
+  const refused=p.waitForResponse(r=>r.url().endsWith('/auth/login'))
+  await switchTo('IQC 检验员')
+  assert.equal((await refused).status(),401)
+  await expect(p.getByRole('alert')).toBeVisible()
+  await expect(button('我的项目')).toHaveCount(0)
+  assert.equal(attempts,before+3)
   await expect(picker).toHaveValue('')
   credentials.iqc=x.pass
   await post('manage',{key:key(),action:'disable',version:1,account:iqc.account,person:user,
