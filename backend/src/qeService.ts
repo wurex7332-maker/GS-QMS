@@ -27,9 +27,14 @@ export async function handleQe(db:Client,actor:Session,kind:QeAction,input:unkno
     if(!('id' in cmd)){
       if(!active.some(g=>g.features.some(f=>f.area==='projects'&&f.ops.includes('view'))))deny(403)
       const projects=await readProjects(db)
-      const rows=projects.filter(p=>can(p,'view').length).map(project=>({
-        project,edit:!!can(project,'edit').length,transfer:can(project,'edit').some(g=>g.profile==='supervisor'),
-        members:names(members(project))}))
+      const rows=projects.flatMap(project=>{
+        const view=can(project,'view')
+        if(!view.length)return []
+        const edit=can(project,'edit')
+        // A read-only supervisor can see the team. Another post's view cannot extend it.
+        return [{project,supervised:view.some(g=>g.profile==='supervisor'),
+          edit:!!edit.length,transfer:edit.some(g=>g.profile==='supervisor'),members:names(members(project))}]
+      })
       const groups=[...new Set(rows.map(r=>r.project.group))]
       return {rows,self,assign,groups}
     }

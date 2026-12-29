@@ -212,7 +212,7 @@ function success(result){
   if(!active)return
   opened.value=false
   ElMessage.success(({qeCreate:'项目已建立',qeUpdate:'项目设置已保存',qeAdvance:'已进入下一阶段'})[result.action])
-  emit('refresh',result.id)
+  emit('refresh',result.id,result.action)
 }
 const checking=ref(false)
 const reasons=ref({})

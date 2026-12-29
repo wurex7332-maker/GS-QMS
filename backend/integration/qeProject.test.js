@@ -82,6 +82,8 @@ test('QE-01 supervisor assignments follow explicit team authority, revalidate ol
   await post('qeCreate',{project:unknown,key:key()},boss,403)
   await post('qeCreate',{project:unknown,key:key()},outside)
   assert.equal((await list(boss)).length,1)
+  assert.equal((await list(qe))[0].supervised,false)
+  assert.equal((await list(boss))[0].supervised,true)
   const change={key:key(),...ref(first),project:{...edit(first),lead:people[1],assist:[]}}
   await post('qeUpdate',change,boss)
   assert.equal((await list(qe)).length,0)
@@ -100,6 +102,7 @@ test('QE-01 supervisor assignments follow explicit team authority, revalidate ol
   await save({...supervisor,version:1,members:[{...supervisor.members[0],limit:['project:'+p.id]}]})
   assert.equal((await list(boss)).length,1)
   assert.equal((await post('qeProjects',{},boss)).assign,false)
+  assert.equal((await list(boss))[0].supervised,true)
   await query("update role_template set body=jsonb_set(body,'{members,1,until}',to_jsonb('2001-01-01T00:00:00.000Z'::text)) where id=$1",[role.id])
   await post('qeProjects',{},assist,403)
   await query('update auth_account set enabled=false where person=$1',[people[2]])

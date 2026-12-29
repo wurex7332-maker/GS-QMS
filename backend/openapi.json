@@ -1247,6 +1247,9 @@
                             ],
                             "additionalProperties": false
                           },
+                          "supervised": {
+                            "type": "boolean"
+                          },
                           "edit": {
                             "type": "boolean"
                           },
@@ -1287,6 +1290,7 @@
                         },
                         "required": [
                           "project",
+                          "supervised",
                           "edit",
                           "transfer",
                           "members"

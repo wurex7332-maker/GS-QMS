@@ -55,6 +55,8 @@ function changeNotice(previous,next){
   const current=new Map((next?.rows??[]).map(r=>[r.project.id,r]))
   if(previous.rows.some(r=>!current.has(r.project.id)))
     return '项目权限已更新，部分项目已移出你的负责范围。'
+  if(previous.rows.some(r=>r.supervised&&!current.get(r.project.id).supervised))
+    return '主管查阅范围已更新，部分项目已移出主管统计。'
   if(previous.rows.some(r=>r.edit&&!current.get(r.project.id).edit))
     return '项目权限已更新，部分项目已改为只读。'
   if(previous.rows.some(r=>r.transfer&&!current.get(r.project.id).transfer)||
@@ -108,7 +110,11 @@ async function openProject(record,mode){
   editor.value?.open(row,mode)
 }
 const deferredRefresh=ref(false)
-function reloadProjects(id){deferredRefresh.value=false;selected.value=id;projectNotice.value='';load(view.value,false,0,id)}
+function reloadProjects(id,action){
+  deferredRefresh.value=false;selected.value=id;projectNotice.value=''
+  projectScroll[view.value].created=action==='qeCreate'?id:null
+  load(view.value,false,0,id)
+}
 function resumeProjects(){
   if(deferredRefresh.value){deferredRefresh.value=false;load()}
 }

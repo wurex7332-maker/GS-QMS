@@ -1,8 +1,9 @@
 <script setup>
-import {ElDescriptions,ElDescriptionsItem,ElTable,ElTableColumn,ElTag} from 'element-plus'
+import {ElDescriptions,ElDescriptionsItem,ElTag} from 'element-plus'
 import 'element-plus/theme-chalk/el-descriptions.css'
 import 'element-plus/theme-chalk/el-descriptions-item.css'
 import {memberName,versionName} from './projectChanges'
+import ProjectSchedule from './ProjectSchedule.vue'
 defineProps({project:Object,members:Array,historical:Boolean})
 </script>
 <template>
@@ -26,18 +27,7 @@ defineProps({project:Object,members:Array,historical:Boolean})
     <div class="qflex subhead"><b>项目阶段与时间目标</b>
       <small v-if="historical" class="qright">按 {{versionName(project.version)}} 保存时的顺序和日期显示</small>
     </div>
-    <ElTable :data="project.phases" row-key="id" max-height="335" scrollbar-always-on>
-      <ElTableColumn type="index" label="顺序" width="68"/>
-      <ElTableColumn label="阶段名称" prop="name" min-width="120"/>
-      <ElTableColumn label="目标完成日期" min-width="128"><template #default="{row}">{{row.target||'—'}}</template></ElTableColumn>
-      <ElTableColumn label="实际结束日期" min-width="128"><template #default="{row}">{{row.end||'—'}}</template></ElTableColumn>
-      <ElTableColumn :label="historical?'当时状态':'阶段状态'" width="112">
-        <template #default="{$index}">
-          <ElTag v-if="$index===project.current" size="small">当前阶段</ElTag>
-          <span v-else>{{$index<project.current?'已结束':'未开始'}}</span>
-        </template>
-      </ElTableColumn>
-    </ElTable>
+    <ProjectSchedule :project="project" :historical="historical"/>
   </div>
 </template>
 <style scoped>
