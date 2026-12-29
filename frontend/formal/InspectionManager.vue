@@ -10,8 +10,8 @@ import {pendingAction} from './pending'
 import StandardPoints from './StandardPoints.vue'
 import {version,fromVersion,matchNeeded,differences} from './standards'
 
-const props=defineProps(['actor','call'])
-const emit=defineEmits(['close'])
+const props=defineProps(['actor','call','batchForm','locked'])
+const emit=defineEmits(['close','published'])
 const list=shallowRef(),source=shallowRef(),snapshot=shallowRef(),form=ref()
 const review=ref(false),historyOpen=ref(false),checked=ref(false),busy=ref(false),error=ref(''),conflict=ref(false)
 const checks=ref([]),note=ref(''),question=ref(false),panel=ref(),table=ref()
@@ -83,7 +83,17 @@ function beforeUnload(e){
 }
 onMounted(()=>{
   window.addEventListener('beforeunload',beforeUnload)
-  run(()=>load())
+  run(async()=>{
+    const batch=props.batchForm
+    if(!batch)return load()
+    const data=await props.call('templateReadV2',{code:batch.code})
+    if(!data.write||(data.record?.version??0)!==batch.version)throw Object.assign(Error('请先核对权限及模板最新版'),{status:409})
+    list.value={items:[],create:true}
+    start(data.record?'sync':'new',data)
+    form.value=JSON.parse(JSON.stringify(batch))
+    initial.value=JSON.stringify(form.value)
+    fresh.value=true
+  })
 })
 onUnmounted(()=>window.removeEventListener('beforeunload',beforeUnload))
 watch([review,historyOpen,form],()=>{const body=panel.value?.closest('.el-dialog__body');if(body)body.scrollTop=0},{flush:'post'})
@@ -162,6 +172,7 @@ async function complete(result){
     ElMessage.success(result.code+' · '+version(result.version)+' 已生效')
     fresh.value=false
     initial.value=JSON.stringify(form.value)
+    if(props.batchForm){emit('published');emit('close');return}
     await load(result.code)
   }else{
     const detail=await props.call('templateReadV2',{code:result.code})
@@ -180,6 +191,7 @@ async function complete(result){
   }
 }
 function submit(kind,payload){
+  if(props.locked)return warn('经办资格已变化，请关闭后重新核对')
   return run(async()=>{
     if(!inspectionApi[kind].input.safeParse({...payload,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
       return warn('请核对料号、检验点内容和来源说明')
@@ -233,7 +245,7 @@ function codeChanged(){
 <template>
   <ElDialog :model-value="true" :before-close="close" class="inspection-editor" width="min(1120px,95vw)"
     :title="historyOpen?'模板变更履历':review?'核对共用模板变更':'检验模板管理'">
-    <div ref="panel" :inert="busy||pending">
+    <div ref="panel" :inert="busy||pending||locked">
       <template v-if="fresh">
         <div class="actions" v-if="!review&&!historyOpen">
           <ElSelect v-if="mode==='edit'||!current&&list.items.length" :model-value="selected" filterable aria-label="选择模板"
@@ -314,7 +326,7 @@ function codeChanged(){
             </div>
             <ElButton size="small" @click="dismissQuestion">{{note?'撤销本次说明':'收起'}}</ElButton>
           </div>
-          <StandardPoints v-if="current||editable" ref="table" :form="form" :base="mode==='copy'?null:current" :readonly="!editable"/>
+          <StandardPoints :locked="locked" v-if="current||editable" ref="table" :form="form" :base="mode==='copy'?null:current" :readonly="!editable"/>
           <template v-if="editable">
             <VersionChanges :items="changes"/>
             <ElInput v-model.trim="form.reason" maxlength="500" aria-label="变更说明" placeholder="变更说明（选填）"/>
@@ -337,8 +349,8 @@ function codeChanged(){
       </template>
       <ElButton v-else-if="!fresh||conflict" :loading="busy" @click="change('edit',selected)">重新读取</ElButton>
       <template v-else-if="!historyOpen&&editable">
-        <ElButton v-if="review" type="primary" :loading="busy" @click="save">保存并立即生效</ElButton>
-        <ElButton v-else type="primary" :loading="busy" @click="checkChanges">{{mode==='sync'?'同步更新共用模板':'核对变更'}}</ElButton>
+        <ElButton v-if="review" type="primary" :disabled="locked" :loading="busy" @click="save">保存并立即生效</ElButton>
+        <ElButton v-else type="primary" :disabled="locked" :loading="busy" @click="checkChanges">{{mode==='sync'?'同步更新共用模板':'核对变更'}}</ElButton>
       </template>
     </template>
   </ElDialog>

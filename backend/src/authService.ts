@@ -1,3 +1,5 @@
+import {draftApi,type DraftAction} from './draftContract.ts'
+import {handleDraft,recoverDraftFiles} from './draftService.ts'
 import {qeApi,type QeAction} from './qeContract.ts'
 import {handleQe} from './qeService.ts'
 import {paperApi,type PaperAction} from './paperContract.ts'
@@ -60,8 +62,8 @@ function assignmentAttempt(input:unknown):Attempt{
   const data=input as {person?:unknown,account?:unknown}|null
   return {...roleAttempt(input),person:uuid(data?.person),account:uuid(data?.account)}
 }
-const assignmentActions=new Set<Kind>(['assignRoles','assignRolesV2','assignRolesV3'])
-const roleActions=new Set<Kind>(['saveRole','configureRole','configureRoleV2','configureRoleV3'])
+const assignmentActions=new Set<Kind>(['assignRoles','assignRolesV2','assignRolesV3','assignRolesV4'])
+const roleActions=new Set<Kind>(['saveRole','configureRole','configureRoleV2','configureRoleV3','configureRoleV4'])
 function roleAttempt(input:unknown):Attempt{
   const value=input as {role?:{id?:unknown},confirmedBy?:unknown,cover?:unknown}|null
   const reason=z.enum(['absent','unreachable','peer']).safeParse(value?.cover).data
@@ -171,10 +173,11 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
     const secret=password?await protect(password):undefined
     const db=await pool.connect()
     let created:string|undefined
+    const draftFiles:string[]=[]
     async function apply(){
       if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
       // Serialize short administrative changes to avoid opposite-order peer locks.
-      if(cmd || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
+      if(cmd || kind in draftApi || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
       // Login replaces the cookie's previous session. Wait for that session's
       // admitted work; queued requests must read it again after this lock.
       if(ctx.cookie) await lockRequest(db,['auth_session',digest(ctx.cookie)])
@@ -186,6 +189,11 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return result
       }
       const actor=await current(db,ctx,epoch,kind)
+      if(kind in draftApi){
+        const data=await handleDraft(db,actor,kind as DraftAction,input,ctx.id,root,draftFiles)
+        await current(db,ctx,epoch,kind)
+        return {data}
+      }
       if(kind in qeApi){
         const data=await handleQe(db,actor,kind as QeAction,input,ctx.id)
         await current(db,ctx,epoch,kind)
@@ -248,6 +256,7 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return result
       })
     }catch(error){
+      if(draftFiles.length)await recoverDraftFiles(db,root,draftFiles)
       if(created) await recoverUpload(db,root,created)
       throw error
     }finally{db.release()}

@@ -45,7 +45,7 @@ export function png(input:string){
   return deny(400)
 }
 
-async function storage(db:Client,root:string){
+export async function storage(db:Client,root:string){
   const space=z.uuid().parse((await db.query('select namespace from file_space')).rows[0].namespace)
   const dir=join(await realpath(root),'qms-files-'+space)
   try{await mkdir(dir,{mode:0o700})}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e}
@@ -55,7 +55,7 @@ async function storage(db:Client,root:string){
 type Stage={id:string,target:string,revision:number,owner_person:string,owner_account:string,
   digest:string,bytes:number,held:boolean,discarded:boolean,expired:boolean,expires:Date,linked:boolean}
 const meta=(s:Stage)=>({file:s.id,id:s.target,version:s.revision,digest:s.digest,bytes:s.bytes})
-async function verified(dir:string,s:Stage){
+export async function verified(dir:string,s:Pick<Stage,'id'|'bytes'|'digest'>){
   const path=join(dir,z.uuid().parse(s.id))
   const st=await lstat(path)
   if(!st.isFile()||st.nlink!==1||st.size!==s.bytes) deny(409)

@@ -1,7 +1,7 @@
 import {operations,project,applicable,needsReview,type Facts,type Grant,type Op} from './permission.ts'
 
 import {paperRight} from './paperContract.ts'
-import {paperOnly} from './permission.ts'
+import {draftOnly,paperOnly} from './permission.ts'
 import {authority} from './inspectionScope.ts'
 type ObjectRow={facts:Facts}
 type Source=Grant & {id?:string,name:string,until:string|null}
@@ -64,7 +64,10 @@ export function explain(person:string,active:Source[],rows:ObjectRow[],materials
     if(paper){
       if(siteAllowed)permitted.push('view')
       if(siteAllowed&&paperRight(g,'start')){
-        if(authority([g]).read)permitted.push('paperStart')
+        if(authority([g]).read){
+          permitted.push('paperStart')
+          for(const op of ops)if(draftOnly(op)&&applicable(g,area,op))permitted.push(op)
+        }
         else reasons.push('起检须在同一角色具有模板查看权限和适用范围')
       }
       if(siteAllowed&&paperRight(g,'paperResolve'))permitted.push('paperResolve')

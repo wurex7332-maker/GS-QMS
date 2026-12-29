@@ -3,7 +3,7 @@ import {ref,computed,onUnmounted} from 'vue'
 import {ElButton,ElInput,ElImage,ElMessage} from 'element-plus'
 import {ArrowLeft,ArrowRight,Upload} from '@element-plus/icons-vue'
 import {ElMessageBox} from './iqcDialog'
-const props=defineProps({data:Object,round:String,editing:Boolean})
+const props=defineProps({data:Object,round:String,editing:Boolean,encodeImage:Function})
 const emit=defineEmits(['busy'])
 const picker=ref(),index=ref(0),busy=ref(false),preview=ref(false)
 const photos=computed(()=>props.data.photos||[])
@@ -29,7 +29,7 @@ async function compress(file){
   const ctx=canvas.getContext('2d')
   ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height)
   ctx.drawImage(image,0,0,canvas.width,canvas.height)
-  return canvas.toDataURL('image/jpeg',0.82)
+  return props.encodeImage?props.encodeImage(canvas):canvas.toDataURL('image/jpeg',0.82)
  }finally{image.close()}
 }
 async function update(files,one=false){
@@ -46,6 +46,7 @@ async function update(files,one=false){
   if(disposed)return
   const result=photos.value.slice()
   result.splice(one?at:result.length,one?1:0,...next)
+  if(props.encodeImage&&result.length>10)throw Error('单份草稿最多可附 10 张外观图片')
   props.data.photos=result
   index.value=one?at:result.length-next.length
  }catch(e){ElMessage.error(e.message||'图片读取失败，请重试')}

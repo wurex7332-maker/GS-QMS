@@ -17,7 +17,7 @@ type Right=Parameters<typeof paperRight>[1]
 type Row={id:string,body:Sheet,actor:string,author:string,started:Date,due:Date,calendar:number,saved?:Date}
 type Issue={id:string,body:Sheet,actor:string,author:string,recorded_at:Date,note:string,answer:string|null,reviewer:string|null}
 
-function policyFor(active:Active,sites:Site[]){
+export function policyFor(active:Active,sites:Site[]){
   function allow(op:Right,site?:string,p?:Pick<Sheet,'code'|'supplierId'>){
     return active.find(g=>{
       if(!paperRight(g,op))return false

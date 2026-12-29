@@ -4,8 +4,8 @@ import 'element-plus/es/components/checkbox/style/css'
 import VisualPhotos from './VisualPhotos.vue'
 import {ElMessageBox} from './iqcDialog'
 import {ref} from 'vue'
-import {newVisual} from './iqc'
-const props=defineProps({data:Object,editing:Boolean,qty:Number,history:{type:Array,default:()=>[]},round:String})
+import {newVisual} from './iqcSampling.js'
+const props=defineProps({data:Object,editing:Boolean,qty:Number,history:{type:Array,default:()=>[]},round:String,encodeImage:Function})
 const emit=defineEmits(['append','remove','busy'])
 const busy=ref(false)
 const withPhotos=v=>v?.decision==='不合格'||+v?.defects>0||v?.photos?.length
@@ -60,7 +60,7 @@ function changeMaterial(special){
       </ElRadioGroup>
     </div>
     <div v-else-if="data" class="visual-fields"><b v-if="history.length">{{round}} · 本次</b><span v-if="data.special">特殊原材料 · 实检用量 {{data.amount}}</span><span v-else>实检 {{data.actual}} 件　不良 {{data.defects}} 件</span>　<strong :class="data.decision==='合格'?'success':'danger'">{{data.decision}}</strong> {{withPhotos(data)?'':data.note}}</div>
-    <VisualPhotos v-if="data&&withPhotos(data)" :data="data" :round="round" :editing="editing" @busy="v=>{busy=v;emit('busy',v)}"/>
+    <VisualPhotos v-if="data&&withPhotos(data)" :encode-image="encodeImage" :data="data" :round="round" :editing="editing" @busy="v=>{busy=v;emit('busy',v)}"/>
   </section>
 </template>
 <style scoped>
