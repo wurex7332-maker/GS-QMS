@@ -5,7 +5,8 @@ export function urgency(due,now){
   const left=Date.parse(due)-now
   return left<0?'已超期':left<=43200000?'临近超期':''
 }
-export function attachDrafts(home,items){
+export function attachDrafts(home,items,reports=[]){
+  const submitted=new Map(reports.map(r=>[r.batch,r]))
   const map=new Map(items.map(d=>[d.id,d]))
   const mine=new Set(home.mine)
   const batches=home.batches.map(b=>{
@@ -13,7 +14,8 @@ export function attachDrafts(home,items){
     if(!draft)throw Error('批次已变化，请刷新工作台')
     if(draft.mine)mine.add(b.id)
     else mine.delete(b.id)
-    return {...b,by:draft.by,creator:b.by,draft}
+    const initial=submitted.get(b.id)
+    return {...b,by:draft.by,creator:b.by,draft:initial?null:draft,initial}
   })
   return {...home,batches,mine:[...mine]}
 }
@@ -40,6 +42,10 @@ export function paperRows(home){
       r.canResolve?'核实来源':'查看纸单',!!start)
   }
   for(const r of home.batches){
+    if(r.initial){
+      add(r,'batch',r.initial.status,r.initial.id?'查看报告':'')
+      continue
+    }
     const status=r.draft?.saved?'草稿':'已建批'
     const action=r.draft?.canEdit?'继续检验':r.draft?.canTake?'接手工作':'查看检验'
     add(r,'batch',status,action)

@@ -19,7 +19,8 @@ const shared=computed(()=>all.value.filter(r=>r.shared))
 const scope=computed(()=>f.scope==='mine'?mine.value:f.scope==='shared'?shared.value:all.value)
 const options=values=>Array.from(new Set(values.filter(Boolean)))
 const matches=computed(()=>filterRows(all.value,f))
-const statuses=['全部','未检','检验中','草稿','来源待核实','已建批']
+const statuses=computed(()=>['全部','未检','检验中','草稿','来源待核实','已建批',
+  ...['待贴标','待处置'].filter(s=>all.value.some(r=>r.status===s))])
 const rowsFor=s=>s==='全部'?matches.value:matches.value.filter(r=>r.status===s)
 const rows=computed(()=>rowsFor(f.status))
 const extra=computed(()=>props.other.filter(r=>(f.scope!=='mine'||r.op)&&
@@ -105,12 +106,13 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
     <ElTableColumn prop="paper.quantity" label="数量" width="86" align="right" sortable/>
     <ElTableColumn prop="status" label="检验状态" min-width="119" sortable><template #default="{row}">
       <ElTag size="small" :type="color(row)">{{row.status}}</ElTag>
-      <small v-if="row.draft?.saved">{{row.draft.filled}} / {{row.draft.total}} 格</small>
+      <small v-if="row.initial">{{row.initial.decision}}</small>
+      <small v-else-if="row.draft?.saved">{{row.draft.filled}} / {{row.draft.total}} 格</small>
     </template></ElTableColumn>
     <ElTableColumn prop="by" label="经办人" min-width="106" sortable><template #default="{row}">{{row.by||'共同待检'}}</template></ElTableColumn>
     <ElTableColumn prop="due" label="初检截止" min-width="158" sortable><template #default="{row}">
       <template v-if="row.due">{{stamp(row.due)}}
-        <ElTag v-if="urgency(row.due,tick)" size="small" :type="Date.parse(row.due)<tick?'danger':'warning'">{{urgency(row.due,tick)}}</ElTag>
+        <ElTag v-if="!row.initial&&urgency(row.due,tick)" size="small" :type="Date.parse(row.due)<tick?'danger':'warning'">{{urgency(row.due,tick)}}</ElTag>
       </template><span v-else>—</span>
     </template></ElTableColumn>
     <ElTableColumn prop="paper.received" label="来料日期" min-width="120" sortable/>
@@ -119,7 +121,8 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
     <ElTableColumn v-if="!compact" label="草稿保存时间" min-width="158"><template #default="{row}">{{row.draft?.saved?stamp(row.draft.saved):'—'}}</template></ElTableColumn>
     <ElTableColumn label="操作" :width="all.some(r=>r.draft?.canTransfer)?180:112" fixed="right" align="center"><template #default="{row}">
       <div class="buttons">
-      <ElButton size="small" :type="row.action.startsWith('查看')?'default':'primary'" @click="open(row)">{{row.action}}</ElButton>
+      <small v-if="!row.action">无查阅权限</small>
+      <ElButton v-else size="small" :type="row.action.startsWith('查看')?'default':'primary'" @click="open(row)">{{row.action}}</ElButton>
       <ElButton v-if="row.draft?.canTransfer" size="small" @click="f.selected=row.key;emit('open','transfer',row)">转交</ElButton>
       </div>
     </template></ElTableColumn>

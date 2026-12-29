@@ -14,11 +14,39 @@ import {title,version,requirement,standard,fromVersion} from './standards'
 import {evidencePng} from './draftImage'
 import {beijing} from './paperRows'
 
-const props=defineProps(['base','latest','writable','paper','call','actor','history','locked','upgrade'])
+const props=defineProps(['base','latest','writable','paper','call','actor','history','locked','upgrade','review'])
 const emit=defineEmits(['busy','adopt','refresh','undo'])
 const form=defineModel({required:true})
 const points=computed(()=>form.value.points.filter(p=>!p.retained))
 const archived=computed(()=>form.value.points.filter(p=>p.retained))
+const host=ref()
+async function locate(issue){
+  await nextTick()
+  const index=points.value.findIndex(p=>p.row===issue.row)
+  if(issue.field==='add'||issue.field==='standard')return selected.value.locate(index)
+  const inputs={
+    drawing:'[aria-label="本批检验依据"]',revision:'[aria-label="本批依据版本"]',
+    sample:'[data-reading="'+index+'-'+issue.sample+'"] input',
+    decision:'.decision input[type=radio]',note:'.decision textarea',
+    appearance:'[data-task="appearance"] input[type=radio]'
+  }
+  const selector=inputs[issue.field]||'[data-task="'+issue.field+'"] input,input[data-task="'+issue.field+'"]'
+  const el=host.value?.querySelector(selector)
+  if(!el)return
+  el.scrollIntoView({block:'center',inline:'center'})
+  el.focus({preventScroll:true})
+  if(issue.field==='sample'){
+    const wrap=el.closest('.el-scrollbar__wrap'),rect=el.getBoundingClientRect()
+    if(wrap){
+      const area=wrap.getBoundingClientRect()
+      const left=grid.value.$el.querySelectorAll('th.el-table-fixed-column--left')
+      const start=left.length?left[left.length-1].getBoundingClientRect().right:area.left
+      const end=grid.value.$el.querySelector('th.el-table-fixed-column--right')?.getBoundingClientRect().left??area.right
+      if(rect.left<start||rect.right>end)wrap.scrollLeft+=Math.round((rect.left+rect.right-start-end)/2)
+    }
+  }
+}
+defineExpose({locate})
 const selected=ref(),grid=ref(),pushing=ref(),plan=shallowRef(),answers=ref({})
 const reviewing=ref(false)
 const latestAvailable=computed(()=>props.latest&&props.latest.id!==form.value.template)
@@ -144,7 +172,7 @@ function sync(){
    <b>已带入新版</b><span>请保存本次升级，再继续录入并复核判定。</span>
    <ElButton @click="emit('undo')">撤回本次升级</ElButton>
  </div>
- <div class="editor" :inert="locked||!!upgrade">
+ <div ref="host" class="editor" :inert="locked||!!upgrade">
   <div class="basis-input">
     <b>检验依据</b>
     <ElSelect v-model="form.basis" aria-label="依据类型" style="width:100px"><ElOption v-for="s in ['图纸','SIP']" :value="s" :key="s"/></ElSelect>
@@ -206,9 +234,12 @@ function sync(){
       <span>已录入 {{progress.filled}} / {{progress.total}}</span><span v-if="reviewCount" class="attention">{{reviewCount}} 项次待核对</span></div>
     <div class="line"><b>IQC 人工判定</b>
       <ElRadioGroup v-model="form.decision" aria-label="IQC 人工判定"><ElRadioButton value="合格">合格</ElRadioButton><ElRadioButton value="不合格">不合格</ElRadioButton></ElRadioGroup>
-      <small>仅保存本轮输入，不提交报告</small>
+      <small v-if="!review">仅保存本轮输入，不提交报告</small>
+      <small v-else-if="form.decision==='不合格'">稍后处置 · 提交后待处置</small>
+      <small v-else-if="form.decision==='合格'">提交后待贴标</small>
     </div>
-    <div class="line"><b>判定说明</b><ElInput v-model="form.note" type="textarea" maxlength="2000" :rows="2" placeholder="补充检验情况或异常原因，可稍后填写"/></div>
+    <p v-if="review?.warning" class="attention" role="status">{{review.warning}}</p>
+    <div class="line"><b>判定说明</b><ElInput v-model="form.note" type="textarea" maxlength="2000" :rows="2" :placeholder="review?.system.over&&form.decision==='合格'?'尺寸超差判合格，请说明原因':'补充检验情况或异常原因，可稍后填写'"/></div>
   </div>
  </div>
  <details v-if="history?.length" class="log"><summary>本批操作履历（{{history.length}}）</summary>

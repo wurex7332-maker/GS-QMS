@@ -6,6 +6,7 @@ import {paperApi,sheet,deadline,plan,calendarIssue} from '../../backend/src/pape
 import {pendingAction} from './pending'
 import {ElConfigProvider} from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
+import InitialReport from './InitialReport.vue'
 import PaperCalendar from './PaperCalendar.vue'
 import DraftEditor from './DraftEditor.vue'
 import {draftApi,emptyDraft} from '../../backend/src/draftContract'
@@ -14,13 +15,43 @@ import {version} from './standards'
 import {ArrowLeft} from '@element-plus/icons-vue'
 import {receiving,beijing as dateTime} from './paperRows'
 
-const props=defineProps(['view','actor','call'])
+const props=defineProps(['view','actor','call','initial'])
 const emit=defineEmits(['close','page'])
 const {home,item}=props.view
 const mode=ref(props.view.mode)
 const busy=ref(false),loading=ref(false),problem=ref(''),notice=ref(''),field=ref('')
 
-const saveBar=ref()
+const saveBar=ref(),editor=ref(),submitted=ref(),receipt=ref()
+const reportCheck=computed(()=>props.initial&&form.value?props.initial.review(form.value,paper.value.quantity):null)
+const shownIssue=ref(false)
+async function submitInitial(){
+  if(!reportCheck.value||busy.value||stale.value||upgrade.value||pending.value||waiting.value||editingPhotos.value||loading.value)return
+  shownIssue.value=true
+  problem.value=''
+  const issue=reportCheck.value.issue
+  if(issue){
+    await editor.value?.locate(issue)
+    return
+  }
+  const state=current.value.draft
+  return run(()=>send('initialSubmit',{startId:state?.startId??current.value.id,expected:state?.version??0,body:draftData()}))
+}
+let reportRead=0
+async function openSubmitted(result){
+  const serial=++reportRead
+  receipt.value=result
+  submitted.value=null
+  notice.value='初检已提交 · '+result.status
+  problem.value=''
+  form.value=null
+  upgrade.value=null
+  beforeAdoption=undefined
+  baseline=snapshot()
+  if(!result.id){problem.value='暂无本报告查阅权限';return}
+  try{const report=await props.call('initialRead',{id:result.id})
+    if(serial===reportRead)submitted.value=report
+  }catch(e){if(serial===reportRead)problem.value=e.status===403?'暂无本报告查阅权限':'报告读取失败，原提交结果不变。请重新读取。'}
+}
 function revealField({target}){
   if(!target.matches('input,textarea'))return
   requestAnimationFrame(()=>{
@@ -56,6 +87,7 @@ const canStart=computed(()=>mode.value==='known'?current.value?.canStart:site.va
 const waiting=computed(()=>['active','known'].includes(mode.value)&&current.value?.waiting)
 watch(()=>props.view.home,latest=>{
   if(busy.value||pending.value)return
+  if(receipt.value){openSubmitted(receipt.value);return}
   if(mode.value==='batch'||handoff.value){
     const row=latest.batches.find(r=>r.id===current.value.id)
     if(handoff.value&&!(mode.value==='take'?row?.draft?.canTake:row?.draft?.canTransfer)){
@@ -152,7 +184,7 @@ watch([mode,()=>current.value?.id,reload],async()=>{
   trail.value=[]
   writable.value=stale.value=false
   sourceError.value=''
-  if(!page.value)return
+  if(!page.value||receipt.value)return
   const {code,template}=paper.value
   loading.value=true
   try{
@@ -162,6 +194,12 @@ watch([mode,()=>current.value?.id,reload],async()=>{
       const info=items.find(r=>r.id===current.value.id)
       if(!info)throw Error()
       current.value={...current.value,draft:info}
+      if(props.initial){
+        const queue=await props.call('initialQueue')
+        if(n!==reading)return
+        const done=queue.items.find(r=>r.batch===info.id)
+        if(done)return await openSubmitted(done)
+      }
     }
     const info=current.value.draft
     const edit=mode.value==='active'||info?.canEdit
@@ -345,6 +383,14 @@ function find(){
 async function done(r){
   if(r.state==='unknown')return warn('尚未查到结果，请重新核对或作废未提交请求')
   if(r.state==='void'){notice.value='本次请求未生效，可以重新办理';return}
+  if(r.action==='initialSubmit'){
+    reading++
+    ElMessage.success('初检已提交 · '+r.status)
+    if((mode.value==='active'&&current.value?.id===r.startId)||(mode.value==='batch'&&current.value?.id===r.batch))
+      return openSubmitted(r)
+    // A pending receipt may be recovered on a different row after reload.
+    return emit('close')
+  }
   if(['save','take','transfer'].includes(r.action)){
     const message=r.action==='save'?'初检草稿已保存':r.action==='take'?'已接手，可继续检验':'已转交，原始记录保留'
     ElMessage.success(message)
@@ -375,13 +421,13 @@ async function done(r){
   emit('close')
 }
 async function send(action,body){
-  if(!(draftApi[action]??paperApi[action]).input.safeParse({...body,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
-    return warn(action==='draftSave'?'请核对字段长度、图片及样板数量，当前输入仍保留':'请检查日期和必填信息')
+  if(!(draftApi[action]??paperApi[action]??props.initial?.api[action]).input.safeParse({...body,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
+    return warn(['draftSave','initialSubmit'].includes(action)?'请核对字段长度、图片及样板数量，当前输入仍保留':'请检查日期和必填信息')
   const response=await tracker.send(action,props.actor.epoch,JSON.parse(JSON.stringify(body)),async({operation,...data})=>{
     try{return await props.call(operation,data)}
     catch(e){
       if([400,401,403,409,422].includes(e.status))tracker.rejected({operation,key:data.key})
-      if(action.startsWith('draft')&&[403,409].includes(e.status)){
+      if((action.startsWith('draft')||action==='initialSubmit')&&[403,409].includes(e.status)){
         if(mode.value==='active'&&e.status===409){
           const latest=await props.call('paperFind',{site:paper.value.site,number:paper.value.number})
           if(latest.start&&latest.waiting){
@@ -422,7 +468,7 @@ async function send(action,body){
 }
 async function lookup(cancel){
   if(cancel&&!await confirm('确认作废未提交的请求？已保存的结果仍会返回。','确认作废'))return
-  run(async()=>done(await tracker.lookup(({key})=>props.call(tracker.read()?.operation.startsWith('draft')?'draftReceipt':'paperReceipt',{key,cancel}))))
+  run(async()=>done(await tracker.lookup(({key})=>props.call(tracker.read()?.operation==='initialSubmit'?'initialReceipt':tracker.read()?.operation.startsWith('draft')?'draftReceipt':'paperReceipt',{key,cancel}))))
 }
 async function confirm(message,label){
   try{await ElMessageBox.confirm(message,'核对操作',{confirmButtonText:label,cancelButtonText:'返回'});return true}
@@ -509,9 +555,18 @@ function saveCalendar(){
     <ElButton v-if="view.source==='ledger'" size="small" :icon="ArrowLeft" :disabled="busy||editingPhotos||pending" @click="leave('ledger')">返回来料台账</ElButton>
   </div>
   <div class="report-title">
-    <h1>{{base?.name||standards?.name||paper.code}} · IQC 检验报告</h1>
-    <ElTag :type="current.saved?'info':'primary'">{{current.draft?.saved?'初检 · 草稿':current.saved?'初检 · 已建批':'初检 · 录入中'}}</ElTag>
+    <h1>{{submitted?.name||base?.name||standards?.name||paper.code}} · IQC 检验报告</h1>
+    <ElTag v-if="receipt" type="info">初检 · 只读</ElTag>
+    <ElTag v-else :type="current.saved?'info':'primary'">{{current.draft?.saved?'初检 · 草稿':current.saved?'初检 · 已建批':'初检 · 录入中'}}</ElTag>
   </div>
+  <template v-if="receipt">
+    <strong v-if="!submitted">{{notice}}</strong>
+    <div v-if="problem" class="notice bad" role="alert">{{problem}}
+      <ElButton v-if="receipt.id" @click="openSubmitted(receipt)">重新读取</ElButton>
+    </div>
+    <InitialReport v-if="submitted" :report="submitted"/>
+  </template>
+  <template v-else>
   <div class="report-info">
     <div class="facts">
       <span v-if="showSite">收货厂区<b>{{site?.name}}</b></span><span>收货单号<b>{{paper.number}}</b></span>
@@ -542,14 +597,15 @@ function saveCalendar(){
     <span v-else-if="current.saved">首次保存 {{dateTime(current.saved)}} · 已建批，尚未提交正式报告。</span>
     <span v-else>首次保存草稿时建立批次。返回后计时不重置。</span>
   </div>
-  <DraftEditor v-if="form" v-model="form" :actor="actor" :call="call" :base="base" :latest="latestTemplate" :upgrade="upgrade" :paper="paper"
+  <DraftEditor v-if="form" ref="editor" :review="reportCheck" v-model="form" :actor="actor" :call="call" :base="base" :latest="latestTemplate" :upgrade="upgrade" :paper="paper"
     :writable="writable" :history="trail" :locked="busy||pending||stale||waiting" @refresh="checkLatest" @adopt="adopt" @undo="undoUpgrade"
     @busy="v=>{editingPhotos=v;loading=v}"/>
   <div v-else-if="standards" class="report-points">
     <StandardPoints :form="standards" readonly/>
   </div>
   <div ref="saveBar" v-if="pending||conflict||form&&!stale" class="submit-strip">
-    <small :class="{bad:problem}">{{problem||(waiting?'待核实后再保存':pending?'请核对上次结果':'草稿未正式提交')}}</small>
+    <small v-if="shownIssue&&reportCheck?.issue&&!problem&&!pending&&!waiting" class="bad" role="alert">{{reportCheck.issue.message}}</small>
+    <small v-else :class="{bad:problem}">{{problem||(waiting?'待核实后再保存':pending?'请核对上次结果':'草稿未正式提交')}}</small>
     <span class="spacer"/>
     <template v-if="pending">
       <ElButton type="danger" plain :disabled="busy" @click="lookup(true)">作废未提交请求</ElButton>
@@ -561,9 +617,11 @@ function saveCalendar(){
     <template v-else-if="form&&!stale">
       <small v-if="baseline!==snapshot()">有未保存的修改</small>
       <ElButton v-if="!current.saved" type="danger" plain :disabled="busy||editingPhotos" @click="discard">放弃检验</ElButton>
-      <ElButton type="primary" :loading="busy" :disabled="waiting||loading||editingPhotos" @click="saveDraft">保存初检草稿</ElButton>
+      <ElButton type="primary" :plain="!!initial" :loading="busy" :disabled="waiting||loading||editingPhotos" @click="saveDraft">保存初检草稿</ElButton>
+      <ElButton v-if="initial" type="primary" :disabled="waiting||loading||editingPhotos||!!upgrade" :loading="busy" @click="submitInitial">正式提交初检</ElButton>
     </template>
   </div>
+  </template>
  </section>
  <ElDialog v-else :model-value="true" :title="heading" :before-close="close" width="min(740px,94vw)" class="paper-window">
   <ElForm :disabled="busy||pending||stale" label-position="top" @submit.prevent>
