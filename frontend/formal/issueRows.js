@@ -39,13 +39,18 @@ export function display(r,k){
 }
 export const criteria=()=>({query:'',grade:'',model:'',phase:'',category:'',extra:false,filters:{},mode:'all',desc:false})
 const norm=s=>String(s).normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu,'')
+// Project drill-down includes the original occurrence, independently of the main table filters.
+export function repeatedRows(rows){
+  const ids=new Set(rows.filter(r=>r.ordinal>0).map(r=>r.issue))
+  return rows.filter(r=>ids.has(r.issue))
+}
 export function filterRows(rows,q,labels){
   const query=q.query.trim()
   const exact=/^\d+(?:\.\d+)?$/.test(query)
   const words=query.split(/\s+/).map(norm)
   return rows.filter(r=>{
     const e=r.entry
-    if(q.mode==='repeat'&&!r.ordinal||q.grade&&e.grade!==q.grade||q.category&&e.category!==q.category||
+    if(q.grade&&e.grade!==q.grade||q.category&&e.category!==q.category||
       q.phase&&r.phase!==q.phase||q.model&&!e.models.some(m=>m.id===q.model))return false
     if(!Object.entries(q.filters).every(([k,v])=>{
       const text=display(r,k)

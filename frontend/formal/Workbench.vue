@@ -477,8 +477,8 @@ onUnmounted(()=>{
       <PaperList v-else-if="data&&onLedger" :data="data" :filters="filters.ledger" :other="other" :selected="selected"
         @open="openPaper" @go="openArea" @inspect="inspect"/>
       <template v-else-if="data&&(snapshot||view==='issues')">
-      <IssueLedger v-if="view==='issues'&&data.issues?.length" ref="ledgerPage" :actor="actor" :call="call" :rows="data.qe?.rows??[]"
-        :items="data.issues" :state="issueState" @project="openProject" @reload="refreshScope()"/>
+      <IssueLedger v-if="view==='issues'&&data.issues?.length" :key="actor.account" ref="ledgerPage" :actor="actor" :call="call" :rows="data.qe?.rows??[]"
+        :items="data.issues" :state="issueState" @project="openProject" @reload="refreshScope()" @recheck="refreshScope(true)"/>
       <ProjectHome v-if="view==='projects'" full :data="data" :lists="{}" :actor="actor" :scroll="projectScroll.projects"
         :empty-reason="emptyReason" :selected="selected" @project="openProject"/>
       <section v-if="snapshot&&(!['projects','issues'].includes(view)||snapshot.total||view==='issues'&&!data.issues?.length)" :inert="ledgerPage?.editing" class="desk">

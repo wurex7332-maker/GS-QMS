@@ -4,8 +4,8 @@ import {ElButton,ElCheckbox,ElIcon,ElInput,ElTag} from 'element-plus'
 import {Sort,Plus} from '@element-plus/icons-vue'
 import {ElDialog,mayDiscard} from '../src/iqcDialog'
 import {columns} from './issueRows'
-const props=defineProps(['book','project','busy','error','pending','offline'])
-const emit=defineEmits(['close','save','verify','retry'])
+const props=defineProps(['book','project','busy','error','pending','offline','held','recovering'])
+const emit=defineEmits(['close','save','verify','retry','resume'])
 const order=ref(columns(props.book)),fields=ref(props.book.fields.map(f=>({...f})))
 const label=ref(''),message=ref('')
 const initial=JSON.stringify(order.value)
@@ -30,6 +30,7 @@ async function close(){
   if(!props.busy&&await mayDiscard(dirty.value,'栏位设置'))emit('close')
 }
 function apply(){
+  if(props.held||props.offline||props.pending)return
   if(label.value.trim())add()
   if(message.value)return
   if(!dirty.value)return emit('close')
@@ -41,7 +42,14 @@ function apply(){
 </script>
 <template>
   <ElDialog :model-value="true" title="自定义栏位" class="qe-formal" width="min(500px,95vw)" :before-close="close">
-    <div v-show="!offline" class="qi-settings" :inert="busy||pending">
+    <div v-if="held&&!offline" class="qi-settings">
+      <b>本次未应用的栏位设置</b>
+      <p v-for="f in fields.filter(f=>!f.id)" :key="f.label">新增　{{f.label}}</p>
+      <p v-if="label">正在填写　{{label}}</p>
+      <p v-if="fields.some(f=>f.id&&book.fields.some(o=>f.id===o.id&&f.active!==o.active))">已调整共享栏位的启用状态</p>
+      <p v-if="initial!==JSON.stringify(order)">个人布局调整尚未应用</p>
+    </div>
+    <div v-else-if="!offline" class="qi-settings" :inert="busy||pending">
       <b>我的布局</b>　<small>仅对本人有效</small>
       <p>拖动调整顺序，勾选显示。列宽可在表头拖动调整。</p>
       <div v-for="(c,n) in order" :key="c.name" draggable="true" class="field" @dragstart="source=n" @dragend="source=null" @dragover.prevent @drop.prevent="drop(n)">
@@ -62,9 +70,10 @@ function apply(){
       </div>
     </div>
     <template #footer>
-      <p v-if="message||error" role="alert" class="warning">{{message||error}}</p>
-      <ElButton :disabled="busy" @click="close">取消</ElButton><ElButton v-if="offline" type="primary" :loading="busy" @click="$emit('retry')">重新核对权限</ElButton>
+      <p v-if="message||error" role="alert" class="warning">{{held?error:message||error}}</p>
+      <ElButton :disabled="busy" @click="close">{{held?'放弃输入':'取消'}}</ElButton><ElButton v-if="offline||held&&!recovering" type="primary" :loading="busy" @click="$emit('retry')">重新核对权限</ElButton>
       <ElButton v-else-if="pending" type="primary" :loading="busy" @click="$emit('verify')">核对回执</ElButton>
+      <ElButton v-else-if="held" type="primary" :loading="busy" @click="$emit('resume')">继续编辑</ElButton>
       <ElButton v-else type="primary" :loading="busy" @click="apply">应用栏位</ElButton>
     </template>
   </ElDialog>
