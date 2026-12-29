@@ -111,3 +111,21 @@ test('AUTH-02 paired pages can choose roles independently, revoke for the whole 
   assert.ok(!gate.redeem(cookie,old))
   assert.ok(!gate.issue(id,cookie,'admin',3,right))
 })
+
+test('QE-01 second engineer requires its own configured test account',()=>{
+  const options={approved:()=>true,phones:{qe:'10000000008'}}
+  const original=browserPasses(options)
+  const page=original.begin()
+  assert.deepEqual(original.choices,[['qe','QE 工程师']])
+  assert.equal(original.issue(page.id,original.approve(page.id),'qe2',1),null)
+  assert.throws(()=>browserPasses({...options,phones:{...options.phones,qe2:options.phones.qe}}))
+  const phones={...options.phones,qe2:'10000000009'}
+  const both=browserPasses({...options,phones,credential:k=>({phone:phones[k],pw:'fixture-'+k})})
+  assert.deepEqual(both.choices,[...original.choices,['qe2','QE 工程师 B']])
+  const {id}=both.begin()
+  const cookie=both.approve(id)
+  const ticket=both.issue(id,cookie,'qe2',1)
+  assert.equal(ticket.phone,phones.qe2)
+  assert.equal(both.redeem(cookie,ticket),'fixture-qe2')
+  assert.equal(both.redeem(cookie,ticket),null)
+})

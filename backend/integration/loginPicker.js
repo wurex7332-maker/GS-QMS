@@ -4,7 +4,8 @@ import {randomUUID} from 'node:crypto'
 
 const defaults=['admin','iqc','qe']
 export const labels={admin:'主管理员',iqc:'IQC 检验员',qe:'QE 工程师',leader:'IQC 组长',
-  supervisor:'品质主管',manager:'品质经理',pe:'项目工程',engineering:'工程签核',purchase:'采购'}
+  supervisor:'品质主管',manager:'品质经理',pe:'项目工程',engineering:'工程签核',purchase:'采购',
+  qe2:'QE 工程师 B'}
 export function loginTarget(environment,origin){
   // An external Edge binding has no database attestation. Keep it test-only.
   if(environment!=='test'||(process.env.QMS_ENV&&process.env.QMS_ENV!=='test'))throw Error('仅限本机隔离测试服务')
