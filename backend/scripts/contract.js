@@ -46,7 +46,11 @@ const base = process.env.BASE_SHA
 if(base){
   const git=(...args)=>execFileSync('git',args,{encoding:'utf8'})
   if (git('ls-tree',base,'--','openapi.json')) {
-    const old = JSON.parse(git('show',base+':backend/openapi.json'))
+    // The Git blob can exceed execFileSync's default 1 MiB buffer.
+    const object=base+':backend/openapi.json'
+    const bytes=Number(git('cat-file','-s',object))
+    assert(Number.isSafeInteger(bytes)&&bytes>0,'Invalid OpenAPI blob size')
+    const old=JSON.parse(execFileSync('git',['cat-file','blob',object],{encoding:'utf8',maxBuffer:bytes+1}))
     for(const [path,item] of Object.entries(old.paths))
       assert.deepEqual(doc.paths[path],item,'Review compatibility before changing '+path)
   }
