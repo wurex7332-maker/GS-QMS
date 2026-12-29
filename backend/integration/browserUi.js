@@ -2,7 +2,7 @@
 // secret in the script. The private key remains a non-extractable CryptoKey.
 // Only the acceptance page installs this gate. Keep the real QMS request,
 // cancellation signal, schema validation and response. Never read its credentials.
-export function sessionGate(send,locks,report){
+export function sessionGate(send,locks,report,freeze=work=>work()){
   const lockName='qms-accept-transition'
   let current
   function begin(check){
@@ -46,15 +46,15 @@ export function sessionGate(send,locks,report){
         report('正在切换账号，请稍后再试')
         throw Error('login in progress')
       }
-      if(logout&&intent){
+      if(!logout||!intent)return send(url,options)
+      return freeze(async()=>{
         if(intent.state!=='guard'||!await intent.check()||current!==intent||Date.now()>=intent.until){
           report('未切换账号，请检查其他标签页或重新选择')
           throw Error('switch cancelled')
         }
         intent.state='exiting'
-      }
-      const response=await send(url,options)
-      if(logout&&intent&&current===intent){
+        const response=await send(url,options)
+        if(current!==intent)return response
         const receipt=response.status===200&&!response.redirected&&await response.clone().json().catch(()=>null)
         if(receipt?.done===true&&Object.keys(receipt).length===1&&Date.now()<intent.until){
           intent.state='confirmed'
@@ -64,8 +64,8 @@ export function sessionGate(send,locks,report){
         }
         intent.cancel()
         report('退出未确认，未切换账号，请刷新核对')
-      }
-      return response
+        return response
+      })
     }).then(result.resolve,error=>{
       if(logout&&intent&&current===intent){
         intent.cancel()
@@ -82,9 +82,47 @@ export function browserUi(mount,sessionGate){
   const target=location.origin+'/#/auth'
   const banner=document.getElementById('qms-helper-status')
   if(window!==top)return
+  // Each open page holds a shared lease while interactive. A switch queues
+  // exclusive access before asking every page to pause and rejoin the queue.
+  // A suspended/unresponsive page keeps its lease: fail closed on timeout.
+  const lease='qms-accept-interactive'
+  const peers=navigator.locks&&new BroadcastChannel(lease)
+  let yieldLease
+  const switching='正在核对并切换账号，请稍候…'
+  function joinQueue(){
+    // An existing signed-out form cannot edit business records. Its submit
+    // remains guarded by the separate transition lock.
+    if(!document.querySelector('.auth-login'))document.body.inert=true
+    navigator.locks.request(lease,{mode:'shared'},()=>{
+      document.body.inert=false
+      if(banner?.textContent===switching)banner.textContent=''
+      return new Promise(resolve=>{yieldLease=resolve})
+    }).catch(()=>{
+      document.body.inert=false
+      if(banner)banner.textContent='无法核对窗口状态，请刷新页面'
+    })
+  }
+  function pause(){
+    if(!yieldLease)return
+    const release=yieldLease
+    yieldLease=undefined
+    if(banner&&!banner.textContent)banner.textContent=switching
+    release()
+    joinQueue()
+  }
+  if(peers){
+    peers.onmessage=pause
+    joinQueue()
+  }
+  async function freeze(work){
+    const task=navigator.locks.request(lease,{signal:AbortSignal.timeout(5000)},work)
+    peers.postMessage('pause')
+    pause()
+    return task
+  }
   const gate=sessionGate(window.fetch.bind(window),navigator.locks,message=>{
     if(banner)banner.textContent=message
-  })
+  },freeze)
   window.fetch=gate.request
   // Existing receipts belong to an account and can outlive their editor.
   // Read only the keys; never pass pending data to another user.

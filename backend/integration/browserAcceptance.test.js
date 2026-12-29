@@ -175,14 +175,28 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   assert.equal(attempts,before)
   // While the new ticket is being issued, a competing tab cannot replace
   // the shared session, even when its login form was already open.
+  const peer=await ctx.newPage()
+  await peer.goto(url)
+  await expect(peer.getByRole('button',{name:'历史报告',exact:true})).toBeVisible()
+  await p.bringToFront()
+  const exiting=p.waitForRequest(r=>r.url().endsWith('/auth/logout')),continueExit=Promise.withResolvers()
+  await p.route('**/auth/logout',async route=>{
+    await continueExit.promise
+    await route.continue()
+  },{times:1})
   const resume=Promise.withResolvers()
   await p.route('**/_accept/issue',async route=>{
     await resume.promise
     await route.continue()
   },{times:1})
   await switchTo('主管理员')
-  await expect(p.getByText('正在填入…',{exact:true})).toBeVisible()
   try{
+    await exiting
+    // Neither workbench may begin editing between the last guard and response.
+    for(const tab of [p,peer])await expect(tab.locator('body')).toHaveAttribute('inert','')
+  }finally{continueExit.resolve()}
+  try{
+    await expect(p.getByText('正在填入…',{exact:true})).toBeVisible()
     await other.getByRole('combobox',{name:'模拟账号'}).press('i')
     await expect(other.getByPlaceholder('请输入手机号')).toHaveValue(phones.iqc)
     await other.getByRole('button',{name:'登录',exact:true}).click()
@@ -190,6 +204,9 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
     assert.equal(attempts,before)
   }finally{resume.resolve()}
   await expect(button('账号管理')).toBeVisible()
+  await expect(peer.getByRole('combobox',{name:'模拟账号'})).toBeVisible()
+  await expect(peer.getByRole('button',{name:'历史报告',exact:true})).toHaveCount(0)
+  await peer.close()
   assert.equal((await api(sessionCookie+beforeCookie.value)).statusCode,401)
   assert.ok((await ctx.cookies(origin)).some(c=>c.name==='__Host-qms'&&c.value===original))
   assert.equal(attempts,before+1)

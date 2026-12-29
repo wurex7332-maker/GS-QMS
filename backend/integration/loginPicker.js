@@ -99,8 +99,9 @@ export function mount({target,token,choices,editorLock,gate},pick,forget){
     const title=document.createElement('strong')
     title.style.fontSize='19px'
     title.textContent='切换测试账号'
+    const prototype=!!exit.closest('.join-top')
     const note=document.createElement('p')
-    note.textContent=onSelect?'选择测试账号后自动填入，点击登录进入工作台。':gate?'选择后退出当前账号并自动登录所选账号。其他标签页也会退出，请先保存工作。':'选择后退出当前账号，自动填入新账号。其他标签页也会退出，请先保存工作。'
+    note.textContent=onSelect||prototype?'选择测试账号后自动填入，点击登录进入工作台。':gate?'选择后退出当前账号并自动登录所选账号。其他标签页也会退出，请先保存工作。':'选择后退出当前账号，自动填入新账号。其他标签页也会退出，请先保存工作。'
     note.style.cssText='font-size:13px;color:#536d84;margin:8px 0 16px'
     const grid=document.createElement('div')
     grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:10px'
@@ -126,7 +127,7 @@ export function mount({target,token,choices,editorLock,gate},pick,forget){
           return
         }
         dialog.close()
-        remember(key,exit)
+        remember(key,prototype?undefined:exit)
         // Only a successful response to this guarded exit can arm sign-in.
         exit.click()
       }
