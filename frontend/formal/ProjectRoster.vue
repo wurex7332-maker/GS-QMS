@@ -6,7 +6,7 @@ import {assists} from './projectRoster.js'
 import {stageLane} from './qePlan.js'
 import ProjectSchedule from './ProjectSchedule.vue'
 
-const props=defineProps({people:Array,filters:Object})
+const props=defineProps({people:Array,filters:Object,ledgers:Array})
 defineEmits(['project'])
 const state=props.filters
 const left=ref(),right=ref(),panel=ref(),compact=ref(false)
@@ -131,11 +131,12 @@ function remember({scrollTop,scrollLeft}){
         <ElTableColumn label="本阶段目标" min-width="105">
           <template #default="{row}">{{current(row.project).target||'未设置'}}</template>
         </ElTableColumn>
-        <ElTableColumn label="操作" :width="compact?102:238" class-name="roster-actions" fixed="right">
+        <ElTableColumn label="操作" :width="compact?102:ledgers.length?316:238" class-name="roster-actions" fixed="right">
           <template #default="{row}">
             <ElButton size="small" link type="primary" :aria-expanded="state.plan===row.project.id"
               :icon="state.plan===row.project.id?ArrowUp:ArrowDown"
               @click="state.plan=state.plan===row.project.id?'':row.project.id">{{state.plan===row.project.id?'收起计划':'查看计划'}}</ElButton>
+            <ElButton v-if="ledgers.some(item=>item.id===row.project.id)" size="small" type="primary" link @click="$emit('project',row,'issues')">进入台账</ElButton>
             <ElButton size="small" @click="$emit('project',row,'edit')">{{row.edit?'项目设置':'查看项目'}}</ElButton>
             <ElButton size="small" @click="$emit('project',row,'history')">变更记录</ElButton>
           </template>

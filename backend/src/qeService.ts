@@ -83,6 +83,12 @@ export async function handleQe(db:Client,actor:Session,kind:QeAction,input:unkno
   if(!roles.length)deny(403)
   if(prior&&'id' in cmd&&(cmd.version!==prior.version||cmd.membersVersion!==prior.membersVersion||
     cmd.stageVersion!==prior.stageVersion))deny(409)
+  if(prior&&(kind==='qeAdvance'||kind==='qeAdvanceOpen')){
+    // All registered issues are open until closure and voiding land.
+    const count=(await db.query('select count(*)::int as n from qe_issue where project=$1',[prior.id])).rows[0].n
+    if(count!==('confirmedOpen' in cmd?cmd.confirmedOpen:0))deny(409)
+  }
+  const action=kind==='qeAdvanceOpen'?'qeAdvance':kind
   const p='project' in cmd?await revise(db,prior?.id??randomUUID(),cmd.project,prior):await advance(db,prior!)
   const operation=prior?'edit':'add'
   const role=roles.find(g=>allows(g,p,operation)&&
@@ -99,6 +105,6 @@ export async function handleQe(db:Client,actor:Session,kind:QeAction,input:unkno
   await db.query(`insert into qe_event(actor,account,request_key,request_id,author,action,project,
     version,digest,role_id,role_version,snapshot,members)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-    [...who,requestId,actor.name,kind,p.id,p.version,digest,role.id,role.version,p,JSON.stringify(names(members(p)))])
-  return {state:'done',action:kind,requestId,id:p.id,version:p.version}
+    [...who,requestId,actor.name,action,p.id,p.version,digest,role.id,role.version,p,JSON.stringify(names(members(p)))])
+  return {state:'done',action,requestId,id:p.id,version:p.version}
 }

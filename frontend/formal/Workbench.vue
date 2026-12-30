@@ -41,6 +41,17 @@ function openArea(area){
 }
 import ProjectHome from './ProjectHome.vue'
 import ProjectEditor from './ProjectEditor.vue'
+import IssueLedger from './IssueLedger.vue'
+const ledgerPage=ref()
+const issueState=reactive({project:'',source:'home',books:{},locate:null})
+async function openIssues(id,issue,grade){
+  if(view.value==='projects'||view.value==='home')issueState.source=view.value
+  await load('issues',false,0,undefined,{id,issue,grade})
+}
+async function recheckLedger(){
+  await nextTick()
+  if(view.value==='issues')await ledgerPage.value?.check()
+}
 const editor=ref(),projectScroll={home:{},projects:{}}
 const projectNotice=ref(''),drafts=new Map()
 const checkingScope=ref(false)
@@ -73,11 +84,13 @@ function refreshScope(fresh=false){
   projectCheck=(async()=>{
     try{
       const result=await props.call('qeProjects')
+      const items=state.issues?(await props.call('issueProjects')).items:undefined
       if(generation!==scopeGeneration||request!==serial||state!==data.value)return
       const notice=changeNotice(state.qe,result)
       editor.value?.reconcile(result)
       if(notice)projectNotice.value=notice
-      data.value={...state,qe:result}
+      data.value={...state,qe:result,issues:items}
+      if(view.value==='issues')await recheckLedger()
       if(deferredRefresh.value&&!editor.value?.opened)resumeProjects()
       return result
     }catch(e){
@@ -86,7 +99,12 @@ function refreshScope(fresh=false){
       deferredRefresh.value=false
       if(e.status===403){
         projectNotice.value='项目权限已更新，原项目不可继续办理。'
+        // A revoked session may no longer display an old project even when
+        // navigation would normally wait for an unsaved-change prompt.
+        invalidate('项目或问题授权已变化，请核对新的访问范围。')
         await load()
+      }else if(ledgerPage.value){
+        ledgerPage.value.suspend()
       }else invalidate('暂时无法核验项目权限，请刷新工作台。')
     }finally{
       if(generation===scopeGeneration)clearScopeCheck()
@@ -95,6 +113,8 @@ function refreshScope(fresh=false){
   return projectCheck
 }
 async function openProject(record,mode){
+  if(mode==='issues')return openIssues(record.project.id)
+  if(ledgerPage.value?.editing)return
   const current=await refreshScope()
   if(!current)return
   if(!record){
@@ -112,6 +132,8 @@ async function openProject(record,mode){
 const deferredRefresh=ref(false)
 function reloadProjects(id,action){
   deferredRefresh.value=false;selected.value=id;projectNotice.value=''
+  // A receipt may belong to a different project. Never retarget a live ledger.
+  if(view.value==='issues')return refreshScope(true)
   projectScroll[view.value].created=action==='qeCreate'?id:null
   load(view.value,false,0,id)
 }
@@ -121,6 +143,11 @@ function resumeProjects(){
 function expireView(result){
   // Detach the expired query, not the open editor. Writes still use the original
   // revision, and the server always checks the current grant in the transaction.
+  if(view.value==='issues'&&ledgerPage.value){
+    clearIssueSnapshot()
+    void refreshScope(true)
+    return
+  }
   if(editor.value?.opened){
     deferredRefresh.value=true
     rows.value=[];snapshot.value=undefined
@@ -155,7 +182,10 @@ async function navigate(id){
   emit('adminTab',id,true)
   await load('admin')
 }
-async function exit(){if(await props.canLeave())emit('logout')}
+async function exit(){
+  if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
+  if(await props.canLeave())emit('logout')
+}
 const data=shallowRef(),rows=shallowRef([]),view=ref('home'),show=ref(false),loading=ref(false),problem=ref('')
 const labels={progress:'检验进度',result:'结论',decision:'处置结果',defect:'不良描述',picture:'图片',measure:'实测数据',opinion:'签核意见',performance:'绩效'}
 const columns=computed(()=>Object.keys(labels).filter(k=>rows.value.some(r=>k in r.fields)))
@@ -182,6 +212,7 @@ const iqc=computed(()=>['iqc','combined'].includes(home.value))
 const qe=computed(()=>['qe','combined'].includes(home.value))
 const lead=computed(()=>data.value?.rights.some(r=>r.profile==='leader'))
 const heading=computed(()=>{
+  if(view.value==='issues'&&data.value?.issues?.length)return '问题点跟进主表'
   if(onLedger.value)return '来料检验台账'
   if(onHistory.value)return '历史报告查询'
   if(view.value!=='home')return areas[view.value]
@@ -246,7 +277,12 @@ function invalidate(message){
   lists.value={};access.value=directory.value=undefined
   data.value=snapshot.value=detail.value=undefined;rows.value=[];show.value=showDetail.value=false
 }
+function clearIssueSnapshot(){
+  rows.value=[];snapshot.value=undefined
+  showDetail.value=false;detail.value=undefined
+}
 async function drill(id){
+  if(ledgerPage.value?.editing||!snapshot.value)return
   const n=++serial
   loading.value=true
   try{
@@ -254,11 +290,16 @@ async function drill(id){
     if(n!==serial)return
     detail.value=result.rows[0]
     showDetail.value=true
-  }catch(e){if(n===serial)invalidate(e.message)}
-  finally{if(n===serial)loading.value=false}
+  }catch(e){
+    if(n===serial){
+      if(ledgerPage.value){clearIssueSnapshot();problem.value='旧查询已失效，请刷新工作台。'}
+      else invalidate(e.message)
+    }
+  }finally{if(n===serial)loading.value=false}
 }
-async function load(next=view.value,open=false,keepPage=0,locate){
+async function load(next=view.value,open=false,keepPage=0,locate,requested){
   if(editor.value?.opened)return
+  if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
   if((props.locked||props.pendingAccount&&view.value==='admin') && next!=='admin')return
   if(view.value==='admin'&&next!=='admin'&&!await props.canLeave())return
   clearScopeCheck()
@@ -300,7 +341,21 @@ async function load(next=view.value,open=false,keepPage=0,locate){
         problem.value='纸单授权已变化，请按最新范围重新打开。已开始的检验计时保留。'
       }else paperView.value={...paperView.value,home:d.paper}
     }
-    if((next==='projects'||next==='home'&&['qe','combined'].includes(homeFor(d.rights)))&&d.menu.includes('projects')){
+    if(['projects','home','issues'].includes(next)&&d.menu.includes('issues')){
+      d.issues=(await props.call('issueProjects')).items
+      if(n!==serial)return
+    }
+    if(requested?.id){
+      if(!d.issues?.some(r=>r.id===requested.id)){
+        const source=issueState.source
+        await load(source)
+        if(n+1===serial)problem.value='原项目已不在可查看范围，请重新选择项目。'
+        return
+      }
+      issueState.project=requested.id
+      issueState.locate=requested.issue?{issue:requested.issue}:null
+    }
+    if((next==='issues'||next==='projects'||next==='home'&&['qe','combined'].includes(homeFor(d.rights)))&&d.menu.includes('projects')){
       d.qe=await props.call('qeProjects')
       d.locate=locate
       if(n!==serial)return
@@ -331,7 +386,7 @@ function visibleProjects(){
   if(!document.hidden&&data.value?.qe)void refreshScope(true)
 }
 function focused(){
-  if(editor.value?.opened||editor.value?.busy)return visibleProjects()
+  if(ledgerPage.value||editor.value?.opened||editor.value?.busy)return visibleProjects()
   if(view.value==='projects'&&!show.value&&!showDetail.value&&!loading.value)return load('projects')
   if(view.value!=='admin'&&!loading.value)load(view.value,show.value,snapshot.value?.page)
 }
@@ -364,16 +419,19 @@ onUnmounted(()=>{
       </div>
     </div>
     <header v-else-if="!paperPage" class="desk-bar" :class="qe&&!iqc?'qdesk-heading qhead':'desk-titlebar'">
+      <ElButton v-if="view==='issues'" size="small" @click="load('home')">‹ 返回工作台</ElButton>
+      <ElButton v-if="view==='issues'&&issueState.source==='projects'" size="small" @click="load('projects')">‹ 返回我的项目</ElButton>
       <div>
         <small>GS QMS　/　{{qe&&!iqc?'新产品质量':iqc&&!qe?'来料检验':'品质管理'}}</small>
         <h1 :aria-label="view==='home'&&!heading.includes('我的工作台')?'我的工作台 · '+heading:heading">{{heading}}</h1>
       </div>
       <small v-if="view==='home'&&data&&(qe||iqc)">我的待办 {{data.tasks.length+personal}} 项</small>
+      <div v-if="view==='issues'" id="qe-issue-head"></div>
       <span class="identity">{{actor.name}}　{{actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':''}}</span>
-      <ElButton size="small" v-if="view!=='home'" @click="load('home')">{{onLedger?'返回 IQC 工作台':'返回工作台'}}</ElButton>
+      <ElButton size="small" v-if="view!=='home'&&view!=='issues'" @click="load('home')">{{onLedger?'返回 IQC 工作台':'返回工作台'}}</ElButton>
       <ElButton size="small" v-if="onHistory&&historySource==='ledger'&&data?.menu.includes('ledger')" @click="load('ledger')">返回来料台账</ElButton>
       <ElButton size="small" v-if="actor.duty" :disabled="locked||busy" @click="navigate('accounts')">账号管理</ElButton>
-      <ElButton size="small" :loading="loading" @click="load()">刷新工作台</ElButton>
+      <ElButton v-if="view!=='issues'||!ledgerPage" size="small" :loading="loading" @click="load()">刷新工作台</ElButton>
       <ElButton size="small" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
       <ElButton size="small" :disabled="busy" @click="exit">退出登录</ElButton>
     </header>
@@ -397,7 +455,7 @@ onUnmounted(()=>{
           <PaperList compact :data="data" :filters="filters.home" :other="other" :selected="selected"
             @open="openPaper" @go="openArea" @inspect="inspect"/>
         </IncomingHome>
-        <ProjectHome v-if="qe" :scroll="projectScroll.home" :actor="actor" @project="openProject" :data="data" :lists="lists" :empty-reason="emptyReason" :selected="selected" @open="load" @inspect="inspect"/>
+        <ProjectHome v-if="qe" :scroll="projectScroll.home" :actor="actor" @project="openProject" :data="data" :lists="lists" :empty-reason="emptyReason" :selected="selected" @open="load" @inspect="inspect" @issues="openIssues"/>
         <section v-if="sourceAreas.length||!data.menu.length" class="desk">
           <div class="links">
             <ElButton v-for="a in sourceAreas" :key="a" @click="load(a)">{{areas[a]}}</ElButton>
@@ -418,10 +476,12 @@ onUnmounted(()=>{
       </template>
       <PaperList v-else-if="data&&onLedger" :data="data" :filters="filters.ledger" :other="other" :selected="selected"
         @open="openPaper" @go="openArea" @inspect="inspect"/>
-      <template v-else-if="data&&snapshot">
+      <template v-else-if="data&&(snapshot||view==='issues')">
+      <IssueLedger v-if="view==='issues'&&data.issues?.length" :key="actor.account" ref="ledgerPage" :actor="actor" :call="call" :rows="data.qe?.rows??[]"
+        :items="data.issues" :state="issueState" @project="openProject" @reload="refreshScope()" @recheck="refreshScope(true)"/>
       <ProjectHome v-if="view==='projects'" full :data="data" :lists="{}" :actor="actor" :scroll="projectScroll.projects"
         :empty-reason="emptyReason" :selected="selected" @project="openProject"/>
-      <section v-if="view!=='projects'||snapshot.total" class="desk">
+      <section v-if="snapshot&&(!['projects','issues'].includes(view)||snapshot.total||view==='issues'&&!data.issues?.length)" :inert="ledgerPage?.editing" class="desk">
       <div class="summary">
         <ElTag v-if="onHistory" type="info">只读查询</ElTag>
         <span>数据截至 {{new Date(snapshot.cutoff).toLocaleString()}} · 共 {{snapshot.total}} 条</span>
@@ -430,7 +490,7 @@ onUnmounted(()=>{
       <ElTable :data="rows" :empty-text="onHistory?'当前授权范围内暂无历史报告，已建批但未正式提交的来料请查台账。':emptyReason(view)" max-height="65vh">
         <ElTableColumn type="index" :index="(snapshot.page-1)*snapshot.filter.size+1" label="序号" width="68"/>
         <ElTableColumn v-for="k in columns" :key="k" :label="labels[k]" :prop="'fields.'+k" min-width="138"/>
-        <ElTableColumn width="90" label="详情"><template #default="{row}"><ElButton size="small" :disabled="loading" @click="drill(row.id)">{{onHistory?'查看详情':'下钻'}}</ElButton></template></ElTableColumn>
+        <ElTableColumn width="90" label="详情"><template #default="{row}"><ElButton size="small" :disabled="loading||ledgerPage?.editing" @click="drill(row.id)">{{onHistory?'查看详情':'下钻'}}</ElButton></template></ElTableColumn>
       </ElTable>
       <div class="summary" v-if="snapshot.total>snapshot.filter.size">
         <ElButton :disabled="snapshot.page===1||loading" @click="load(view,false,snapshot.page-1)">上一页</ElButton>

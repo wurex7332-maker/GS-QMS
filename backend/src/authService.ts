@@ -1,6 +1,9 @@
 import {draftApi,type DraftAction} from './draftContract.ts'
 import {handleDraft,recoverDraftFiles} from './draftService.ts'
 import {qeApi,type QeAction} from './qeContract.ts'
+import {issueApi,type IssueAction} from './qeIssueContract.ts'
+import {handleIssue} from './qeIssueService.ts'
+import {recoverIssueFiles,collectDraftImages} from './qeIssueImages.ts'
 import {handleQe} from './qeService.ts'
 import {paperApi,type PaperAction} from './paperContract.ts'
 import {handlePaper} from './paperService.ts'
@@ -173,11 +176,11 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
     const secret=password?await protect(password):undefined
     const db=await pool.connect()
     let created:string|undefined
-    const draftFiles:string[]=[]
+    const draftFiles:string[]=[],issueFiles:string[]=[]
     async function apply(){
       if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
       // Serialize short administrative changes to avoid opposite-order peer locks.
-      if(cmd || kind in draftApi || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
+      if(cmd || kind in issueApi || kind in draftApi || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
       // Login replaces the cookie's previous session. Wait for that session's
       // admitted work; queued requests must read it again after this lock.
       if(ctx.cookie) await lockRequest(db,['auth_session',digest(ctx.cookie)])
@@ -191,6 +194,11 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
       const actor=await current(db,ctx,epoch,kind)
       if(kind in draftApi){
         const data=await handleDraft(db,actor,kind as DraftAction,input,ctx.id,root,draftFiles)
+        await current(db,ctx,epoch,kind)
+        return {data}
+      }
+      if(kind in issueApi){
+        const data=await handleIssue(db,actor,kind as IssueAction,input,ctx.id,root,issueFiles)
         await current(db,ctx,epoch,kind)
         return {data}
       }
@@ -247,7 +255,7 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
       return {data:authApi[kind].output.parse(data)}
     }
     try{
-      return await transaction(db,async()=>{
+      const response=await transaction(db,async()=>{
         const result=await apply()
         authApi[kind].output.parse(result.data)
         if(key) await current(db,ctx,epoch,kind)
@@ -255,7 +263,13 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
           values($1,$2,$3,$4)`,[ctx.id,info.actor,info.operator,cmd?.action??kind])
         return result
       })
+      if(kind==='issueSave'){
+        try{await collectDraftImages(db,root)}
+        catch{console.error('问题草稿附件待回收',ctx.id)}
+      }
+      return response
     }catch(error){
+      if(issueFiles.length)await recoverIssueFiles(db,root,issueFiles)
       if(draftFiles.length)await recoverDraftFiles(db,root,draftFiles)
       if(created) await recoverUpload(db,root,created)
       throw error
