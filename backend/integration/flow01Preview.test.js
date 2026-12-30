@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {initialSetup} from './initialSetup.js'
 import {emptyDraft} from '../dist/draftContract.js'
+import {signExamples} from '../preview/signExamples.js'
 import {flowExamples} from '../preview/flowExamples.js'
 
 test('FLOW-01 isolated preview seeding scopes two signing roles to the sample item and takeover to one report',async t=>{
@@ -48,4 +49,15 @@ test('FLOW-01 isolated preview seeding scopes two signing roles to the sample it
     assert.equal(items[0].site,'虚构试用厂')
     assert.equal((await call(u,'initialRead',{id:receipt.report})).inspector,a.name)
   }
+  const vendor=randomUUID()
+  await query("insert into iqc_vendor values ($1,'虚构精工甲')",[vendor])
+  await query("insert into iqc_reading_feed values ('complaint','虚构资料',true,true)")
+  for(let n=0;n<2;n++)await signExamples(owner,(kind,data)=>call(a,kind,data),key,emptyDraft)
+  const samples=(await call(c,'flowTasks')).items.filter(r=>r.paper.startsWith('SIGN-'))
+  assert.equal(samples.length,2)
+  const {source,seat,report}=samples.find(r=>r.paper==='SIGN-02')
+  const data=await call(c,'flowSignLookup',{source,seat,report})
+  assert.equal(data.hasSupplier,true)
+  assert.equal(data.entries.filter(n=>n.kind==='complaint').length,1)
+  assert.equal((await query('select * from iqc_sign_vote')).rowCount,0)
 })

@@ -193,9 +193,9 @@ onBeforeUnmount(()=>{request++})
       <ElSelect v-else v-model="f.state" placeholder="全部状态" clearable>
         <ElOption v-for="s in states" :key="s" :value="s"/>
       </ElSelect>
-      <ElCheckbox v-if="paper.supplierId" v-model="f.mine">仅本供应商</ElCheckbox>
+      <ElCheckbox v-if="data.hasSupplier ?? !!paper.supplierId" v-model="f.mine">仅本供应商</ElCheckbox>
       <small v-else>供应商未关联档案，可按名称筛选</small>
-      <ElCheckbox v-if="history&&data.canDetails&&!missing.includes('concession')" v-model="f.onlyWaiver">有历史特采</ElCheckbox>
+      <ElCheckbox v-if="history&&data.canDetails&&(!missing.includes('concession')||data.history.some(r=>r.effective==='特采'))" v-model="f.onlyWaiver">有历史特采</ElCheckbox>
       <ElButton size="small" @click="reset">重置筛选</ElButton>
     </div>
     <div class="source"><span>共 {{rows.length}} {{history?'批':'条'}}</span>
@@ -212,7 +212,7 @@ onBeforeUnmount(()=>{request++})
       <ElTableColumn label="初检" prop="decision" width="80"/>
       <ElTableColumn label="有效处置" width="108"><template #default="{row}">{{row.effective||'—'}}</template></ElTableColumn>
       <ElTableColumn label="当前状态" prop="status" width="94"/>
-      <ElTableColumn v-if="data.canDetails" label="历史特采签署人" min-width="150"><template #default="{row}">{{row.details?(row.waiver?.by||'—'):'权限受限'}}</template></ElTableColumn>
+      <ElTableColumn v-if="data.canDetails" label="历史特采签署人" min-width="150"><template #default="{row}">{{row.details?(row.waiverBy||row.waiver?.by||'—'):'权限受限'}}</template></ElTableColumn>
       <ElTableColumn label="操作" fixed="right" align="center" width="112"><template #default="{row}"><ElButton size="small" @click="view(row)">查看详情</ElButton></template></ElTableColumn>
     </ElTable>
     <ElTable v-else :data="visible" row-key="id" :row-class-name="({row})=>row.id===selected?'picked':''"

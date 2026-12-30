@@ -6,7 +6,7 @@ import {backend,workspace,checkedTree,guard,read,folder,sha,version} from './pat
 import {workbench,inspection} from '../../tools/acceptance/hooks.mjs'
 
 export function identity(loc,rev){
-  return '提前试用 · '+loc.name.toUpperCase()+' · '+(loc.name==='iqc'?'FLOW-01':'QE-04')+
+  return '提前试用 · '+loc.name.toUpperCase()+' · '+(loc.name==='iqc'?'FLOW-02':'QE-04')+
     ' · '+rev.commit.slice(0,7)+' / '+rev.source.slice(0,8)
 }
 export function fingerprint(path){

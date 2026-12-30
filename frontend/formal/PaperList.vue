@@ -61,6 +61,9 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
 <template>
 <ElConfigProvider :locale="zhCn">
  <section class="panel recent receipts" :class="{ledger:!compact}" aria-label="来料清单">
+  <div v-if="compact&&mine.some(r=>r.initial?.flow?.labelDue)" class="label-notice" role="status">
+    工程和 QE 已签齐，您有 {{mine.filter(r=>r.initial?.flow?.labelDue).length}} 批待贴标。
+  </div>
   <div class="tools">
     <h2>{{compact?'来料待办':'未完成来料'}}</h2>
     <ElRadioGroup size="small" :model-value="f.scope" @change="reset" aria-label="工作范围">
@@ -147,6 +150,7 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
 </ElConfigProvider>
 </template>
 <style scoped>
+.label-notice{padding:8px 12px;margin-bottom:10px;border-radius:6px;background:#e7f7f2;color:#076a56}
 .buttons{display:flex;align-items:center;gap:6px}
 .receipts :deep(.el-table .buttons .el-button+.el-button){min-width:54px;margin-left:0}
 .receipts{box-sizing:border-box;width:100%;max-width:none;margin:0;min-width:0;padding:16px;background:white;border:1px solid #dce6f0;border-radius:10px}

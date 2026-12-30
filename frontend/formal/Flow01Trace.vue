@@ -1,4 +1,5 @@
 <script setup>
+import Flow02Opinion from './Flow02Opinion.vue'
 import {computed} from 'vue'
 import {beijing} from './paperRows'
 const props=defineProps({report:Object})
@@ -13,12 +14,17 @@ const seatNames={engineering:'工程',qe:'QE'}
     <div><span>系统判别</span><b>尺寸超差 {{report.system.over}} 项次</b><small>外观逐件异常 {{report.system.abnormal}} 项次 · 外观{{report.body.visual.decision}}</small></div>
     <div><span>IQC 人工判定</span><b class="bad">{{report.decision}}</b><small>{{report.inspector}} · {{beijing(report.submitted)}}</small></div>
     <div v-for="(name,seat) in seatNames" :key="seat">
-      <span>{{name}}建议</span><b>{{assigned(seat)?'待签署':self?'无需签核':'尚未送签'}}</b>
-      <small v-if="assigned(seat)">{{assigned(seat)}}</small>
+      <span>{{name}}建议</span>
+      <Flow02Opinion v-if="assigned(seat)&&flow.signing" :seat="seat" :name="assigned(seat)"
+        :signing="flow.signing" :current="flow.current===seat"/>
+      <b v-else>{{flow.status==='待签核'?'待签核':flow.signing?'意见受限':self?'无需签核':'尚未送签'}}</b>
     </div>
   </div>
   <p v-if="report.body.note">判定说明　{{report.body.note}}</p>
   <p v-if="self"><b>生效处置　{{self.result}}</b>　{{self.author}} · {{beijing(self.at)}}</p>
+  <p v-else-if="flow.signing?.effective"><b>生效处置　{{flow.effective}}</b>　{{flow.signing.basis}}
+    <span v-if="flow.effective==='特采'">　可贴特采标</span>
+  </p>
   <p v-else-if="flow.status==='待签核'">工程与 QE 意见尚未签齐，处置未生效。</p>
   <details v-if="flow.history.length"><summary>本批处置履历（{{flow.history.length}}）</summary>
     <p v-for="(e,i) in flow.history" :key="i">{{beijing(e.at)}}　{{e.author}}　

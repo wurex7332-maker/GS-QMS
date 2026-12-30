@@ -5,12 +5,19 @@ export async function readWithFlow(call,operation,payload={}){
   if(operation==='initialRead'||operation==='partReport'){
     if(data.decision!=='不合格')return data
     const flow=await call('flowStatus',{report:data.id})
+    if(flow.history?.some(e=>e.action==='request')||flow.status==='待贴标'&&!flow.effective){
+      flow.signing=await call('flowSignTrace',{report:data.id})
+      if(flow.signing.effective){
+        flow.effective=flow.signing.effective
+        flow.status='待贴标'
+      }
+    }
     return {...data,flow,status:flow.status}
   }
   if(operation==='initialList'||operation==='partLookup'){
     const rows=operation==='partLookup'?data.history:data.items
     if(!rows.some(r=>r.decision==='不合格'))return data
-    const result=await call('flowSummary',payload)
+    const result=await call('flowSummaryV2',payload)
     const current=new Map(result.items.map(x=>[x.report,x]))
     for(const row of rows){
       if(row.decision!=='不合格')continue
@@ -18,6 +25,7 @@ export async function readWithFlow(call,operation,payload={}){
       if(!state)throw Object.assign(Error('报告权限已变化，请重新读取'),{status:403})
       row.status=state.status
       row.effective=state.effective
+      row.waiverBy=state.waiverBy
     }
   }
   return data
@@ -26,7 +34,7 @@ export async function readWithFlow(call,operation,payload={}){
 export async function readQueue(call){
   const {items}=await call('initialQueue',{})
   if(!items.some(row=>row.decision==='不合格'))return items
-  const byBatch=new Map((await call('flowQueue',{})).items.map(r=>[r.batch,r]))
+  const byBatch=new Map((await call('flowQueueV2',{})).items.map(r=>[r.batch,r]))
   return items.map(r=>{
     if(r.decision!=='不合格')return r
     const flow=byBatch.get(r.batch)
