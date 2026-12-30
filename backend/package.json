@@ -10,6 +10,8 @@
     "check": "tsc --noEmit && npm --prefix ../frontend run check:formal && node scripts/contract.js",
     "test:p0": "node --test tests/*.test.js",
     "test:p1": "node --test --test-concurrency=1 integration/*.test.js",
+    "preview": "node preview/cli.js",
+    "preview:status": "node preview/cli.js status",
     "start": "node dist/main.js"
   },
   "dependencies": {
