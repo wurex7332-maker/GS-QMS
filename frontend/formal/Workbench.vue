@@ -8,6 +8,7 @@ import 'element-plus/theme-chalk/el-overlay.css'
 import 'element-plus/theme-chalk/el-empty.css'
 import 'element-plus/theme-chalk/el-icon.css'
 import {newFilters,paperRows,attachDrafts} from './paperRows'
+import InitialHistory from './InitialHistory.vue'
 import PaperList from './PaperList.vue'
 import {homeFor,incomingRows} from './home.js'
 import PaperDialog from './PaperDialog.vue'
@@ -18,7 +19,7 @@ const paperView=shallowRef(),paperPage=ref(false),paperDialog=ref()
 const filters=reactive({home:newFilters(),ledger:newFilters()})
 const position={home:0,ledger:0,projects:0}
 let firstQueue=true
-const historySource=ref('home')
+const historySource=ref('home'),initialHistory=reactive({}),historyPage=ref()
 const onHistory=computed(()=>view.value==='reports'&&iqc.value)
 const onLedger=computed(()=>view.value==='ledger'&&iqc.value)
 const assigned=computed(()=>data.value?.tasks.filter(t=>['ledger','reports'].includes(t.area))??[])
@@ -327,7 +328,10 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
     if((next==='home'||ledger)&&d.rights.some(r=>r.area==='ledger'&&['iqc','leader'].includes(r.profile))){
       const queue=await props.call('paperQueue')
       if(n!==serial)return
-      d.paper=attachDrafts(queue,(await props.call('draftDesk',{})).items)
+      const drafts=await props.call('draftDesk',{})
+      if(n!==serial)return
+      const submitted=queue.batches.length?await props.call('initialQueue',{}):{items:[]}
+      d.paper=attachDrafts(queue,drafts.items,submitted.items)
       if(n!==serial)return
       if(firstQueue){
         firstQueue=false
@@ -370,6 +374,7 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
     if(priorProjects&&(next==='home'||next==='projects'))projectNotice.value=changeNotice(priorProjects,d.qe)
     else if(!d.qe)projectNotice.value=''
     directory.value=roster;access.value=rights;lists.value=homeRows
+    if(next!=='reports')initialHistory.detail=null
     data.value=d;view.value=next;snapshot.value=result;rows.value=result?.rows??[];show.value=open
     if(!paperPage.value&&next in position)nextTick(()=>{if(n===serial)window.scrollTo(0,position[next])})
     const expires=Math.min(result?Date.parse(result.expires):Infinity,...d.rights.filter(r=>r.until).map(r=>Date.parse(r.until)))
@@ -430,6 +435,7 @@ onUnmounted(()=>{
       <span class="identity">{{actor.name}}　{{actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':''}}</span>
       <ElButton size="small" v-if="view!=='home'&&view!=='issues'" @click="load('home')">{{onLedger?'返回 IQC 工作台':'返回工作台'}}</ElButton>
       <ElButton size="small" v-if="onHistory&&historySource==='ledger'&&data?.menu.includes('ledger')" @click="load('ledger')">返回来料台账</ElButton>
+      <ElButton size="small" v-if="view==='reports'&&initialHistory.detail" :disabled="!historyPage" @click="historyPage.back()">返回查询结果</ElButton>
       <ElButton size="small" v-if="actor.duty" :disabled="locked||busy" @click="navigate('accounts')">账号管理</ElButton>
       <ElButton v-if="view!=='issues'||!ledgerPage" size="small" :loading="loading" @click="load()">刷新工作台</ElButton>
       <ElButton size="small" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
@@ -481,9 +487,10 @@ onUnmounted(()=>{
         :items="data.issues" :state="issueState" @project="openProject" @reload="refreshScope()" @recheck="refreshScope(true)"/>
       <ProjectHome v-if="view==='projects'" full :data="data" :lists="{}" :actor="actor" :scroll="projectScroll.projects"
         :empty-reason="emptyReason" :selected="selected" @project="openProject"/>
-      <section v-if="snapshot&&(!['projects','issues'].includes(view)||snapshot.total||view==='issues'&&!data.issues?.length)" :inert="ledgerPage?.editing" class="desk">
+      <InitialHistory ref="historyPage" v-if="view==='reports'" :call="call" :state="initialHistory"/>
+      <section v-if="snapshot&&!(view==='reports'&&(initialHistory.detail||!snapshot.total))&&(!['projects','issues'].includes(view)||snapshot.total||view==='issues'&&!data.issues?.length)" :inert="ledgerPage?.editing" class="desk">
       <div class="summary">
-        <ElTag v-if="onHistory" type="info">只读查询</ElTag>
+        <ElTag v-if="view==='reports'" type="info">其他授权记录 · 只读</ElTag>
         <span>数据截至 {{new Date(snapshot.cutoff).toLocaleString()}} · 共 {{snapshot.total}} 条</span>
         <span v-for="g in snapshot.groups" :key="g.value">{{g.value??'无结论'}} {{g.count}}</span>
       </div>

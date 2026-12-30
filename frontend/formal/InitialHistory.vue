@@ -1,14 +1,15 @@
 <script setup>
-import {ref,shallowRef,computed,nextTick,watch,onMounted,onUnmounted} from 'vue'
+import {toRef,ref,shallowRef,computed,nextTick,watch,onMounted,onUnmounted} from 'vue'
 import {ElTable,ElTableColumn,ElButton,ElInput,ElSelect,ElOption,ElDatePicker,ElPagination,ElTag} from 'element-plus'
-import {ArrowLeft,Search} from '@element-plus/icons-vue'
+import {Search} from '@element-plus/icons-vue'
 import {beijing} from './paperRows'
 import InitialReport from './InitialReport.vue'
 
-const props=defineProps(['call','actor'])
-const emit=defineEmits(['home'])
+const props=defineProps(['call','state'])
+const state=props.state
 const rows=shallowRef([]),report=shallowRef(),table=ref(),problem=ref(''),busy=ref(false)
-const query=ref(''),supplier=ref(''),inspector=ref(''),dates=ref([]),status=ref(''),page=ref(1)
+const query=toRef(state,'query',''),supplier=toRef(state,'supplier',''),inspector=toRef(state,'inspector','')
+const dates=toRef(state,'dates',[]),status=toRef(state,'status',''),page=toRef(state,'page',1)
 const unique=values=>Array.from(new Set(values))
 const filtered=computed(()=>rows.value.filter(r=>{
   const date=beijing(r.submitted).slice(0,10),p=r.paper
@@ -17,12 +18,12 @@ const filtered=computed(()=>rows.value.filter(r=>{
     [r.number,p.number,p.lot,p.code,r.name].some(s=>s.toLowerCase().includes(query.value.trim().toLowerCase()))
 }))
 watch([query,supplier,inspector,dates,status],()=>{page.value=1})
-const selected=ref('')
-let seq=0,scroll=0,left=0
+const selected=toRef(state,'selected','')
+let seq=0
 async function refresh(){
   const n=++seq
   busy.value=true;problem.value=''
-  const id=report.value?.id
+  const id=state.detail
   report.value=undefined
   rows.value=[]
   try{
@@ -37,39 +38,38 @@ async function refresh(){
 async function open(id,refreshing=false){
   const n=++seq
   if(!refreshing){
-    scroll=window.scrollY
-    left=table.value?.$el.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')?.scrollLeft??0
+    state.scroll=window.scrollY
+    state.left=table.value?.$el.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')?.scrollLeft??0
   }
   busy.value=true;problem.value=''
   try{
     const data=await props.call('initialRead',{id})
     if(n!==seq)return
-    selected.value=id
+    state.detail=selected.value=id
     report.value=data
     if(!refreshing)window.scrollTo(0,0)
   }catch(e){
     if(n===seq){
+      state.detail=null
       rows.value=[]
       problem.value=e.status===403?'授权已变化，请重新查询':e.message||'详情读取失败，请重新查询'
     }
   }finally{if(n===seq)busy.value=false}
 }
 async function back(){
+  seq++;busy.value=false;state.detail=null;problem.value=''
   report.value=undefined
   await nextTick()
-  table.value?.setScrollLeft(left)
-  window.scrollTo(0,scroll)
+  table.value?.setScrollLeft(state.left??0)
+  window.scrollTo(0,state.scroll??0)
 }
-onMounted(()=>{refresh();window.addEventListener('focus',refresh)})
-onUnmounted(()=>{seq++;window.removeEventListener('focus',refresh)})
+defineExpose({back})
+onMounted(refresh)
+onUnmounted(()=>{seq++})
 </script>
 <template>
  <section class="initial-history">
-  <div class="returns">
-    <ElButton size="small" :icon="ArrowLeft" @click="emit('home')">返回 IQC 工作台</ElButton>
-    <ElButton v-if="report" size="small" :icon="ArrowLeft" @click="back">返回查询结果</ElButton>
-  </div>
-  <h1>{{report?report.name+' · IQC 检验报告':'历史报告查询'}} <ElTag type="info">只读查询</ElTag></h1>
+  <h2 v-if="report">{{report.name}} · IQC 检验报告 <ElTag type="info">只读查询</ElTag></h2>
   <div v-if="problem" role="alert">{{problem}} <ElButton @click="refresh">重新查询</ElButton></div>
   <div v-if="!report&&!problem" class="results">
    <div class="filters">
@@ -103,9 +103,9 @@ onUnmounted(()=>{seq++;window.removeEventListener('focus',refresh)})
 </template>
 <style scoped>
 .initial-history{box-sizing:border-box;padding:0 18px;background:transparent;max-width:1680px;margin:16px auto;min-width:0;color:#173553}
-.initial-history h1{font-size:24px;margin:14px 0}.results{background:white;border:1px solid #dce6f0;border-radius:10px;overflow:hidden}
-.filters,.returns{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.initial-history h2{font-size:24px;margin:14px 0}.results{background:white;border:1px solid #dce6f0;border-radius:10px;overflow:hidden}
+.filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .filters,.el-pagination{padding:14px 18px}.filters .el-select{width:142px}.filters .el-input{width:262px}
-.returns .el-button{margin:0}.initial-history :deep(.selected td){background:#edf6ff}
+.initial-history :deep(.selected td){background:#edf6ff}
 .initial-history :deep(.el-table){--el-table-header-bg-color:#f3f7fc;--el-table-text-color:#193851;--el-table-header-text-color:#385575}
 </style>

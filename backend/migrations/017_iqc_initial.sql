@@ -1,4 +1,4 @@
--- IN-04 independent PostgreSQL fixture. No migration number reserved.
+-- IN-04. One immutable initial report per batch. Draft history remains append-only.
 create table iqc_initial_report (
   id uuid primary key, batch uuid not null unique references iqc_batch,
   draft_version integer not null check (draft_version >= 0),

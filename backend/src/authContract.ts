@@ -1,3 +1,4 @@
+import {initialApi} from './initialContract.ts'
 import {draftApi} from './draftContract.ts'
 import {issueApi} from './qeIssueContract.ts'
 import {qeApi} from './qeContract.ts'
@@ -34,7 +35,7 @@ export const authError=z.strictObject({code:z.enum(['INVALID_REQUEST','UNAUTHORI
   'UNAVAILABLE','INTERNAL_ERROR','LIMIT']),message:z.string(),requestId:z.uuid()})
 const lookup=z.union([result,z.strictObject({unknown:z.literal(true)}),z.strictObject({void:z.literal(true)})])
 export const authApi={
-  ...draftApi,...issueApi,...qeApi,...paperApi,...permissionApi,...fileApi,...snapshotApi,...inspectionApi,
+  ...draftApi,...issueApi,...qeApi,...paperApi,...permissionApi,...fileApi,...snapshotApi,...inspectionApi,...initialApi,
   login:{method:'POST',input:z.strictObject({phone,password}),output:session},
   session:{method:'GET',input:empty,output:session},
   logout:{method:'POST',input:empty,output:done},

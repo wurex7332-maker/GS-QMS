@@ -1,19 +1,9 @@
-import assert from 'node:assert/strict'
-import {readFile} from 'node:fs/promises'
-import {randomUUID} from 'node:crypto'
 import {inspectionSetup} from './inspectionSetup.js'
-import {transaction} from '../dist/data.js'
-import {recoverDraftFiles} from '../dist/draftService.js'
-import {lockRequest} from '../dist/operations.js'
-import {handleInitial,recoverInitialFiles} from '../dist/initialService.js'
-import {initialApi} from '../dist/initialContract.js'
+import {authApi,authError} from '../dist/authContract.js'
 
-// Only disposable fixtures invoke the independent service before route integration.
-// Get the actor from the normal QMS session. Never accept an identity from a test payload.
 export async function initialSetup(t){
   const x=await inspectionSetup(t)
-  const {accounts:[a,b,c,d],db,query,post,key,admin,quality}=x
-  await query(await readFile(new URL('initial-design.sql',import.meta.url),'utf8'))
+  const {accounts:[a,b,c,d],query,post,key,admin,quality}=x
   await query("insert into iqc_site values ('A','收货甲厂'),('B','收货乙厂')")
   const configure=role=>post('configureRoleV4',{role:{defaults:[],...role},key:key(),confirmedBy:quality,reviewed:false},admin)
   for(const u of [a,b,c,d]){
@@ -33,20 +23,13 @@ export async function initialSetup(t){
     return (await post('paperStart',{key:key(),paper},u.session)).id
   }
   async function call(u,kind,input={}){
-    const r=await x.app.inject({method:'GET',url:'/api/v1/auth/session',headers:{host:new URL(x.origin).host,...u.session}})
-    assert.equal(r.statusCode,200)
-    const client=await db.connect(db.target,'qms_run')
-    const created=[]
-    try{
-      return await transaction(client,async()=>{
-        await lockRequest(client,['auth','administration'])
-        const res=await handleInitial(client,r.json(),kind,input,randomUUID(),db.files,created)
-        return initialApi[kind]?initialApi[kind].output.parse(res):res
-      })
-    }catch(error){
-      if(created.length)await (kind==='initialSubmit'?recoverInitialFiles:recoverDraftFiles)(client,db.files,created)
-      throw error
-    }finally{await client.end()}
+    const r=await x.app.inject({method:'POST',url:'/api/v1/auth/'+kind,payload:input,
+      headers:{host:new URL(x.origin).host,origin:x.origin,'x-qms-client':'web',...u.session}})
+    if(r.statusCode!==200){
+      const problem=authError.parse(r.json())
+      throw Object.assign(Error(kind+' '+problem.code),{authStatus:r.statusCode,requestId:problem.requestId})
+    }
+    return authApi[kind].output.parse(r.json())
   }
   return {...x,call,start,configure,a,b,c,d}
 }

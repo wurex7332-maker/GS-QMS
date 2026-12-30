@@ -29,7 +29,9 @@ test('IN-04 direct submission: rollback, immutable result, receipt, supplier and
   const count=async table=>Number((await query('select count(*) from '+table)).rows[0].count)
   await assert.rejects(run(a,{...cmd,body:{...body,drawing:''}}),status(422))
   await query('alter table iqc_initial_receipt add constraint simulated_failure check(false) not valid')
-  await assert.rejects(run(a,cmd),{code:'23514'})
+  await assert.rejects(run(a,cmd),status(500))
+  assert.equal((await query("select count(*) from auth_commit where operation='initialSubmit'")).rows[0].count,'0')
+  assert.equal((await query("select count(*) from auth_attempt where operation='initialSubmit' and outcome='fault'")).rows[0].count,'1')
   for(const table of ['iqc_batch','iqc_initial_report','iqc_initial_receipt','iqc_initial_photo'])assert.equal(await count(table),0)
   await query('alter table iqc_initial_receipt drop constraint simulated_failure')
   const result=await run(a,cmd)
@@ -38,6 +40,7 @@ test('IN-04 direct submission: rollback, immutable result, receipt, supplier and
   await assert.rejects(run(a,{...cmd,body:{...body,note:'不同'}}),status(409))
   await assert.rejects(run(b,{...cmd,startId:peer,key:key()}),status(409))
   const {id}=result
+  assert.equal((await query("select count(*) from auth_commit where operation='initialSubmit' and request_id=$1",[result.requestId])).rows[0].count,'1')
   const state=(await call(a,'initialQueue')).items
   assert.deepEqual(state,[{batch:result.batch,id,status:'待贴标',decision:'合格'}])
   assert.equal((await call(b,'initialQueue')).items[0].id,null)
@@ -66,6 +69,9 @@ test('IN-04 direct submission: rollback, immutable result, receipt, supplier and
   assert.equal(history.length,1) // A common site alone does not establish a management link.
   const own=(await call(a,'initialList')).items
   assert.equal(own.length,1)
+  const reportCount=async who=>(await call(who,'myAccessV4')).items.find(r=>r.area==='reports').count
+  assert.equal(await reportCount(a),1)
+  assert.equal(await reportCount(c),1)
   const visible=history.concat(own)
   assert.equal(history.find(r=>r.id===second.id).status,'待处置')
   assert.deepEqual(visible.map(r=>r.paper.supplier).sort(),['虚构乙','虚构甲'].sort())
@@ -75,10 +81,20 @@ test('IN-04 direct submission: rollback, immutable result, receipt, supplier and
     relations:{[c.role.members[0].person]:{leader:['team']},[b.role.members[0].person]:{iqc:['linked']}}}
   await query('insert into access_object(id,facts) values ($1,$2)',[id,relationships])
   assert.equal((await call(c,'initialList')).items.length,2)
+  assert.equal(await reportCount(c),2)
+  assert.equal(await reportCount(b),1)
+  assert.equal((await call(b,'snapshotOpen',{area:'reports',size:20,order:'progress'})).total,0)
+  await assert.rejects(call(b,'record',{id,op:'view'}),status(403))
   assert.equal((await call(b,'initialRead',{id})).number,first.number)
   await query("update access_object set facts=$2,version=version+1 where id=$1",[id,{...relationships,relations:{}}])
   await assert.rejects(call(b,'initialRead',{id}),status(403))
   assert.equal((await call(b,'initialList')).items.length,0)
+  assert.equal(await reportCount(b),0)
+  await query('update access_object set facts=$2,version=version+1 where id=$1',[id,{...relationships,keys:['document:'+second.id]}])
+  await assert.rejects(call(b,'initialRead',{id}),status(403))
+  assert.equal(await reportCount(b),0)
+  await query('update access_object set facts=$2,version=version+1 where id=$1',[id,{...relationships,keys:['document:'+id,'document:'+second.id]}])
+  await assert.rejects(call(b,'initialRead',{id}),status(403))
   const k=key()
   assert.equal((await call(c,'initialReceipt',{key:k,cancel:true})).state,'void')
   await assert.rejects(run(c,{...cmd,key:k,startId:sid2}),status(409))

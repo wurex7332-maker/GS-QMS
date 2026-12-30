@@ -6,6 +6,8 @@ import {paperApi,sheet,deadline,plan,calendarIssue} from '../../backend/src/pape
 import {pendingAction} from './pending'
 import {ElConfigProvider} from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
+import {initialReview} from '../../backend/src/initialReview'
+import {initialApi} from '../../backend/src/initialContract'
 import InitialReport from './InitialReport.vue'
 import PaperCalendar from './PaperCalendar.vue'
 import DraftEditor from './DraftEditor.vue'
@@ -15,14 +17,14 @@ import {version} from './standards'
 import {ArrowLeft} from '@element-plus/icons-vue'
 import {receiving,beijing as dateTime} from './paperRows'
 
-const props=defineProps(['view','actor','call','initial'])
+const props=defineProps(['view','actor','call'])
 const emit=defineEmits(['close','page'])
 const {home,item}=props.view
 const mode=ref(props.view.mode)
 const busy=ref(false),loading=ref(false),problem=ref(''),notice=ref(''),field=ref('')
 
 const saveBar=ref(),editor=ref(),submitted=ref(),receipt=ref()
-const reportCheck=computed(()=>props.initial&&form.value?props.initial.review(form.value,paper.value.quantity):null)
+const reportCheck=computed(()=>form.value?initialReview(form.value,paper.value.quantity):null)
 const shownIssue=ref(false)
 async function submitInitial(){
   if(!reportCheck.value||busy.value||stale.value||upgrade.value||pending.value||waiting.value||editingPhotos.value||loading.value)return
@@ -194,12 +196,10 @@ watch([mode,()=>current.value?.id,reload],async()=>{
       const info=items.find(r=>r.id===current.value.id)
       if(!info)throw Error()
       current.value={...current.value,draft:info}
-      if(props.initial){
-        const queue=await props.call('initialQueue')
-        if(n!==reading)return
-        const done=queue.items.find(r=>r.batch===info.id)
-        if(done)return await openSubmitted(done)
-      }
+      const queue=await props.call('initialQueue')
+      if(n!==reading)return
+      const done=queue.items.find(r=>r.batch===info.id)
+      if(done)return await openSubmitted(done)
     }
     const info=current.value.draft
     const edit=mode.value==='active'||info?.canEdit
@@ -421,7 +421,7 @@ async function done(r){
   emit('close')
 }
 async function send(action,body){
-  if(!(draftApi[action]??paperApi[action]??props.initial?.api[action]).input.safeParse({...body,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
+  if(!(draftApi[action]??paperApi[action]??initialApi[action]).input.safeParse({...body,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
     return warn(['draftSave','initialSubmit'].includes(action)?'请核对字段长度、图片及样板数量，当前输入仍保留':'请检查日期和必填信息')
   const response=await tracker.send(action,props.actor.epoch,JSON.parse(JSON.stringify(body)),async({operation,...data})=>{
     try{return await props.call(operation,data)}
@@ -618,8 +618,8 @@ function saveCalendar(){
     <template v-else-if="form&&!stale">
       <small v-if="baseline!==snapshot()">有未保存的修改</small>
       <ElButton v-if="!current.saved" type="danger" plain :disabled="busy||editingPhotos" @click="discard">放弃检验</ElButton>
-      <ElButton type="primary" :plain="!!initial" :loading="busy" :disabled="waiting||loading||editingPhotos" @click="saveDraft">保存初检草稿</ElButton>
-      <ElButton v-if="initial" type="primary" :disabled="waiting||loading||editingPhotos||!!upgrade" :loading="busy" @click="submitInitial">正式提交初检</ElButton>
+      <ElButton type="primary" plain :loading="busy" :disabled="waiting||loading||editingPhotos" @click="saveDraft">保存初检草稿</ElButton>
+      <ElButton type="primary" :disabled="waiting||loading||editingPhotos||!!upgrade" :loading="busy" @click="submitInitial">正式提交初检</ElButton>
     </template>
   </div>
  </section>

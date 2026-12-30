@@ -4,62 +4,21 @@ import {grants} from './access.ts'
 import type {Session} from './authContract.ts'
 import {deny} from './authRoutes.ts'
 import {lockRequest} from './operations.ts'
-import {facts,project,type Facts} from './permission.ts'
-import type {Sheet} from './paperContract.ts'
+import {readable,source,selectReport,type RecordRow} from './initialAccess.ts'
 import {handlePaper,policyFor} from './paperService.ts'
 import type {DraftAction} from './draftContract.ts'
 import {batches,handleDraft,images,recoverDraftFiles,revision,validate,type Batch} from './draftService.ts'
 import {importGrants,visiblePoint} from './inspection.ts'
-import {normalize} from './inspectionScope.ts'
 import {initialReview} from './initialReview.ts'
-import {initialApi,initialSnapshot,type InitialAction,type InitialHeader,type InitialSnapshot} from './initialContract.ts'
+import {initialApi,initialSnapshot,type InitialAction,type InitialHeader} from './initialContract.ts'
 
 type Roles=Awaited<ReturnType<typeof grants>>
 type Site={code:string,name:string,role_id:string}
-type RecordRow=InitialHeader & {paper:Sheet,actor:string,snapshot:InitialSnapshot,access:unknown}
 type Started=Batch & {started:Date,due:Date,calendar:number,author:string,siteName:string}
-const source=` from iqc_initial_report r left join access_object a on a.id=r.id`
-const selectReport=`select a.facts as access,r.id,r.batch,r.actor,r.inspector,r.submitted_at as submitted,
-  r.handoff as status,r.conclusion as decision,r.snapshot->'paper' as paper,
-  r.snapshot->>'number' as number,r.snapshot->>'name' as name,r.snapshot->>'siteName' as "siteName"`
 const summary=(r:RecordRow):InitialHeader=>{
   const {template:_,supplierId:__,...paper}=r.paper
   return {id:r.id,batch:r.batch,number:r.number,paper,inspector:r.inspector,
     submitted:new Date(r.submitted).toISOString(),decision:r.decision,status:r.status,name:r.name,siteName:r.siteName}
-}
-
-// A team queue is not a report grant. Only infer relationships with direct
-// evidence. Do not manufacture cross-department links from matching text.
-function readable(roles:Roles,actor:Session,r:RecordRow){
-  const p=r.paper
-  const doc='document:'+r.id
-  const external=facts.safeParse(r.access)
-  const link=external.success&&external.data.area==='reports'&&external.data.formal&&
-    external.data.keys.includes(doc)?external.data:null
-  const keys=[doc,'batch:'+r.batch,'item:'+normalize(p.code),...link?.keys??[]]
-  if(p.supplierId)keys.push('supplier:'+p.supplierId)
-  const relations={...link?.relations[actor.person]}
-  if(actor.person===r.actor){
-    for(const profile of ['iqc','leader'] as const)
-      relations[profile]=[...relations[profile]??[],'own']
-  }
-  const record:Facts={area:'reports',formal:true,keys,relations:{[actor.person]:relations},
-    fields:{decision:r.decision,measure:'read',picture:'read',defect:'read'}}
-  const canonical=(limits:string[])=>limits.map(k=>k.startsWith('item:')?'item:'+normalize(k.slice(5)):k)
-  // Neither template access on another role nor report summary access
-  // entitles the viewer to the source of a measurement in this report.
-  const measurementRoles:Roles=[]
-  let visible=false,picture=false,defect=false
-  for(const g of roles){
-    const scoped={...g,limit:canonical(g.limit),defaults:canonical(g.defaults??[])}
-    const fields=project(actor.person,[scoped],record,'view')
-    if(!fields)continue
-    visible=true
-    if(fields.measure)measurementRoles.push(g)
-    if(fields.picture)picture=true
-    if(fields.defect)defect=true
-  }
-  return visible?{measurementRoles,picture,defect}:null
 }
 
 export function recoverInitialFiles(db:Client,root:string,created:string[]){
@@ -85,6 +44,40 @@ async function openDraft(db:Client,actor:Session,kind:DraftAction,input:unknown,
   return result
 }
 
+async function queryReport(db:Client,actor:Session,action:Exclude<InitialAction,'initialSubmit'|'initialReceipt'>,
+  input:unknown,root:string,active:Roles,policy:ReturnType<typeof policyFor>){
+  if(action==='initialQueue'){
+    initialApi.initialQueue.input.parse(input)
+    if(!policy.allow('view'))return {items:[]}
+    const rows=await db.query<RecordRow>(selectReport+source)
+    return {items:rows.rows.filter(r=>policy.allow('view',r.paper.site,r.paper)).map(r=>({
+      batch:r.batch,id:readable(active,actor.person,r)?r.id:null,status:r.status,decision:r.decision
+    }))}
+  }
+  if(!active.some(g=>g.features.some(f=>f.area==='reports'&&f.ops.includes('view'))))deny(403)
+  if(action==='initialList'){
+    initialApi.initialList.input.parse(input)
+    const rows=await db.query<RecordRow>(selectReport+source+' order by r.submitted_at desc,r.id')
+    return {items:rows.rows.filter(r=>readable(active,actor.person,r)).map(summary)}
+  }
+  const {id}=initialApi.initialRead.input.parse(input)
+  const r=(await db.query<RecordRow>(selectReport+',r.snapshot'+source+' where r.id=$1',[id])).rows[0]
+  const access=r&&readable(active,actor.person,r)
+  if(!access)deny(403)
+  const {body,system,links,creator,started,due,calendar,templateVersion,rules}=r.snapshot
+  const snapshot=initialSnapshot.parse({body,system,links,creator,started,due,calendar,templateVersion,rules})
+  if(!access.measurementRoles.length){
+    const visual=snapshot.body.visual
+    if(!access.picture)visual.photos=[]
+    else await images(db,root,r.batch,{report:id},snapshot.body,null)
+    return {...summary(r),limited:true,defect:access.defect?visual.note:null,photos:visual.photos}
+  }
+  const trace=await importGrants(db,access.measurementRoles,r.paper.code)
+  snapshot.body.points=snapshot.body.points.map(p=>visiblePoint(trace,p))
+  await images(db,root,r.batch,{report:id},snapshot.body,null)
+  return {...summary(r),...snapshot}
+}
+
 // Caller owns the QMS session, administration lock, transaction and commit audit.
 export async function handleInitial(db:Client,actor:Session,kind:InitialAction|DraftAction,input:unknown,requestId:string,root:string,created:string[]){
   if(actor.restricted)deny(403)
@@ -93,38 +86,8 @@ export async function handleInitial(db:Client,actor:Session,kind:InitialAction|D
   const sites=(await db.query<Site>('select s.code,s.name,r.role_id from iqc_site s join iqc_site_role r on r.site=s.code')).rows
   const policy=policyFor(active,sites)
   async function execute(action:InitialAction){
-    if(action==='initialQueue'){
-      initialApi.initialQueue.input.parse(input)
-      policy.requireRight('view')
-      const rows=await db.query<RecordRow>(selectReport+source)
-      return {items:rows.rows.filter(r=>policy.allow('view',r.paper.site,r.paper)).map(r=>({
-        batch:r.batch,id:readable(active,actor,r)?r.id:null,status:r.status,decision:r.decision
-      }))}
-    }
-    if(action==='initialList'||action==='initialRead'){
-      if(!active.some(g=>g.features.some(f=>f.area==='reports'&&f.ops.includes('view'))))deny(403)
-      if(action==='initialList'){
-        initialApi.initialList.input.parse(input)
-        const rows=await db.query<RecordRow>(selectReport+source+' order by r.submitted_at desc,r.id')
-        return {items:rows.rows.filter(r=>readable(active,actor,r)).map(summary)}
-      }
-      const {id}=initialApi.initialRead.input.parse(input)
-      const r=(await db.query<RecordRow>(selectReport+',r.snapshot'+source+' where r.id=$1',[id])).rows[0]
-      const access=r&&readable(active,actor,r)
-      if(!access)deny(403)
-      const {body,system,links,creator,started,due,calendar,templateVersion,rules}=r.snapshot
-      const snapshot=initialSnapshot.parse({body,system,links,creator,started,due,calendar,templateVersion,rules})
-      if(!access.measurementRoles.length){
-        const visual=snapshot.body.visual
-        if(!access.picture)visual.photos=[]
-        else await images(db,root,r.batch,{report:id},snapshot.body,null)
-        return {...summary(r),limited:true,defect:access.defect?visual.note:null,photos:visual.photos}
-      }
-      const trace=await importGrants(db,access.measurementRoles,r.paper.code)
-      snapshot.body.points=snapshot.body.points.map(p=>visiblePoint(trace,p))
-      await images(db,root,r.batch,{report:id},snapshot.body,null)
-      return {...summary(r),...snapshot}
-    }
+    if(action!=='initialSubmit'&&action!=='initialReceipt')
+      return queryReport(db,actor,action,input,root,active,policy)
     const cmd=initialApi[action].input.parse(input)
     if(!cmd.key.startsWith(actor.epoch+'.'))deny(409)
     const ref=[actor.person,actor.account,cmd.key]

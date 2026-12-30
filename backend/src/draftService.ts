@@ -167,7 +167,7 @@ export async function recoverDraftFiles(db:Client,root:string,created:string[],r
 }
 
 export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input:unknown,requestId:string,root:string,created:string[],
-  ensureOpen?:(batch:string)=>Promise<void>){
+  ensureOpen:(batch:string)=>Promise<void>){
   const active=await grants(db,actor)
   const sites=(await db.query<Plant>('select s.code,s.name,r.role_id from iqc_site s join iqc_site_role r on r.site=s.code')).rows
   const allowed=(p:Sheet,op:Parameters<typeof role>[3])=>role(active,sites,p,op)
@@ -206,13 +206,13 @@ export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input
       const batch=await read(api[kind].input.parse(input).id)
       if(kind==='draftTargets'){
         if(!allowed(batch.body,'transferDraft'))deny(403)
-        await ensureOpen?.(batch.id)
+        await ensureOpen(batch.id)
         const people=await eligible(batch)
         const visible=(await db.query<Batch>(batches)).rows.filter(r=>allowed(r.body,'view'))
         return {version:batch.version,items:[...people.values()].map(({person,name})=>({person,name,load:visible.filter(r=>r.handler===person).length}))}
       }
       if(batch.handler!==actor.person||!allowed(batch.body,'edit'))deny(403)
-      await ensureOpen?.(batch.id)
+      await ensureOpen(batch.id)
       const history=(await db.query(`select version,action,author as by,previous_name as "from",handler_name as "to",
         recorded_at,reason,upgrade is not null as upgrade from iqc_draft_event where batch=$1 order by version`,[batch.id])).rows
       const body=batch.draft?draftForm.parse(batch.draft):null
@@ -263,7 +263,7 @@ export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input
     const action='body' in cmd?'save':'to' in cmd?'transfer':'take'
     const g=allowed(b.body,action==='save'?'edit':action==='take'?'takeDraft':'transferDraft')
     if(!g)deny(403)
-    await ensureOpen?.(b.id)
+    await ensureOpen(b.id)
     if(b.version!==cmd.expected)deny(409)
     let next=actor.person,name=actor.name,reason='',upgrade=null
     if('body' in cmd){
