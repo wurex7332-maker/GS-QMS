@@ -109,3 +109,24 @@ test('IN-05 report summary alone never grants complaint content or images',async
   const limited=await call(a,'partReport',{startId,id:x.history.second})
   assert.ok(limited.limited&&limited.defect===null&&!limited.photos.length)
 })
+
+test('IN-05 explicit report item limits are not an authorized empty result',async t=>{
+  const x=await initialSetup(t)
+  const startId=await x.start(x.a,'SCOPE-1','虚构甲','IN-100')
+  const lookup=()=>x.call(x.a,'partLookup',{startId})
+  for(const code of ['IN-100','IN-200'])await x.object({}, {keys:['item:'+code],names:{['item:'+code]:code}})
+  await x.configure({...x.a.role,features:x.a.role.features.filter(f=>f.area!=='reports')})
+  const member=x.a.role.members[0]
+  const reading={...x.a.role,name:'限定查阅',id:randomUUID(),version:0,
+    features:[{area:'reports',ops:['view']}],defaults:['item:IN-200']}
+  const first=await x.configure(reading)
+  const denied=await lookup()
+  assert.equal(denied.canRead,false)
+  assert.equal(denied.canDetails,false)
+  const limited={...reading,defaults:[],version:first.version,members:[{...member,limit:['item:IN-200']}]}
+  const second=await x.configure(limited)
+  assert.equal((await lookup()).canRead,false)
+  await x.configure({...limited,version:second.version,members:[{...member,limit:['item:IN-100']}]})
+  const empty=await lookup()
+  assert.ok(empty.canRead&&empty.canDetails&&!empty.history.length)
+})

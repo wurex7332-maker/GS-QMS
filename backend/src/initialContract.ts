@@ -31,7 +31,7 @@ export const readingDetails=z.strictObject({
 const lookup=z.strictObject({
   canRead:z.boolean(),canDetails:z.boolean(),feeds:z.array(z.strictObject({kind,sample:z.boolean()})),
   alerts:z.array(z.strictObject({kind,text:z.string(),specific:z.boolean()})),
-  history:z.array(header.extend({sameSupplier:z.boolean(),details:z.boolean()})),
+  history:z.array(header.extend({sameSupplier:z.boolean(),details:z.boolean(),measurements:z.boolean()})),
   entries:z.array(readingDetails.extend({id,report:id,kind,reference:z.string(),
     occurred:z.iso.date(),images:z.int().nonnegative()}))
 })

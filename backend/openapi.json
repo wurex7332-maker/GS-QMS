@@ -27342,6 +27342,9 @@
                           },
                           "details": {
                             "type": "boolean"
+                          },
+                          "measurements": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -27356,7 +27359,8 @@
                           "name",
                           "siteName",
                           "sameSupplier",
-                          "details"
+                          "details",
+                          "measurements"
                         ],
                         "additionalProperties": false
                       }

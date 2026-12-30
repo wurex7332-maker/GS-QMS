@@ -60,7 +60,12 @@ test('IN-05 formal inspection: same-part lookup, retry, photos and return withou
   const thumb=button('放大 CC-01 投诉图片')
   await expect(thumb.locator('img')).toBeVisible()
   await thumb.click()
-  await expect(page.locator('.el-image-viewer__wrapper')).toBeVisible()
+  const viewer=page.locator('.el-image-viewer__wrapper')
+  await expect(viewer).toBeVisible()
+  await button('放大图下一张').click()
+  await expect(viewer).toContainText('2 / 2')
+  await page.keyboard.press('ArrowLeft')
+  await expect(viewer).toContainText('1 / 2')
   await page.keyboard.press('Escape')
   await expect(page.locator('.el-image-viewer__wrapper')).toHaveCount(0)
   await expect(popup).toBeVisible()
@@ -104,7 +109,8 @@ test('IN-05 formal inspection: same-part lookup, retry, photos and return withou
   assert.deepEqual(errors,[])
 })
 
-for(const history of [true,false])test('IN-05 narrowed access inside an open '+(history?'history':'complaint')+' dialog',async t=>{
+for(const action of ['history','complaint','next','enlarge','viewer','filter','return'])test('IN-05 narrowed access during '+action,async t=>{
+  const history=['history','filter','return'].includes(action)
   const x=await setup(t)
   const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
   x.cleanups.unshift(()=>browser.close())
@@ -122,13 +128,32 @@ for(const history of [true,false])test('IN-05 narrowed access inside an open '+(
   const dialog=page.getByRole('dialog')
   await button(history?'检验历史（2）':'客户投诉（2）').click()
   await expect(dialog).toContainText(history?'虚构 QE 乙':'CC-02')
+  if(action==='viewer'){
+    await button('放大 CC-01 投诉图片').click()
+    await expect(button('放大图下一张')).toBeVisible()
+  }
+  if(action==='next'||action==='enlarge'){
+    await button('CC-01').click()
+    await button('查看图片（2）').click()
+    await expect(dialog).toContainText('1 / 2')
+  }
   await narrowToSummary(x)
-  if(history)await dialog.getByRole('row').filter({hasText:'REF-02'}).getByRole('button',{name:'查看详情'}).click()
-  else await button('CC-02').click()
-  await expect(dialog).toContainText('无客诉及关联资料查阅权限')
-  await expect(dialog).not.toContainText('虚构 QE 乙')
-  await expect(dialog).not.toContainText('轴端有划痕')
-  await button('返回当前检验').click()
+  if(action==='history')await dialog.getByRole('row').filter({hasText:'REF-02'}).getByRole('button',{name:'查看详情'}).click()
+  if(action==='complaint')await button('CC-02').click()
+  if(action==='next')await button('下一张').click()
+  if(action==='viewer')await button('放大图下一张').click()
+  if(action==='enlarge')await page.getByAltText('点击放大投诉图片').click()
+  if(action==='filter')await page.getByLabel('筛选检验历史').fill('REF-02')
+  if(action==='return')await button('返回当前检验').click()
+  else{
+    await expect(dialog).toContainText('无客诉及关联资料查阅权限')
+    await expect(dialog).not.toContainText('虚构 QE 乙')
+    await expect(dialog).not.toContainText('轴端有划痕')
+    await expect(dialog.locator('img')).toHaveCount(0)
+    await expect(page.locator('.el-image-viewer__wrapper')).toHaveCount(0)
+    await button('返回当前检验').click()
+  }
+  await expect(page.getByText('无客诉及关联资料查阅权限',{exact:true})).toBeVisible()
   await expect(remark).toHaveValue('保留原输入')
   await expect(button('检验历史（2）')).toBeVisible()
   await expect(page.getByRole('button',{name:/客户投诉/})).toHaveCount(0)

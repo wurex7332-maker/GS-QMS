@@ -1,8 +1,9 @@
 <script setup>
-import {computed,nextTick,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
+import {computed,provide,nextTick,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
 import {ElButton,ElCheckbox,ElInput,ElOption,ElPagination,ElSelect,ElTable,ElTableColumn,ElTag} from 'element-plus'
 import {Search} from '@element-plus/icons-vue'
 import InitialReport from './InitialReport.vue'
+import ReadingImage from './ReadingImage.vue'
 import ReadingThumb from './ReadingThumb.vue'
 import ComplaintGallery from '../src/ComplaintGallery.vue'
 import {records,materials} from './partReading'
@@ -37,6 +38,20 @@ async function recheck(n){
   }
   return fresh
 }
+async function validateView(){
+  const n=++request
+  try{
+    if(!await recheck(n)||n!==request)return false
+    return true
+  }catch{
+    if(n===request)emit('revoked')
+    return false
+  }
+}
+// Both the report and complaint image controls must recheck before navigating
+// already loaded pictures, including the full-screen viewer.
+provide('iqcReading',{image:ReadingImage,authorize:validateView})
+
 async function select(row,preview=false){
   if(history)return
   const n=++request
@@ -46,7 +61,7 @@ async function select(row,preview=false){
   loadingImage.value=false
   complaint.value=undefined
   checking.value=!!row
-  if(!row)return
+  if(!row)return validateView()
   try{
     const fresh=await recheck(n)
     if(!fresh||n!==request)return
@@ -56,6 +71,7 @@ async function select(row,preview=false){
   finally{if(n===request)checking.value=false}
 }
 watch(f,()=>{page.value=1})
+if(history)watch([f,page],validateView,{deep:true})
 watch(visible,list=>select(list[0]),{immediate:true})
 function reset(){
   Object.assign(f,{query:'',inspector:'',supplier:'',onlyWaiver:false,mine:false,state:''})
@@ -106,6 +122,7 @@ async function showImages(preview=false){
   try{
     const {photos:items}=await props.call('partPhotos',{startId:props.startId,id:selected.value})
     if(n===request){
+      if(!await recheck(n)||n!==request)return
       photos.value=items
       if(!items.length)photoError.value='图片记录已变化，请重新查阅。'
       else if(preview){
@@ -116,7 +133,10 @@ async function showImages(preview=false){
   }catch(e){
     if(n!==request)return
     if(e.status===403)emit('revoked')
-    else photoError.value='图片读取失败，请重试。'
+    else{
+      photoError.value='图片读取失败，请重试。'
+      await recheck(n).catch(()=>{if(n===request)emit('revoked')})
+    }
   }finally{if(n===request)loadingImage.value=false}
 }
 onBeforeUnmount(()=>{request++})

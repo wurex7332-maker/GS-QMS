@@ -3,6 +3,7 @@ import type {Session} from './authContract.ts'
 import {deny} from './authRoutes.ts'
 import {readable,selectReport,source,type RecordRow} from './initialAccess.ts'
 import {readingDetails,type InitialHeader} from './initialContract.ts'
+import {matchesScope,reportDetailFields} from './permission.ts'
 import {normalize} from './inspectionScope.ts'
 import type {grants} from './access.ts'
 import type {Sheet} from './paperContract.ts'
@@ -49,7 +50,11 @@ export async function readingList(db:Client,actor:Session,active:Roles,paper:She
     from iqc_reading_alert join iqc_reading_feed using(kind)
     where enabled and published and published_at<=now() and code_key=$1 and (vendor is null or vendor=$2)
     order by specific desc,kind,text`,[code,paper.supplierId])).rows
-  const roles=historyRoles(active)
+  // At this stage only the material is known. Supplier, document and duty
+  // restrictions stay on individual records; never infer them from the batch.
+  const inMaterial=(limits:string[])=>matchesScope(
+    limits.filter(k=>k.startsWith('item:')).map(k=>'item:'+normalize(k.slice(5))),['item:'+code])
+  const roles=historyRoles(active).filter(g=>inMaterial(g.defaults??[])&&inMaterial(g.limit))
   const canRead=roles.length>0
   if(!canRead)return {alerts,feeds,canRead,canDetails:false,history:[],entries:[]}
   const rows=await db.query<RecordRow>(selectReport+source+`
@@ -61,7 +66,7 @@ export async function readingList(db:Client,actor:Session,active:Roles,paper:She
     if(!access)return []
     if(access.defect)details.add(r.id)
     if(access.picture)pictures.add(r.id)
-    return [{...summary(r),details:access.defect,sameSupplier:!!paper.supplierId&&r.paper.supplierId===paper.supplierId}]
+    return [{...summary(r),details:access.defect,measurements:access.measurementRoles.length>0,sameSupplier:!!paper.supplierId&&r.paper.supplierId===paper.supplierId}]
   })
   const notes=details.size?(await db.query<Note>(`select n.id,n.report,n.kind,n.reference,
     to_char(n.occurred,'YYYY-MM-DD') as occurred,n.details,
@@ -71,7 +76,7 @@ export async function readingList(db:Client,actor:Session,active:Roles,paper:She
   const entries=notes.map(({details,images,...note})=>({...note,...readingDetails.parse(details),
     images:pictures.has(note.report)?images:0}))
   // Decide from authorized field access, never from hidden complaint counts.
-  const canDetails=history.length?details.size>0:roles.some(g=>!['warehouse','plan'].includes(g.profile))
+  const canDetails=history.length?details.size>0:roles.some(g=>reportDetailFields(g.profile))
   return {alerts,feeds,canRead,canDetails,history,entries}
 }
 

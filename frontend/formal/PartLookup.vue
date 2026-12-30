@@ -32,7 +32,7 @@ function open(kind){
 }
 function close(){
   panel.value=''
-  if(busy.value)load()
+  load()
   requestAnimationFrame(()=>window.scrollTo(0,scroll))
 }
 function focus(){if(!document.hidden)load()}
