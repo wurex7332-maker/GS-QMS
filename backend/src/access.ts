@@ -32,7 +32,7 @@ export async function grants(db:Client,who:Session){
   return (await assignments(db,who)).filter(g=>!needsReview(g.defaults,g.limit))
 }
 export async function objects(db:Client,id?:string){
-  const rows=await db.query('select id,version,facts from '+genericRecords+(id?' where id=$1':'')+' order by id',id?[id]:[])
+  const rows=await db.query('select id,version,facts from '+genericRecords+(id?' and id=$1':'')+' order by id',id?[id]:[])
   return rows.rows.map(r=>({id:r.id as string,version:r.version as number,facts:facts.parse(r.facts)}))
 }
 export async function visibleRecords(db:Client,actor:Session,op:Op,area?:Area,id?:string){

@@ -95,7 +95,7 @@ async function create(db:Client,actor:Session,filter:Filter,active:Grants){
   const {cutoff,mvcc,records}=(await db.query(`select statement_timestamp() as cutoff,
     pg_current_snapshot()::text as mvcc,coalesce(jsonb_agg(jsonb_build_object(
       'id',id,'version',version,'facts',facts) order by id),'[]'::jsonb) as records
-    from ${genericRecords} where facts->>'area'=$1`,[filter.area])).rows[0]
+    from ${genericRecords} and facts->>'area'=$1`,[filter.area])).rows[0]
   const source=z.array(z.strictObject({id:z.uuid(),version:z.int().positive(),facts})).parse(records)
   const rows=source.flatMap(r=>{
     const select=(op:'view'|'export'|'print')=>project(actor.person,active,r.facts,op)

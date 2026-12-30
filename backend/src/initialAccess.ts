@@ -14,8 +14,8 @@ export const selectReport=`select a.facts as access,r.id,r.batch,r.actor,r.inspe
 
 // A report's matching access_object supplies relationship evidence only.
 // It must not also surface as an independent generic record or export.
-export const genericRecords=`(select a.id,a.version,a.facts from access_object a
-  where not exists (select 1 from iqc_initial_report r where r.id=a.id and a.facts->>'area'='reports')) generic_records`
+export const genericRecords=`access_object a where not exists (
+  select 1 from iqc_initial_report r where r.id=a.id and a.facts->>'area'='reports')`
 
 function reportFacts(person:string,r:RecordRow):Facts{
   const p=r.paper
