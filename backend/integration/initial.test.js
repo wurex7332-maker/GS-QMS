@@ -103,6 +103,57 @@ test('IN-04 direct submission: rollback, immutable result, receipt, supplier and
   await assert.rejects(run(a,cmd),status(403))
   await assert.rejects(call(a,'initialReceipt',{key:cmd.key,cancel:false}),status(403))
 })
+test('IN-04 point lineage requires a verified match and honors a carried local standard',async t=>{
+  const {a,call,start,key,post,create,query}=await initialSetup(t)
+  const source=create()
+  await post('templatePublish',source,a.session)
+  const read=async()=> (await post('templateReadV2',{code:source.code},a.session)).record
+  const base=await read(),old=base.points[0]
+  const open=number=>start(a,number,'虚构甲',source.code)
+  const submit=async(startId,body,expected=0)=>{
+    const {id}=await call(a,'initialSubmit',{startId,body,key:key(),expected})
+    return call(a,'initialRead',{id})
+  }
+  const first=await open('MATCH-01')
+  const local=complete(base)
+  for(const change of [{name:'改名'},{no:'02'},{match:'separate'},{match:'new'}]){
+    const body=complete(base)
+    Object.assign(body.points[0],change)
+    await assert.rejects(submit(first,body),status(422))
+  }
+  assert.equal((await query('select count(*) from iqc_batch')).rows[0].count,'0')
+  Object.assign(local.points[0],{no:'02',name:'新点号',match:'same'})
+  assert.equal((await submit(first,local)).links[0].feature,old.feature)
+  const independent=complete(base)
+  Object.assign(independent.points[0],{previous:null,match:'new',name:'新特性',row:randomUUID()})
+  const detached=await submit(await open('MATCH-02'),independent)
+  assert.deepEqual(detached.links,[{row:independent.points[0].row,point:null,feature:null}])
+
+  const startId=await open('MATCH-03')
+  const prior=complete(base)
+  prior.points[0].high='0.025'
+  await call(a,'draftSave',{startId,key:key(),expected:0,body:prior})
+  await post('templatePublish',{...create(),mode:'edit',version:1,revision:'B',
+    points:[{...source.points[0],no:'09',name:'径向跳动',match:'same',previous:old.id}]},a.session)
+  const current=await read()
+  const {planUpgrade,applyUpgrade}=await import('../dist/draftContract.js')
+  const choices={[old.feature]:'local'}
+  const updated=applyUpgrade(planUpgrade(base,prior,current),choices)
+  const {basis,drawing,revision,points}=prior
+  await call(a,'draftSave',{key:key(),startId,expected:1,body:updated,upgrade:{
+    from:base.id,before:{basis,drawing,revision,points},choices}})
+  updated.decision='合格'
+  assert.equal(updated.points[0].name,old.name)
+  assert.equal(updated.points[0].previous,current.points[0].id)
+  const changed=structuredClone(updated)
+  changed.points[0].no='10'
+  await assert.rejects(submit(startId,changed,2),status(422))
+  const result=await submit(startId,updated,2)
+  assert.equal(result.links[0].point,current.points[0].id)
+  assert.equal(result.links[0].feature,old.feature)
+  assert.equal(result.body.points[0].high,'0.025')
+})
+
 test('IN-04 upgraded copy retains trusted origins and projects current history permissions',async t=>{
   const {a,b,d,call,post,key,start,query,create,configure,object}=await initialSetup(t)
   const original=create()

@@ -4,6 +4,7 @@ import {ElTable,ElTableColumn,ElTag} from 'element-plus'
 import VisualCheck from '../src/VisualCheck.vue'
 import VisualPhotos from '../src/VisualPhotos.vue'
 import {version,title,requirement} from './standards'
+import {gaugeLegend} from '../src/iqcReading'
 import {beijing} from './paperRows'
 
 const props=defineProps({report:{type:Object,required:true}})
@@ -69,6 +70,7 @@ const isBad=v=>['超差','异常'].includes(v)
       <div class="strip"><b>系统判别</b><span>尺寸超差 {{report.system.over}} 项次</span><span>外观逐件异常 {{report.system.abnormal}} 项次</span></div>
       <p><b>IQC 人工判定</b>　{{report.decision}}　{{report.inspector}}　{{beijing(report.submitted)}}</p>
       <p class="raw"><b>判定说明</b>　{{report.body.note||'—'}}</p>
+      <small v-if="report.body.points.some(p=>p.readingMode==='通止组合')">{{gaugeLegend}}</small>
     </div>
   </template>
 </section>

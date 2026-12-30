@@ -2,6 +2,7 @@ import test from 'node:test'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
+import {gaugeLegend} from '../../frontend/src/iqcReading.js'
 import {emptyDraft} from '../dist/draftContract.js'
 import {initialSetup} from './initialSetup.js'
 
@@ -13,7 +14,10 @@ test('IN-04 successful submission with lost response: reload the batch, recover 
   const body=emptyDraft((await post('templateReadV2',{code:'IN-100'},x.b.session)).record)
   body.points[0].values=['0.0300','0.01','0.01','0.01','0.01']
   const raw=[' 异常 ',' 正常 ','轻微色差','正常','正常']
-  body.points.push({row:randomUUID(),no:'02',kind:'外观',name:'表面',original:'无划伤',spec:'',unit:'',low:'',high:'',
+  const gauge='8.030z/8.02T'
+  body.points.push({row:randomUUID(),no:'03',kind:'尺寸',name:'内径',original:'8.01 ~ 8.03',spec:'',unit:'mm',low:'8.01',high:'8.03',
+    readingMode:'通止组合',previous:null,match:'new',tool:'塞规',remark:'',retained:false,values:Array(5).fill(gauge)})
+  body.points.splice(1,0,{row:randomUUID(),no:'02',kind:'外观',name:'表面',original:'无划伤',spec:'',unit:'',low:'',high:'',
     readingMode:'',previous:null,match:'new',tool:'目视',remark:'',retained:false,values:raw})
   Object.assign(body.visual,{actual:'12',defects:'1',decision:'不合格'})
   const draft=await x.call(x.b,'draftSave',{startId,key:x.key(),expected:0,body})
@@ -61,6 +65,7 @@ test('IN-04 successful submission with lost response: reload the batch, recover 
   await button('来料检验台账').click()
   await button('查看报告').click()
   await expect(page.getByText('待贴标',{exact:true})).toBeVisible()
+  await expect(page.getByLabel('初检正式报告').getByText(gaugeLegend,{exact:true})).toHaveCount(0)
   await expect(back).toBeDisabled()
   await recover.click()
   await expect(recover).toHaveCount(0)
@@ -108,6 +113,16 @@ test('IN-04 successful submission with lost response: reload the batch, recover 
   assert.equal(report.body.decision,'合格')
   assert.deepEqual(errors,[])
   assert.equal(flags,'超差或异常 2 项次')
+  const checkGauge=async()=>{
+    await expect(detail.getByText(gaugeLegend,{exact:true})).toBeVisible()
+    await expect(detail.getByText(gauge,{exact:true})).toHaveCount(5)
+  }
+  await checkGauge()
+  await back.click()
+  await button('历史报告查询').click()
+  await field('搜索历史报告').fill('IN04-TAKEN')
+  await button('查看报告').click()
+  await checkGauge()
 })
 
 test('IN-04 returning during a history refresh preserves filters and distinguishes failure from an empty list',async t=>{

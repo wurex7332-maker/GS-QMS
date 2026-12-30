@@ -6,7 +6,8 @@ import {deny} from './authRoutes.ts'
 import {lockRequest} from './operations.ts'
 import {readable,source,selectReport,type RecordRow} from './initialAccess.ts'
 import {handlePaper,policyFor} from './paperService.ts'
-import type {DraftAction} from './draftContract.ts'
+import type {DraftAction,DraftPoint} from './draftContract.ts'
+import {needsMatch,type ActivePoint,type Revision} from './inspectionContract.ts'
 import {batches,handleDraft,images,recoverDraftFiles,revision,validate,type Batch} from './draftService.ts'
 import {importGrants,visiblePoint} from './inspection.ts'
 import {initialReview} from './initialReview.ts'
@@ -78,6 +79,47 @@ async function queryReport(db:Client,actor:Session,action:Exclude<InitialAction,
   return {...summary(r),...snapshot}
 }
 
+// When an upgrade kept the local standard, the new template can have a
+// different name or point number. Only the server-replayed upgrade chain
+// can justify keeping that identity without a fresh manual confirmation.
+async function verifyCarried(db:Client,batch:string,pending:Map<string,ActivePoint>){
+  const upgrades=await db.query<{prior:ActivePoint[],before:DraftPoint[],after:DraftPoint[]}>(`
+    select r.body->'points' as prior,e.upgrade->'before'->'points' as before,e.body->'points' as after
+    from iqc_draft_event e join iqc_revision r on r.id=(e.upgrade->>'from')::uuid
+    where e.batch=$1 and e.upgrade is not null order by e.version desc`,[batch])
+  for(const event of upgrades.rows){
+    const prior=new Map(event.prior.map(p=>[p.feature,p]))
+    const before=new Map(event.before.map(p=>[p.row,p]))
+    const after=new Map(event.after.map(p=>[p.row,p]))
+    for(const [row,target] of pending){
+      const old=prior.get(target.feature),local=before.get(row),saved=after.get(row)
+      if(!old||!local||!saved||local.previous!==old.id||saved.previous!==target.id||
+        needsMatch(target,saved)||needsMatch(target,local)||!['keep','same'].includes(local.match))deny(422)
+      if(local.match==='same'||!needsMatch(old,local))pending.delete(row)
+      else pending.set(row,{...old,...local})
+    }
+    if(!pending.size)return
+  }
+  deny(422)
+}
+
+async function reportLinks(db:Client,batch:string,points:DraftPoint[],base:Revision|null){
+  const byId=new Map(base?.points.map(p=>[p.id,p]))
+  const pending=new Map<string,ActivePoint>()
+  const links=points.map(p=>{
+    const old=p.previous?byId.get(p.previous):null
+    if(!old){
+      if(p.previous||p.match!=='new')deny(422)
+      return {row:p.row,point:null,feature:null}
+    }
+    if(p.match!=='same'&&p.match!=='keep')deny(422)
+    if(p.match==='keep'&&needsMatch(old,p))pending.set(p.row,{...old,...p})
+    return {row:p.row,point:old.id,feature:old.feature}
+  })
+  if(pending.size)await verifyCarried(db,batch,pending)
+  return links
+}
+
 // Caller owns the QMS session, administration lock, transaction and commit audit.
 export async function handleInitial(db:Client,actor:Session,kind:InitialAction|DraftAction,input:unknown,requestId:string,root:string,created:string[]){
   if(actor.restricted)deny(403)
@@ -133,8 +175,7 @@ export async function handleInitial(db:Client,actor:Session,kind:InitialAction|D
     if(review.issue||!body.decision)deny(422)
     await validate(db,b,cmd,active)
     const base=await revision(db,p,body.template)
-    const byPoint=new Map(base?.points.map(v=>[v.id,v.feature]))
-    const links=body.points.map(v=>({row:v.row,point:v.previous,feature:v.previous?byPoint.get(v.previous)??null:null}))
+    const links=await reportLinks(db,batch,body.points,base)
     const id=randomUUID()
     const status=body.decision==='合格'?'待贴标':'待处置'
     if(body.visual.special){body.visual.actual='';body.visual.defects=''}
