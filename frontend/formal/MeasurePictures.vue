@@ -11,7 +11,10 @@ const entry=computed(()=>props.source??{
 const cache=ref({})
 const get=file=>props.load?props.load(file):props.editor.image(props.row,file)
 let serial=0
-watch(()=>[entry.value.images?.join(','),props.row?.expected,props.row?.issue],async()=>{
+// Parent table layout creates a fresh context object on every reflow.
+// Compare actual inputs independently; an object replacement is not a new photo.
+watch([()=>entry.value.images?.join(','),()=>props.row?.expected,()=>props.row?.id,
+  ()=>props.row?.issue,()=>props.row?.ordinal],async()=>{
   const n=++serial
   cache.value={}
   for(const id of entry.value.images??[]){
@@ -33,3 +36,6 @@ onUnmounted(()=>serial++)
   <Pictures :entry="entry" :write="write" :readonly="editor.blocked" :label="label" :cache="cache" :load-image="get"
     @processing="editor.processingImage"/>
 </template>
+<style scoped>
+:deep(.thumb small){display:inline-flex;width:46px;height:31px;align-items:center;justify-content:center;font-size:11px;line-height:14px;text-align:center;vertical-align:middle}
+</style>
