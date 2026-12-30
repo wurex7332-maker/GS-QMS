@@ -1,3 +1,4 @@
+import {genericRecords,initialPreviewRows} from './initialAccess.ts'
 import {projectPolicy,qeScopeNames} from './qePolicy.ts'
 import {readProjects} from './qeStore.ts'
 import {scopeNames,explain} from './explain.ts'
@@ -31,7 +32,7 @@ export async function grants(db:Client,who:Session){
   return (await assignments(db,who)).filter(g=>!needsReview(g.defaults,g.limit))
 }
 export async function objects(db:Client,id?:string){
-  const rows=await db.query('select id,version,facts from access_object'+(id?' where id=$1':'')+' order by id',id?[id]:[])
+  const rows=await db.query('select id,version,facts from '+genericRecords+(id?' and id=$1':'')+' order by id',id?[id]:[])
   return rows.rows.map(r=>({id:r.id as string,version:r.version as number,facts:facts.parse(r.facts)}))
 }
 export async function visibleRecords(db:Client,actor:Session,op:Op,area?:Area,id?:string){
@@ -121,6 +122,8 @@ function withoutTemplates<T extends {features:Role['features']}>(r:T){
   return {...r,features:withoutPaper(r).features.filter(f=>f.area!=='templates')}
 }
 async function describe(db:Client,person:string,account:string,roles:Parameters<typeof explain>[1],rows:Parameters<typeof explain>[2],extended:number){
+  if(roles.some(g=>g.features.some(f=>f.area==='reports'&&f.ops.includes('view'))))
+    rows=rows.concat(await initialPreviewRows(db,person,roles))
   if(!extended)return explain(person,roles.map(withoutTemplates),rows)
   const codes=roles.some(r=>r.features.some(f=>f.area==='templates'))?
     (await db.query(materialIndex)).rows.map(r=>String(r.code)):[]

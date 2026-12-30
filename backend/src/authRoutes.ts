@@ -1,3 +1,4 @@
+import {initialApi,type InitialAction} from './initialContract.ts'
 import {draftApi,type DraftAction} from './draftContract.ts'
 import {issueApi,type IssueAction} from './qeIssueContract.ts'
 import {qeApi,type QeAction} from './qeContract.ts'
@@ -8,7 +9,7 @@ import { authApi,authError,type Kind } from './authContract.ts'
 export type Context={cookie?:string,csrf?:string,id:string}
 export interface AuthProvider {
   run:(kind:Kind,ctx:Context,input:unknown)=>Promise<{data:unknown,cookie?:string|null}>
-  rejected?:(ctx:Context,input:unknown,kind:IssueAction|DraftAction|'assignRolesV4'|'configureRoleV4'|QeAction|PaperAction|'assignRolesV3'|'configureRoleV3'|'manage'|'saveRole'|'configureRole'|'configureRoleV2'|'assignRoles'|'assignRolesV2'|'templatePublish'|'templateCheck'|'templateReceipt')=>Promise<void>
+  rejected?:(ctx:Context,input:unknown,kind:InitialAction|IssueAction|DraftAction|'assignRolesV4'|'configureRoleV4'|QeAction|PaperAction|'assignRolesV3'|'configureRoleV3'|'manage'|'saveRole'|'configureRole'|'configureRoleV2'|'assignRoles'|'assignRolesV2'|'templatePublish'|'templateCheck'|'templateReceipt')=>Promise<void>
 }
 const errors={
   400:['INVALID_REQUEST','请检查填写内容与办理依据'],
@@ -32,9 +33,9 @@ export function context(req:FastifyRequest):Context{
 export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
   for(const kind of Object.keys(authApi) as Kind[]){
     const route=authApi[kind]
-    const audited=Object.hasOwn(issueApi,kind)||Object.hasOwn(draftApi,kind)||kind==='assignRolesV4'||kind==='configureRoleV4'||Object.hasOwn(qeApi,kind)||Object.hasOwn(paperApi,kind)||kind==='configureRoleV3'||kind==='assignRolesV3'||kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='configureRoleV2'||kind==='assignRoles'||kind==='assignRolesV2'||
+    const audited=Object.hasOwn(initialApi,kind)||Object.hasOwn(issueApi,kind)||Object.hasOwn(draftApi,kind)||kind==='assignRolesV4'||kind==='configureRoleV4'||Object.hasOwn(qeApi,kind)||Object.hasOwn(paperApi,kind)||kind==='configureRoleV3'||kind==='assignRolesV3'||kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='configureRoleV2'||kind==='assignRoles'||kind==='assignRolesV2'||
       kind==='templatePublish'||kind==='templateCheck'||kind==='templateReceipt'
-    const bodyLimit=kind==='issueSimilar'?32*1024:kind==='issueSave'||kind==='draftSave'?24*1024*1024:kind in qeApi?256*1024:kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
+    const bodyLimit=kind==='issueSimilar'?32*1024:kind==='issueSave'||kind==='initialSubmit'||kind==='draftSave'?24*1024*1024:kind in qeApi?256*1024:kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
       ['paperCalendar','assignRolesV4','configureRoleV4','previewAccessV4','previewAssignmentsV4','configureRoleV3','previewAccessV3','previewAssignmentsV3','assignRolesV3','saveRole','configureRole','configureRoleV2','previewAccess','previewAccessV2','previewAssignmentsV2','assignRoles','assignRolesV2','previewAssignments'].includes(kind)?512*1024:4096
     app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit,
       async onError(req){
@@ -63,7 +64,10 @@ export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
             try{await provider?.rejected?.(ctx,req.body,kind as Parameters<NonNullable<AuthProvider['rejected']>>[2])}catch{status=503}
           }
           const [code,standard]=errors[status]??errors[500]
-          const message=kind in issueApi&&status===409?'项目、栏位或问题版本已变化，请核对最新记录':
+          const message=kind in initialApi&&status===409?'初检、经办人或请求已变化，请重新核对原批次':
+            kind in initialApi&&status===403?'当前账号无权办理或查看该报告，请核对职责和授权范围':
+            kind in initialApi&&status===422?'请核对本批依据、样板读数、外观和人工判定，原记录未改变':
+            kind in issueApi&&status===409?'项目、栏位或问题版本已变化，请核对最新记录':
             kind in issueApi&&status===403?'当前账号没有相应的项目或问题权限':
             kind in issueApi&&status===422?'请核对问题说明、类别、型号、图片及自定义栏位':
             kind in draftApi&&status===409?'草稿版本、经办人或模板已变化，请核对最新记录':

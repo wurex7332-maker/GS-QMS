@@ -20,8 +20,8 @@ import {draftApi as api,draftForm,reportProgress,planUpgrade,applyUpgrade,emptyD
 
 type Roles=Awaited<ReturnType<typeof grants>>
 type Plant={code:string,name:string,role_id:string}
-type Batch={id:string,start_id:string,body:Sheet,handler:string,by:string,version:number,draft:Draft|null,saved_at:Date|null}
-const batches=`select b.id,b.start_id,s.body,coalesce(e.handler,b.owner_id) handler,
+export type Batch={id:string,start_id:string,body:Sheet,handler:string,by:string,version:number,draft:Draft|null,saved_at:Date|null}
+export const batches=`select b.id,b.start_id,s.body,coalesce(e.handler,b.owner_id) handler,
  coalesce(e.handler_name,s.author) as by,coalesce(e.version,0) as version,d.body draft,d.recorded_at saved_at
  from iqc_batch b join iqc_paper_start s on s.id=b.start_id
  left join lateral (select * from iqc_draft_event where batch=b.id order by version desc limit 1) e on true
@@ -30,7 +30,7 @@ function role(roles:Roles,sites:Plant[],p:Sheet,op:'edit'|'takeDraft'|'transferD
   return roles.find(g=>policyFor([g],sites).allow(op==='view'?'view':'start',p.site,p)&&
     (op==='edit'||op==='view'||applicable(g,'ledger',op)&&g.features.some(f=>f.area==='ledger'&&f.ops.includes(op))))
 }
-async function revision(db:Client,p:Sheet,id:string|null){
+export async function revision(db:Client,p:Sheet,id:string|null){
   if(!id)return null
   const r=(await db.query(`select r.id,r.body,r.version from iqc_revision r join iqc_material m on r.material=m.id
     where m.code_key=$1 and r.id=$2`,[normalize(p.code),id])).rows[0]
@@ -61,7 +61,7 @@ function restoreImports(points:Draft['points'],stored:Draft|null,base:Revision|n
   return localImports
 }
 
-async function validate(db:Client,b:Batch,cmd:SaveDraft,active:Roles){
+export async function validate(db:Client,b:Batch,cmd:SaveDraft,active:Roles){
   const body=cmd.body
   const from=b.draft?b.draft.template:b.body.template
   const current=await revision(db,b.body,body.template)
@@ -118,7 +118,9 @@ async function validate(db:Client,b:Batch,cmd:SaveDraft,active:Roles){
 // verification and rollback. Links belong to a batch revision, never to an
 // unrelated access_object. No client-supplied file IDs or paths are accepted.
 const prefix='data:image/png;base64,'
-async function images(db:Client,root:string,batch:string,version:number,body:Draft,created:string[]|null){
+export async function images(db:Client,root:string,batch:string,version:number|{report:string},body:Draft,created:string[]|null){
+  // Keep immutable report images separate from drafts, including a direct first submission.
+  const report=typeof version==='number'?null:version.report
   if(!body.visual.photos.length)return
   await lockRequest(db,['file_store'])
   const dir=await storage(db,root)
@@ -126,26 +128,32 @@ async function images(db:Client,root:string,batch:string,version:number,body:Dra
     if(created){
       if(!image.src.startsWith(prefix))deny(422)
       const bytes=png(image.src.slice(prefix.length)),digest=hash('sha256',bytes)
-      let file=(await db.query('select * from iqc_draft_photo where batch=$1 and digest=$2',[batch,digest])).rows[0]
+      let file=(report?
+        await db.query('select * from iqc_initial_photo where batch=$1 and report=$2 and digest=$3',[batch,report,digest]):
+        await db.query('select * from iqc_draft_photo where batch=$1 and digest=$2',[batch,digest])).rows[0]
       if(!file){
         file={id:randomUUID(),bytes:bytes.length,digest}
         const path=join(dir,file.id)
         const fd=await open(path,'wx',0o600)
         created.push(path)
         try{await fd.writeFile(bytes);await fd.sync()}finally{await fd.close()}
-        await db.query('insert into iqc_draft_photo(id,batch,version,bytes,digest) values($1,$2,$3,$4,$5)',
-          [file.id,batch,version,bytes.length,digest])
+        await db.query(report?
+          'insert into iqc_initial_photo(id,batch,report,bytes,digest) values($1,$2,$3,$4,$5)':
+          'insert into iqc_draft_photo(id,batch,version,bytes,digest) values($1,$2,$3,$4,$5)',
+          [file.id,batch,report??version,bytes.length,digest])
       }
       await verified(dir,file)
       image.src=file.id
     }else{
-      const file=(await db.query('select * from iqc_draft_photo where batch=$1 and id=$2',[batch,image.src])).rows[0]
+      const file=(report?
+        await db.query('select * from iqc_initial_photo where batch=$1 and report=$2 and id=$3',[batch,report,image.src]):
+        await db.query('select * from iqc_draft_photo where batch=$1 and id=$2',[batch,image.src])).rows[0]
       if(!file)deny(409)
       image.src=prefix+(await verified(dir,file)).toString('base64')
     }
   }
 }
-export async function recoverDraftFiles(db:Client,root:string,created:string[]){
+export async function recoverDraftFiles(db:Client,root:string,created:string[],report=false){
   if(!created.length)return
   await transaction(db,async()=>{
     await lockRequest(db,['file_store'])
@@ -153,12 +161,13 @@ export async function recoverDraftFiles(db:Client,root:string,created:string[]){
     for(const path of created){
       const file=basename(path)
       if(join(dir,file)!==path)deny(409)
-      if(!(await db.query('select 1 from iqc_draft_photo where id=$1',[file])).rowCount)await unlink(path)
+      if(!(await db.query(report?'select 1 from iqc_initial_photo where id=$1':'select 1 from iqc_draft_photo where id=$1',[file])).rowCount)await unlink(path)
     }
   })
 }
 
-export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input:unknown,requestId:string,root:string,created:string[]){
+export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input:unknown,requestId:string,root:string,created:string[],
+  ensureOpen:(batch:string)=>Promise<void>){
   const active=await grants(db,actor)
   const sites=(await db.query<Plant>('select s.code,s.name,r.role_id from iqc_site s join iqc_site_role r on r.site=s.code')).rows
   const allowed=(p:Sheet,op:Parameters<typeof role>[3])=>role(active,sites,p,op)
@@ -197,11 +206,13 @@ export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input
       const batch=await read(api[kind].input.parse(input).id)
       if(kind==='draftTargets'){
         if(!allowed(batch.body,'transferDraft'))deny(403)
+        await ensureOpen(batch.id)
         const people=await eligible(batch)
         const visible=(await db.query<Batch>(batches)).rows.filter(r=>allowed(r.body,'view'))
         return {version:batch.version,items:[...people.values()].map(({person,name})=>({person,name,load:visible.filter(r=>r.handler===person).length}))}
       }
       if(batch.handler!==actor.person||!allowed(batch.body,'edit'))deny(403)
+      await ensureOpen(batch.id)
       const history=(await db.query(`select version,action,author as by,previous_name as "from",handler_name as "to",
         recorded_at,reason,upgrade is not null as upgrade from iqc_draft_event where batch=$1 order by version`,[batch.id])).rows
       const body=batch.draft?draftForm.parse(batch.draft):null
@@ -252,6 +263,7 @@ export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input
     const action='body' in cmd?'save':'to' in cmd?'transfer':'take'
     const g=allowed(b.body,action==='save'?'edit':action==='take'?'takeDraft':'transferDraft')
     if(!g)deny(403)
+    await ensureOpen(b.id)
     if(b.version!==cmd.expected)deny(409)
     let next=actor.person,name=actor.name,reason='',upgrade=null
     if('body' in cmd){
