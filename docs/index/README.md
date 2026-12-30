@@ -4,7 +4,9 @@
 
 [项目身份与有效版本](../../README.md#有效版本) · [执行边界](../../AGENTS.md#新对话接手) · [里程碑跟进表](../development/开发任务总计划.md#里程碑跟进表)
 
-**主工程接手 · 2026-12-29**　[PR #65](https://github.com/wurex7332-maker/GS-QMS/pull/65) 已合入 [main@4c1536f](https://github.com/wurex7332-maker/GS-QMS/commit/4c1536f45c30eb5ed9717b29f647396c3089aa9b)。[IN-03 签认、整改及回归](../testing/业务验收标准.md#in-03-初检草稿与交接验证)分别记录业务签认版 `9b2fa8f`、终审版 `9faa49d` 及主线回归。[49270 统一验收](https://127.0.0.1:49270/#/auth)保留原包。七阶段 41 片已合入 14 片，余 27 片未启动。见[下一项及授权边界](../development/开发任务总计划.md#下一项优先任务)。
+**主工程接手 · 2026-12-30**　QE-02 已签认，[#70](https://github.com/wurex7332-maker/GS-QMS/pull/70) 合入 `9b54f59`。从[49270 统一登录](https://127.0.0.1:49270/#/auth)进入「我的项目 → 进入台账」。[验收范围、版本与数据比对](../testing/业务验收标准.md#qe-02-问题与发生验证) · [下一项及授权边界](../development/开发任务总计划.md#下一项优先任务)。
+
+**IN-03 历史基线 · 2026-12-29**　[PR #65](https://github.com/wurex7332-maker/GS-QMS/pull/65) 已合入 [main@4c1536f](https://github.com/wurex7332-maker/GS-QMS/commit/4c1536f45c30eb5ed9717b29f647396c3089aa9b)。[IN-03 签认、整改及回归](../testing/业务验收标准.md#in-03-初检草稿与交接验证)分别记录业务签认版 `9b2fa8f`、终审版 `9faa49d` 及主线回归。[49270 统一验收](https://127.0.0.1:49270/#/auth)当时保留原签认包。
 
 **QE-01 历史基线 · 2026-12-29**　[QE-01 项目与阶段](../testing/业务验收标准.md#qe-01-项目与阶段验证) 已整体验收通过，[PR #57](https://github.com/wurex7332-maker/GS-QMS/pull/57) 合入 `main@72bf7ed`。当时的统一验收版 `eac5358` 与合并版同树。
 
