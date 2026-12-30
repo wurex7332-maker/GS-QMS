@@ -52,3 +52,21 @@ test('ENV-01 disposable storage is independent and fails closed after tampering'
   cipher[13]^=1
   assert.throws(()=>a.open(cipher))
 })
+
+test('ENV-01 shutdown retires only untouched preconnects',async()=>{
+  const {EventEmitter}=await import('node:events')
+  const {trackPreconnects}=await import('../preview/instance.js')
+  const server=new EventEmitter()
+  const retire=trackPreconnects(server)
+  function connect(){
+    const s=Object.assign(new EventEmitter(),{destroy(){this.destroyed=true}})
+    server.emit('secureConnection',s)
+    return s
+  }
+  const idle=connect(),partial=connect(),active=connect()
+  partial.emit('data',Buffer.from('GE'))
+  server.emit('request',{socket:active})
+  retire()
+  assert.ok(idle.destroyed&&connect().destroyed)
+  assert.ok(!partial.destroyed&&!active.destroyed)
+})

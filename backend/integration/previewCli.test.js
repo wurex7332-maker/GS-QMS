@@ -1,4 +1,8 @@
 import test from 'node:test'
+import {connect} from 'node:tls'
+import {once} from 'node:events'
+import {join} from 'node:path'
+import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {execFile} from 'node:child_process'
@@ -40,7 +44,13 @@ if(windows)test('ENV-01 Windows CLI, DPAPI, confirmed picker and isolated stop/r
       await click(p,'退出登录')
       await expect(picker(p)).toBeVisible()
       await p.goto('about:blank')
-      assert.ok((await command('restart')).includes(link))
+      // Deliberately keep a verified preconnect open without ever requesting a page.
+      const idle=connect({host:'127.0.0.1',port:s.port,ca:readFileSync(join(loc.dir,'cert.pem')),allowHalfOpen:true})
+      try{
+        await once(idle,'secureConnect')
+        assert.ok(idle.authorized)
+        assert.ok((await command('restart')).includes(link))
+      }finally{idle.destroy()}
       await p.goto(link)
       await expect(picker(p)).toBeVisible({timeout:15000})
       console.log('ENV-01 Windows CLI 就绪、复用、确认、预填、正式登录和独立重启通过')

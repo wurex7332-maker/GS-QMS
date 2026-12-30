@@ -123,19 +123,7 @@ export async function openInstance(loc,vault,mode='start',template=seats){
     const phones=Object.fromEntries(Object.entries(s.logins).map(([k,v])=>[k,v.phone]))
     app=await startBrowserAcceptance(cfg,{phones,credential:key=>s.logins[key],
       storage:deviceFile(loc.dir,vault),approved:localApproval(loc.dir)})
-    // Speculative TLS connections with no HTTP request can otherwise keep
-    // graceful shutdown waiting. Never time out an in-flight business request.
-    const unused=new Map()
-    app.server.on('secureConnection',socket=>{
-      const timer=setTimeout(()=>socket.end(),12000)
-      timer.unref()
-      unused.set(socket,timer)
-      socket.once('close',()=>{clearTimeout(timer);unused.delete(socket)})
-    })
-    app.server.prependListener('request',req=>{
-      clearTimeout(unused.get(req.socket))
-      unused.delete(req.socket)
-    })
+    const retire=trackPreconnects(app.server)
     await verify(loc,s)
     s.pid=process.pid
     s.nonce=randomUUID()
@@ -143,6 +131,7 @@ export async function openInstance(loc,vault,mode='start',template=seats){
     return {loc,s,app,changed:Boolean(prior&&prior!==s.port),async close(){
       const current=load(loc,vault)
       guard(current.pid===process.pid&&current.nonce===s.nonce)
+      retire()
       await app.close()
       await stop()
       delete s.pid
@@ -160,4 +149,26 @@ export function dispose(loc,vault,instance){
   guard(s.system===read(join(loc.pg,'global','pg_control')).subarray(0,8).toString('hex'))
   rmSync(loc.dir,{recursive:true,maxRetries:4})
   if(!readdirSync(dirname(loc.dir)).length)rmdirSync(dirname(loc.dir))
+}
+
+// An Edge tab can leave speculative TLS connections half-closed indefinitely.
+// Track only this server's sockets with zero HTTP bytes. The first byte (even
+// an incomplete header) transfers responsibility to the normal request drain.
+export function trackPreconnects(server){
+  const unused=new Set()
+  let draining=false
+  function forget(socket){unused.delete(socket)}
+  server.on('secureConnection',socket=>{
+    if(draining){socket.destroy();return}
+    unused.add(socket)
+    const release=()=>forget(socket)
+    socket.once('data',release)
+    socket.once('close',release)
+  })
+  server.prependListener('request',req=>forget(req.socket))
+  return ()=>{
+    draining=true
+    for(const socket of unused)socket.destroy()
+    unused.clear()
+  }
 }
