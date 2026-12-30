@@ -56,6 +56,27 @@ test('QE-03 live ledger, separate reason, images, repeat-safe save, inline chang
   await dialog.getByLabel('改善措施',{exact:true}).fill('增加定位销')
   await click(dialog,'保存措施')
   await expect(q.locator('.qm-child')).toContainText('调整侧板尺寸')
+  const photo=q.locator('.qm-child td:has(.value) .qi-images img')
+  await expect(photo).toHaveCount(1)
+  const opened=btn(q,'措施与图片')
+  const imageRequests=[]
+  const watchPhoto=r=>{if(r.url().endsWith('/measureImage'))imageRequests.push(r.postDataJSON().file)}
+  q.on('request',watchPhoto)
+  const scroll=q.locator('.qledger .el-table__body-wrapper .el-scrollbar__wrap').first()
+  const before=await opened.boundingBox()
+  for(const position of [125,260,0]){
+    await scroll.evaluate((el,left)=>{el.scrollLeft=left},position)
+    await expect.poll(()=>scroll.evaluate(el=>Math.round(el.scrollLeft))).toBe(position)
+    await scroll.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+    await expect(photo).toHaveCount(1)
+    assert.ok(Math.abs((await opened.boundingBox()).y-before.y)<1)
+  }
+  assert.equal(imageRequests.length,0)
+  await photo.click()
+  await expect(q.locator('.el-image-viewer__wrapper')).toBeVisible()
+  assert.equal(imageRequests.length,1)
+  await q.locator('.el-image-viewer__close').click()
+  q.off('request',watchPhoto)
   await expect(q.locator('.qe-summary')).toContainText(/独立问题\s*1/)
   await click(q,'1 查看措施 02')
   await expect(dialog).toContainText('计划不完整')
