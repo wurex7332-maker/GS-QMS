@@ -1,0 +1,76 @@
+<script setup>
+import {ElButton,ElInput,ElRadioButton,ElRadioGroup} from 'element-plus'
+import {mayDiscard} from '../src/iqcDialog'
+import {options} from '../../backend/src/flow01Contract'
+import {choice,submitLabel} from './flow01Plan'
+
+const props=defineProps({
+  inline:Boolean,allowed:Boolean,locked:Boolean,ready:Boolean,
+  seatIssue:String,engineering:String,qe:String
+})
+const plan=defineModel({required:true})
+const emit=defineEmits(['confirm'])
+async function choose(kind){
+  if(props.locked||plan.value.kind===kind)return
+  const current=plan.value
+  if(!await mayDiscard(!!(current.result||current.note),'本次处置意见'))return
+  if(!props.locked&&current===plan.value)plan.value=choice(kind)
+}
+</script>
+
+<template>
+ <div class="flow-choice">
+  <div v-if="inline" class="choice-line">
+   <b>处置方式</b>
+   <ElRadioGroup :model-value="plan.kind" :disabled="locked" aria-label="处置方式" @change="choose">
+    <ElRadioButton value="later">稍后处置</ElRadioButton>
+    <ElRadioButton value="self" :disabled="!allowed">IQC 自主处置</ElRadioButton>
+    <ElRadioButton value="request" :disabled="!allowed">提交工程和 QE</ElRadioButton>
+   </ElRadioGroup>
+   <small v-if="plan.kind==='later'">保留原检验报告，稍后办理。</small>
+  </div>
+  <div v-else-if="allowed" class="choice-line">
+   <ElButton type="primary" :plain="plan.kind!=='self'" :disabled="locked" @click="choose('self')">IQC 自主处置</ElButton>
+   <ElButton type="primary" :plain="plan.kind!=='request'" :disabled="locked" @click="choose('request')">提交工程和 QE</ElButton>
+  </div>
+  <small v-if="!allowed" role="status">请由有本批检验与处置资格的当前经办人办理。</small>
+  <template v-else-if="plan.kind==='self'">
+   <div class="choice-line">
+    <b>本次处置</b>
+    <ElRadioGroup v-model="plan.result" :disabled="locked" aria-label="处置结果">
+     <ElRadioButton v-for="result in options" :key="result" :value="result">{{result}}</ElRadioButton>
+    </ElRadioGroup>
+   </div>
+   <div v-if="!inline" class="choice-line">
+    <b>判定说明</b>
+    <ElInput v-model="plan.note" maxlength="2000" :disabled="locked" placeholder="选填，补充本次处置说明"/>
+   </div>
+  </template>
+  <template v-else-if="plan.kind==='request'">
+   <div class="choice-line">
+    <b>签署人</b>
+    <span v-if="ready">工程 · {{engineering}}　QE · {{qe}}</span>
+    <span v-else role="alert">{{seatIssue||'请核对签署资格，可先选择稍后处置。'}}</span>
+   </div>
+   <div class="choice-line">
+    <b>异常原因</b>
+    <ElInput v-model="plan.note" maxlength="500" :disabled="locked" placeholder="选填，补充工程和 QE 需要关注的情况"/>
+   </div>
+  </template>
+  <div v-if="!inline&&allowed&&['self','request'].includes(plan.kind)" class="confirm">
+   <ElButton type="primary" :disabled="locked||(plan.kind==='request'&&!ready)" @click="emit('confirm')">
+    {{submitLabel(plan,false)}}
+   </ElButton>
+  </div>
+ </div>
+</template>
+<style scoped>
+.flow-choice{display:grid;gap:12px;margin-top:12px;min-width:0}
+.choice-line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.choice-line b{min-width:100px;text-align:right}
+.choice-line .el-input{flex:1;min-width:180px}
+.choice-line .el-button{margin:0}
+small{color:#526e87}
+[role=alert]{color:var(--el-color-danger-dark-2)}
+.confirm{text-align:right}
+</style>

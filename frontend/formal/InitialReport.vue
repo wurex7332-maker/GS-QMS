@@ -1,6 +1,7 @@
 <script setup>
 import {computed} from 'vue'
 import {ElTable,ElTableColumn,ElTag} from 'element-plus'
+import Flow01Trace from './Flow01Trace.vue'
 import VisualCheck from '../src/VisualCheck.vue'
 import VisualPhotos from '../src/VisualPhotos.vue'
 import {version,title,requirement} from './standards'
@@ -24,6 +25,7 @@ const isBad=v=>['超差','异常'].includes(v)
   <div class="strip">
     <b>初检结论</b><strong :class="{bad:report.decision==='不合格'}">{{report.decision}}</strong>
     <ElTag :type="report.status==='待处置'?'warning':'primary'">{{report.status}}</ElTag>
+    <span v-if="report.flow?.effective">生效处置　{{report.flow.effective}}</span>
     <span>检验员　{{report.inspector}}</span><span>提交时间　{{beijing(report.submitted)}}</span>
   </div>
   <div class="facts">
@@ -66,12 +68,13 @@ const isBad=v=>['超差','异常'].includes(v)
       </details>
     </div>
     <VisualCheck :qty="report.paper.quantity" round="初检" :data="{...report.body.visual,code:report.system.code,recommended:report.system.recommended}"/>
-    <div>
+    <Flow01Trace v-if="report.flow" :report="report"/>
+    <div v-else>
       <div class="strip"><b>系统判别</b><span>尺寸超差 {{report.system.over}} 项次</span><span>外观逐件异常 {{report.system.abnormal}} 项次</span></div>
       <p><b>IQC 人工判定</b>　{{report.decision}}　{{report.inspector}}　{{beijing(report.submitted)}}</p>
       <p class="raw"><b>判定说明</b>　{{report.body.note||'—'}}</p>
-      <small v-if="report.body.points.some(p=>p.readingMode==='通止组合')">{{gaugeLegend}}</small>
     </div>
+    <small v-if="report.body.points.some(p=>p.readingMode==='通止组合')">{{gaugeLegend}}</small>
   </template>
 </section>
 </template>

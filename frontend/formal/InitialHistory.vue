@@ -3,6 +3,7 @@ import {toRef,ref,shallowRef,computed,nextTick,watch,onMounted,onUnmounted} from
 import {ElTable,ElTableColumn,ElButton,ElInput,ElSelect,ElOption,ElDatePicker,ElPagination,ElTag} from 'element-plus'
 import {Search} from '@element-plus/icons-vue'
 import {beijing} from './paperRows'
+import {readWithFlow} from './flow01Client'
 import InitialReport from './InitialReport.vue'
 
 const props=defineProps(['call','state'])
@@ -27,7 +28,7 @@ async function refresh(){
   report.value=undefined
   rows.value=[]
   try{
-    const list=await props.call('initialList',{})
+    const list=await readWithFlow(props.call,'initialList')
     if(n!==seq)return
     rows.value=list.items
     page.value=Math.min(page.value,Math.ceil(filtered.value.length/10)||1)
@@ -43,7 +44,7 @@ async function open(id,refreshing=false){
   }
   busy.value=true;problem.value=''
   try{
-    const data=await props.call('initialRead',{id})
+    const data=await readWithFlow(props.call,'initialRead',{id})
     if(n!==seq)return
     state.detail=selected.value=id
     report.value=data
@@ -80,7 +81,7 @@ onUnmounted(()=>{seq++})
     <ElInput v-model="query" :prefix-icon="Search" aria-label="搜索历史报告" placeholder="单号、批次、报告号、料号或品名" clearable/>
     <ElSelect v-model="supplier" filterable clearable placeholder="全部供应商"><ElOption v-for="s in unique(rows.map(r=>r.paper.supplier))" :key="s" :value="s"/></ElSelect>
     <ElSelect v-model="inspector" clearable placeholder="全部检验员"><ElOption v-for="s in unique(rows.map(r=>r.inspector))" :key="s" :value="s"/></ElSelect>
-    <ElSelect v-model="status" clearable placeholder="全部进度"><ElOption v-for="s in ['待贴标','待处置']" :key="s" :value="s"/></ElSelect>
+    <ElSelect v-model="status" clearable placeholder="全部进度"><ElOption v-for="s in ['待贴标','待处置','待签核']" :key="s" :value="s"/></ElSelect>
     <small>{{busy?'读取中…':'共 '+filtered.length+' 份初检报告'}}</small>
    </div>
    <ElTable v-if="!busy||rows.length" ref="table" row-key="id" :row-class-name="({row})=>row.id===selected?'selected':''"
@@ -94,6 +95,7 @@ onUnmounted(()=>{seq++})
     <ElTableColumn label="供应商" prop="paper.supplier" min-width="126"/>
     <ElTableColumn label="检验员" prop="inspector" min-width="98"/>
     <ElTableColumn label="初检结论" prop="decision" width="88"/>
+    <ElTableColumn label="有效处置" width="105"><template #default="{row}">{{row.effective||'—'}}</template></ElTableColumn>
     <ElTableColumn label="进度" prop="status" width="92"/>
     <ElTableColumn label="操作" width="112" fixed="right" align="center"><template #default="{row}">
       <ElButton size="small" :disabled="busy" @click="open(row.id)">查看报告</ElButton>

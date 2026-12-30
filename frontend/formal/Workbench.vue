@@ -9,6 +9,8 @@ import 'element-plus/theme-chalk/el-empty.css'
 import 'element-plus/theme-chalk/el-icon.css'
 import {newFilters,paperRows,attachDrafts} from './paperRows'
 import InitialHistory from './InitialHistory.vue'
+import {readQueue} from './flow01Client'
+import Flow01Tasks from './Flow01Tasks.vue'
 import PaperList from './PaperList.vue'
 import {homeFor,incomingRows} from './home.js'
 import PaperDialog from './PaperDialog.vue'
@@ -334,14 +336,18 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
       if(n!==serial)return
     }
     if(!d.templates?.read)templatesOpen.value=false
+    if(next==='home'&&d.rights.some(r=>r.area==='reports'&&r.ops.includes('sign'))){
+      d.signing=(await props.call('flowTasks',{})).items
+      if(n!==serial)return
+    }
     const ledger=next==='ledger'&&['iqc','combined'].includes(homeFor(d.rights))
     if((next==='home'||ledger)&&d.rights.some(r=>r.area==='ledger'&&['iqc','leader'].includes(r.profile))){
       const queue=await props.call('paperQueue')
       if(n!==serial)return
       const drafts=await props.call('draftDesk',{})
       if(n!==serial)return
-      const submitted=queue.batches.length?await props.call('initialQueue',{}):{items:[]}
-      d.paper=attachDrafts(queue,drafts.items,submitted.items)
+      const submitted=queue.batches.length?await readQueue(props.call):[]
+      d.paper=attachDrafts(queue,drafts.items,submitted)
       if(n!==serial)return
       if(firstQueue){
         firstQueue=false
@@ -441,7 +447,7 @@ onUnmounted(()=>{
         <small>GS QMS　/　{{(qe&&!iqc)||personalHome||view==='improvement'?'新产品质量':iqc&&!qe?'来料检验':'品质管理'}}</small>
         <h1 :aria-label="view==='home'&&!heading.includes('我的工作台')?'我的工作台 · '+heading:heading">{{heading}}</h1>
       </div>
-      <small v-if="view==='home'&&data&&(qe||iqc)">我的待办 {{data.tasks.length+personal}} 项</small>
+      <small v-if="view==='home'&&data&&(qe||iqc)">我的待办 {{data.tasks.length+personal+(data.signing?.length||0)}} 项</small>
       <div v-if="view==='issues'" id="qe-issue-head"></div>
       <span class="identity">{{actor.name}}　{{actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':''}}</span>
       <ElButton size="small" v-if="view!=='home'&&view!=='issues'" @click="load('home')">{{onLedger?'返回 IQC 工作台':'返回工作台'}}</ElButton>
@@ -470,6 +476,7 @@ onUnmounted(()=>{
               <ElTag type="info">已停用　{{accounts.filter(r=>!r.enabled).length}}</ElTag></div>
           </div></div>
         </div>
+        <Flow01Tasks v-if="data.signing?.length" :items="data.signing" :call="call"/>
         <IncomingHome v-if="iqc" :data="data" :lead="lead" :mine="personal+assigned.length"
           @open="openArea" @templates="templatesOpen=true" @paper="openPaper" @mine="Object.assign(filters.home,newFilters(),{otherSearch:''})">
           <PaperList compact :data="data" :filters="filters.home" :other="other" :selected="selected"
@@ -490,7 +497,7 @@ onUnmounted(()=>{
               <ElTableColumn label="待办事项"><template #default="{row}">{{operations[row.op]}}</template></ElTableColumn>
               <ElTableColumn label="入口" width="130"><template #default="{row}"><ElButton size="small" @click="inspect(row)">查看明细</ElButton></template></ElTableColumn>
             </ElTable>
-            <ElEmpty v-else-if="data.menu.length" description="暂无已指派事项" :image-size="76"/>
+            <ElEmpty v-else-if="data.menu.length&&!data.signing?.length" description="暂无已指派事项" :image-size="76"/>
           </template>
         </section>
       </template>

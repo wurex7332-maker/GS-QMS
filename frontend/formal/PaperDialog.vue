@@ -7,6 +7,10 @@ import {pendingAction} from './pending'
 import {ElConfigProvider} from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
 import {initialReview} from '../../backend/src/initialReview'
+import {flowApi} from '../../backend/src/flow01Contract'
+import {readQueue,readWithFlow} from './flow01Client'
+import {useFlow01} from './useFlow01'
+import Flow01Choice from './Flow01Choice.vue'
 import {initialApi} from '../../backend/src/initialContract'
 import PartLookup from './PartLookup.vue'
 import InitialReport from './InitialReport.vue'
@@ -37,10 +41,18 @@ async function submitInitial(){
     return
   }
   const state=current.value.draft
-  return run(()=>send('initialSubmit',{startId:state?.startId??current.value.id,expected:state?.version??0,body:draftData()}))
+  return run(async()=>{
+    const initial={startId:state?.startId??current.value.id,expected:state?.version??0,body:draftData()}
+    if(disposition.inline.value){
+      let intent
+      try{intent=disposition.intent()}catch(e){return warn(e.message)}
+      if(intent)return send('flowApply',{initial,intent})
+    }
+    return send('initialSubmit',initial)
+  })
 }
 let reportRead=0
-async function openSubmitted(result){
+async function openSubmitted(result,refresh=false){
   const serial=++reportRead
   receipt.value=result
   submitted.value=null
@@ -49,11 +61,29 @@ async function openSubmitted(result){
   form.value=null
   upgrade.value=null
   beforeAdoption=undefined
-  baseline=snapshot()
-  if(!result.id){problem.value='暂无本报告查阅权限';return}
-  try{const report=await props.call('initialRead',{id:result.id})
+  if(!refresh){
+    disposition.reset()
+    baseline=snapshot()
+  }
+  try{
+    if(!result.flow&&(result.action||result.status!=='待贴标')){
+      const next=(await readQueue(props.call)).find(row=>row.batch===result.batch)
+      if(serial!==reportRead)return
+      if(next)receipt.value=next
+    }
+    const id=receipt.value.id
+    if(!id){problem.value='暂无本报告查阅权限';return}
+    const report=await readWithFlow(props.call,'initialRead',{id})
     if(serial===reportRead)submitted.value=report
   }catch(e){if(serial===reportRead)problem.value=e.status===403?'暂无本报告查阅权限':'报告读取失败，原提交结果不变。请重新读取。'}
+}
+async function applyFlow(take=false){
+  const state=queued.value
+  if(!state||busy.value||pending.value||stale.value)return
+  if(take&&!await confirm('接手后由你办理本批处置，原检验记录和署名保留。','确认接手处置'))return
+  let intent
+  try{intent=take?{kind:'take'}:disposition.intent()}catch(e){return warn(e.message)}
+  await run(()=>send('flowApply',{report:state.report,expected:state.version,intent}))
 }
 function revealField({target}){
   if(!target.matches('input,textarea'))return
@@ -90,7 +120,17 @@ const canStart=computed(()=>mode.value==='known'?current.value?.canStart:site.va
 const waiting=computed(()=>['active','known'].includes(mode.value)&&current.value?.waiting)
 watch(()=>props.view.home,latest=>{
   if(busy.value||pending.value)return
-  if(receipt.value){openSubmitted(receipt.value);return}
+  if(receipt.value){
+    const row=latest.batches.find(r=>r.id===receipt.value.batch)?.initial
+    if(!row||row.flow?.version!==receipt.value.flow?.version){
+      submitted.value=null
+      changed('本批处置已变化，请返回台账核对最新记录。')
+      return
+    }
+    openSubmitted(row,true)
+    disposition.refresh()
+    return
+  }
   if(mode.value==='batch'||handoff.value){
     const row=latest.batches.find(r=>r.id===current.value.id)
     if(handoff.value&&!(mode.value==='take'?row?.draft?.canTake:row?.draft?.canTransfer)){
@@ -137,6 +177,8 @@ const heading=computed(()=>({take:'接手工作',transfer:'转交工作',new:'�
 const payload=computed(()=>({...paper.value,quantity:Number(paper.value.quantity),template:choices.value?.template?.id??null}))
 
 const form=ref(),base=ref(),latestTemplate=ref(),writable=ref(false),upgrade=ref()
+const disposition=useFlow01(props.call,form,current,receipt)
+const {plan:flowPlan,fields:flowFields,queued,error:flowError,title:flowTitle}=disposition
 const trail=ref([]),editingPhotos=ref(false),stale=ref(false)
 const handoff=computed(()=>['take','transfer'].includes(mode.value))
 const receiver=ref(''),targets=ref([]),canConfirm=ref(true)
@@ -149,7 +191,7 @@ function draftData(){
   delete visual.recommended
   return {...form.value,visual}
 }
-const snapshot=()=>JSON.stringify([paper.value,calendar.value,note.value,receiver.value,draftData(),upgrade.value])
+const snapshot=()=>JSON.stringify([paper.value,calendar.value,note.value,receiver.value,draftData(),upgrade.value,disposition.userInput.value])
 let baseline=snapshot(),seq=0
 const standards=ref(),sourceError=ref('')
 let reading=0
@@ -197,14 +239,14 @@ watch([mode,()=>current.value?.id,reload],async()=>{
       const info=items.find(r=>r.id===current.value.id)
       if(!info)throw Error()
       current.value={...current.value,draft:info}
-      const queue=await props.call('initialQueue')
+      const queue=await readQueue(props.call)
       if(n!==reading)return
-      const done=queue.items.find(r=>r.batch===info.id)
+      const done=queue.find(r=>r.batch===info.id)
       if(done)return await openSubmitted(done)
     }
     const info=current.value.draft
     const edit=mode.value==='active'||info?.canEdit
-    const draft=edit&&info?await props.call('draftRead',{id:info.id}):null
+    const draft=edit&&info?await props.call('flowDraftRead',{id:info.id}):null
     if(n!==reading)return
     if(draft&&draft.version!==info.version)throw Error()
     const selected=info?info.template:template
@@ -222,6 +264,7 @@ watch([mode,()=>current.value?.id,reload],async()=>{
       latestTemplate.value=latest.record
       writable.value=latest.write
       form.value=draft?.body??emptyDraft(source)
+      if(draft?.plan)flowPlan.value=draft.plan
       trail.value=draft?.history??[]
     }
     baseline=snapshot()
@@ -251,15 +294,23 @@ function move(){
 function saveDraft(){
   if(!form.value||stale.value||busy.value||pending.value||editingPhotos.value||loading.value)return
   const state=current.value.draft
-  run(()=>send('draftSave',{startId:state?.startId??current.value.id,expected:state?.version??0,body:draftData(),
+  const plan=disposition.userInput.value
+  run(()=>send(plan?'flowDraftSave':'draftSave',{startId:state?.startId??current.value.id,expected:state?.version??0,body:draftData(),
+    ...(plan?{plan}:{}),
     ...(upgrade.value?{upgrade:upgrade.value}:{})}))
 }
 async function leave(target){
-  if(busy.value||editingPhotos.value||pending.value)return
+  if(busy.value||editingPhotos.value||loading.value||pending.value)return
   if(await mayDiscard(baseline!==snapshot(),'本次检验输入'))emit('close',target)
 }
-defineExpose({busy,canLeave:async()=>!busy.value&&!editingPhotos.value&&!pending.value&&await mayDiscard(baseline!==snapshot(),'本次检验输入'),
+defineExpose({busy,canLeave:async()=>!busy.value&&!editingPhotos.value&&!loading.value&&!pending.value&&await mayDiscard(baseline!==snapshot(),'本次检验输入'),
   protect:()=>{
+    if(receipt.value){
+      reportRead++
+      submitted.value=null
+      changed('授权已变化，当前输入仅保留供核对。请返回工作台。')
+      return true
+    }
     if(!handoff.value&&(!page.value||!form.value))return false
     changed('授权或关联记录已变化，当前输入仅保留供核对，请返回工作台。')
     return true
@@ -384,6 +435,13 @@ function find(){
 async function done(r){
   if(r.state==='unknown')return warn('尚未查到结果，请重新核对或作废未提交请求')
   if(r.state==='void'){notice.value='本次请求未生效，可以重新办理';return}
+  if(r.report){
+    reading++
+    ElMessage.success(r.action==='take'?'已接手本批处置':r.action==='self'?'自主处置已生效':'已提交工程和 QE')
+    if((mode.value==='active'&&current.value?.id===r.startId)||(mode.value==='batch'&&current.value?.id===r.batch))
+      return openSubmitted({...r,id:r.report,flow:null})
+    return emit('close')
+  }
   if(r.action==='initialSubmit'){
     reading++
     ElMessage.success('初检已提交 · '+r.status)
@@ -422,13 +480,21 @@ async function done(r){
   emit('close')
 }
 async function send(action,body){
-  if(!(draftApi[action]??paperApi[action]??initialApi[action]).input.safeParse({...body,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
+  if(!(draftApi[action]??paperApi[action]??initialApi[action]??flowApi[action]).input.safeParse({...body,key:props.actor.epoch+'.'+crypto.randomUUID()}).success)
     return warn(['draftSave','initialSubmit'].includes(action)?'请核对字段长度、图片及样板数量，当前输入仍保留':'请检查日期和必填信息')
   const response=await tracker.send(action,props.actor.epoch,JSON.parse(JSON.stringify(body)),async({operation,...data})=>{
     try{return await props.call(operation,data)}
     catch(e){
       if([400,401,403,409,422].includes(e.status))tracker.rejected({operation,key:data.key})
-      if((action.startsWith('draft')||action==='initialSubmit')&&[403,409].includes(e.status)){
+      if(action==='flowApply'&&[403,409,422].includes(e.status)){
+        await disposition.refresh()
+        if(receipt.value&&e.status!==422){
+          submitted.value=null
+          changed('处置或权限已变化，请返回核对最新报告。原处置输入已保留。')
+        }
+        throw e
+      }
+      if((action.startsWith('draft')||action==='flowDraftSave'||action==='initialSubmit')&&[403,409].includes(e.status)){
         if(mode.value==='active'&&e.status===409){
           const latest=await props.call('paperFind',{site:paper.value.site,number:paper.value.number})
           if(latest.start&&latest.waiting){
@@ -469,7 +535,7 @@ async function send(action,body){
 }
 async function lookup(cancel){
   if(cancel&&!await confirm('确认作废未提交的请求？已保存的结果仍会返回。','确认作废'))return
-  run(async()=>done(await tracker.lookup(({key})=>props.call(tracker.read()?.operation==='initialSubmit'?'initialReceipt':tracker.read()?.operation.startsWith('draft')?'draftReceipt':'paperReceipt',{key,cancel}))))
+  run(async()=>done(await tracker.lookup(({key})=>props.call(tracker.read()?.operation==='flowApply'?'flowReceipt':tracker.read()?.operation==='initialSubmit'?'initialReceipt':(tracker.read()?.operation==='flowDraftSave'||tracker.read()?.operation.startsWith('draft'))?'draftReceipt':'paperReceipt',{key,cancel}))))
 }
 async function confirm(message,label){
   try{await ElMessageBox.confirm(message,'核对操作',{confirmButtonText:label,cancelButtonText:'返回'});return true}
@@ -552,20 +618,33 @@ function saveCalendar(){
  <ElConfigProvider :locale="zhCn">
  <section v-if="page" class="inspection" @focusin="revealField" aria-label="初检信息">
   <div class="back-row">
-    <ElButton size="small" :icon="ArrowLeft" :disabled="busy||editingPhotos||pending" @click="leave('home')">返回 IQC 工作台</ElButton>
-    <ElButton v-if="view.source==='ledger'" size="small" :icon="ArrowLeft" :disabled="busy||editingPhotos||pending" @click="leave('ledger')">返回来料台账</ElButton>
+    <ElButton size="small" :icon="ArrowLeft" :disabled="busy||editingPhotos||loading||pending" @click="leave('home')">返回 IQC 工作台</ElButton>
+    <ElButton v-if="view.source==='ledger'" size="small" :icon="ArrowLeft" :disabled="busy||editingPhotos||loading||pending" @click="leave('ledger')">返回来料台账</ElButton>
   </div>
   <div class="report-title">
     <h1>{{submitted?.name||base?.name||standards?.name||paper.code}} · IQC 检验报告</h1>
-    <ElTag v-if="receipt" type="info">初检 · 只读</ElTag>
+    <ElTag v-if="receipt" type="info">初检 · {{queued?.canAct?'待处置':'只读'}}</ElTag>
     <ElTag v-else :type="current.saved?'info':'primary'">{{current.draft?.saved?'初检 · 草稿':current.saved?'初检 · 已建批':'初检 · 录入中'}}</ElTag>
   </div>
   <template v-if="receipt">
     <strong v-if="!submitted">{{notice}}</strong>
     <div v-if="problem" class="notice bad" role="alert">{{problem}}
-      <ElButton v-if="receipt.id" @click="openSubmitted(receipt)">重新读取</ElButton>
+      <ElButton v-if="receipt.id&&!stale&&!pending" @click="openSubmitted(receipt,true)">重新读取</ElButton>
     </div>
     <InitialReport v-if="submitted" :report="submitted"/>
+    <div v-if="!stale&&!pending&&(queued?.canAct||queued?.canTake)" class="report-info">
+      <div class="timing">收货厂区 {{site?.name||paper.site}}　收货单号 {{paper.number}}　来料批次 {{paper.lot}}　料号 {{paper.code}}　当前经办人 {{queued.by}}</div>
+      <template v-if="queued.canTake">
+        <div class="timing">待处置
+          <ElButton type="primary" :disabled="busy" @click="applyFlow(true)">接手处置</ElButton>
+        </div>
+      </template>
+      <template v-else>
+        <strong>初检不合格 · 办理处置</strong>
+        <div v-if="flowError" role="alert">{{flowError}} <ElButton size="small" @click="disposition.refresh">重新核对</ElButton></div>
+        <Flow01Choice v-model="flowPlan" v-bind="flowFields" :locked="busy" @confirm="applyFlow()"/>
+      </template>
+    </div>
   </template>
   <template v-else>
   <div class="report-info">
@@ -599,8 +678,12 @@ function saveCalendar(){
     <span v-else>首次保存草稿时建立批次。返回后计时不重置。</span>
   </div>
   <DraftEditor v-if="form" ref="editor" :review="reportCheck" v-model="form" :actor="actor" :call="call" :base="base" :latest="latestTemplate" :upgrade="upgrade" :paper="paper"
-    :writable="writable" :history="trail" :locked="busy||pending||stale||waiting" @refresh="checkLatest" @adopt="adopt" @undo="undoUpgrade"
+    :has-disposition="!!(flowPlan.result||flowPlan.note)" :writable="writable" :history="trail" :locked="busy||pending||stale||waiting" @refresh="checkLatest" @adopt="adopt" @undo="undoUpgrade"
     @busy="v=>{editingPhotos=v;loading=v}">
+    <template #disposition v-if="disposition.inline.value">
+      <div v-if="flowError" role="alert">{{flowError}} <ElButton size="small" @click="disposition.refresh">重新核对</ElButton></div>
+      <Flow01Choice v-model="flowPlan" v-bind="flowFields" inline :locked="busy||pending||stale"/>
+    </template>
     <PartLookup v-if="!stale" :key="current.id" :start-id="current.draft?.startId??current.id" :paper="paper" :call="call"/>
   </DraftEditor>
   <div v-else-if="standards" class="report-points">
@@ -622,7 +705,7 @@ function saveCalendar(){
       <small v-if="baseline!==snapshot()">有未保存的修改</small>
       <ElButton v-if="!current.saved" type="danger" plain :disabled="busy||editingPhotos" @click="discard">放弃检验</ElButton>
       <ElButton type="primary" plain :loading="busy" :disabled="waiting||loading||editingPhotos" @click="saveDraft">保存初检草稿</ElButton>
-      <ElButton type="primary" :disabled="waiting||loading||editingPhotos||!!upgrade" :loading="busy" @click="submitInitial">正式提交初检</ElButton>
+      <ElButton type="primary" :disabled="waiting||loading||editingPhotos||!!upgrade" :loading="busy" @click="submitInitial">{{flowTitle}}</ElButton>
     </template>
   </div>
  </section>

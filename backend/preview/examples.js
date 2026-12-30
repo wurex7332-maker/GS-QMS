@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {flowExamples} from './flowExamples.js'
 import {qeExamples} from './qeExamples.js'
 import {owner} from './cluster.js'
 import {guard} from './paths.js'
@@ -49,6 +50,7 @@ export async function examples(loc,s,config){
         const {installReadings}=await import('../integration/partSamples.js')
         await as('iqc',(post,key)=>installReadings(use,loc.files,post,key,'ENV-100'))
       }
+      await flowExamples(s,as,use)
     }
     if(!done.project)await as('qe',async(post,key)=>{
       await post('qeCreate',{key:key(),project:{name:'试用线轮',group:'试用一组',spec:'05',lead:s.people.qe,

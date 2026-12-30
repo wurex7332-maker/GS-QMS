@@ -20,7 +20,7 @@ const scope=computed(()=>f.scope==='mine'?mine.value:f.scope==='shared'?shared.v
 const options=values=>Array.from(new Set(values.filter(Boolean)))
 const matches=computed(()=>filterRows(all.value,f))
 const statuses=computed(()=>['全部','未检','检验中','草稿','来源待核实','已建批',
-  ...['待贴标','待处置'].filter(s=>all.value.some(r=>r.status===s))])
+  ...['待贴标','待处置','待签核'].filter(s=>all.value.some(r=>r.status===s))])
 const rowsFor=s=>s==='全部'?matches.value:matches.value.filter(r=>r.status===s)
 const rows=computed(()=>rowsFor(f.status))
 const extra=computed(()=>props.other.filter(r=>(f.scope!=='mine'||r.op)&&
@@ -106,7 +106,7 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
     <ElTableColumn prop="paper.quantity" label="数量" width="86" align="right" sortable/>
     <ElTableColumn prop="status" label="检验状态" min-width="119" sortable><template #default="{row}">
       <ElTag size="small" :type="color(row)">{{row.status}}</ElTag>
-      <small v-if="row.initial">{{row.initial.decision}}</small>
+      <small v-if="row.initial">{{row.initial.decision}}{{row.initial.flow?.effective?' · '+row.initial.flow.effective:''}}</small>
       <small v-else-if="row.draft?.saved">{{row.draft.filled}} / {{row.draft.total}} 格</small>
     </template></ElTableColumn>
     <ElTableColumn prop="by" label="经办人" min-width="106" sortable><template #default="{row}">{{row.by||'共同待检'}}</template></ElTableColumn>

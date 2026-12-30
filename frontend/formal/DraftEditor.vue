@@ -2,7 +2,7 @@
 import {computed,nextTick,ref,shallowRef} from 'vue'
 import {ElButton,ElInput,ElMessage,ElOption,ElRadioGroup,ElRadioButton,ElSelect,ElTable,ElTableColumn,ElTag} from 'element-plus'
 import {EditPen,Plus} from '@element-plus/icons-vue'
-import {ElDialog} from '../src/iqcDialog'
+import {ElDialog,mayDiscard} from '../src/iqcDialog'
 import {gaugeReading,gaugeLegend} from '../src/iqcReading'
 import {newVisual} from '../src/iqcSampling'
 import VisualCheck from '../src/VisualCheck.vue'
@@ -15,9 +15,15 @@ import {title,version,requirement,standard,fromVersion} from './standards'
 import {evidencePng} from './draftImage'
 import {beijing} from './paperRows'
 
-const props=defineProps(['base','latest','writable','paper','call','actor','history','locked','upgrade','review'])
+const props=defineProps(['base','latest','writable','paper','call','actor','history','locked','upgrade','review','hasDisposition'])
 const emit=defineEmits(['busy','adopt','refresh','undo'])
 const form=defineModel({required:true})
+async function changeDecision(value){
+  const original=form.value
+  if(props.locked||value===original.decision)return
+  if(original.decision==='不合格'&&props.hasDisposition&&!await mayDiscard(true,'本次处置意见'))return
+  if(!props.locked&&original===form.value)original.decision=value
+}
 const points=computed(()=>form.value.points.filter(p=>!p.retained))
 const archived=computed(()=>form.value.points.filter(p=>p.retained))
 const host=ref()
@@ -235,11 +241,12 @@ function sync(){
     <div class="verdict"><b>系统判别</b><strong :class="countBad?'danger':''">超差或异常 {{countBad}} 项次</strong>
       <span>已录入 {{progress.filled}} / {{progress.total}}</span><span v-if="reviewCount" class="attention">{{reviewCount}} 项次待核对</span></div>
     <div class="line"><b>IQC 人工判定</b>
-      <ElRadioGroup v-model="form.decision" aria-label="IQC 人工判定"><ElRadioButton value="合格">合格</ElRadioButton><ElRadioButton value="不合格">不合格</ElRadioButton></ElRadioGroup>
+      <ElRadioGroup :model-value="form.decision" @update:model-value="changeDecision" aria-label="IQC 人工判定"><ElRadioButton value="合格">合格</ElRadioButton><ElRadioButton value="不合格">不合格</ElRadioButton></ElRadioGroup>
       <small v-if="!review">仅保存本轮输入，不提交报告</small>
-      <small v-else-if="form.decision==='不合格'">稍后处置 · 提交后待处置</small>
+      <small v-else-if="form.decision==='不合格'">可一并处置或送签，也可稍后处理。</small>
       <small v-else-if="form.decision==='合格'">提交后待贴标</small>
     </div>
+    <slot name="disposition"/>
     <p v-if="review?.warning" class="attention" role="status">{{review.warning}}</p>
     <div class="line"><b>判定说明</b><ElInput v-model="form.note" type="textarea" maxlength="2000" :rows="2" :placeholder="review?.system.over&&form.decision==='合格'?'尺寸超差判合格，请说明原因':'补充检验情况或异常原因，可稍后填写'"/></div>
   </div>

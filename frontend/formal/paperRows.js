@@ -12,10 +12,10 @@ export function attachDrafts(home,items,reports=[]){
   const batches=home.batches.map(b=>{
     const draft=map.get(b.id)
     if(!draft)throw Error('批次已变化，请刷新工作台')
-    if(draft.mine)mine.add(b.id)
-    else mine.delete(b.id)
     const initial=submitted.get(b.id)
-    return {...b,by:draft.by,creator:b.by,draft:initial?null:draft,initial}
+    if(initial?.flow?.mine??draft.mine)mine.add(b.id)
+    else mine.delete(b.id)
+    return {...b,by:initial?.flow?.by??draft.by,creator:b.by,draft:initial?null:draft,initial}
   })
   return {...home,batches,mine:[...mine]}
 }
@@ -43,7 +43,8 @@ export function paperRows(home){
   }
   for(const r of home.batches){
     if(r.initial){
-      add(r,'batch',r.initial.status,r.initial.id?'查看报告':'')
+      const {flow,id,status}=r.initial
+      add(r,'batch',status,flow?.canTake?'接手处置':flow?.canAct?'办理处置':id?'查看报告':'')
       continue
     }
     const status=r.draft?.saved?'草稿':'已建批'

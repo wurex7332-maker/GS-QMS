@@ -208,7 +208,10 @@ export async function handleDraft(db:Client,actor:Session,kind:DraftAction,input
         if(!allowed(batch.body,'transferDraft'))deny(403)
         await ensureOpen(batch.id)
         const people=await eligible(batch)
-        const visible=(await db.query<Batch>(batches)).rows.filter(r=>allowed(r.body,'view'))
+        const visible=(await db.query<Batch>(`select b.body,coalesce(f.actor,r.actor,b.handler) handler
+          from (${batches}) b left join iqc_initial_report r on r.batch=b.id
+          left join lateral (select actor from iqc_flow_event where report=r.id order by version desc limit 1) f on true`))
+          .rows.filter(r=>allowed(r.body,'view'))
         return {version:batch.version,items:[...people.values()].map(({person,name})=>({person,name,load:visible.filter(r=>r.handler===person).length}))}
       }
       if(batch.handler!==actor.person||!allowed(batch.body,'edit'))deny(403)

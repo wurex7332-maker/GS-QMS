@@ -62,7 +62,7 @@ export async function readingList(db:Client,actor:Session,active:Roles,paper:She
   const details=new Set<string>(),pictures=new Set<string>()
   const history=rows.rows.flatMap(r=>{
     if(!samePart(paper,r))return []
-    const access=readable(roles,actor.person,r)
+    const access=readable(roles,actor,r)
     if(!access)return []
     if(access.defect)details.add(r.id)
     if(access.picture)pictures.add(r.id)
@@ -84,7 +84,7 @@ export async function readingPhotos(db:Client,root:string,actor:Session,roles:Ro
   const {rows:[row]}=await db.query<RecordRow>(selectReport+source+`
     join iqc_reading_note n on n.report=r.id join iqc_reading_feed f on f.kind=n.kind
     where n.id=$1 and n.published and f.enabled`,[id])
-  if(!row||!samePart(paper,row)||!readable(roles,actor.person,row)?.picture)deny(403)
+  if(!row||!samePart(paper,row)||!readable(roles,actor,row)?.picture)deny(403)
   const {rows}=await db.query('select id,bytes,digest from iqc_reading_photo where note=$1 order by ordinal limit $2',[id,thumbnail?1:10])
   const dir=await storage(db,root)
   const photos=[]

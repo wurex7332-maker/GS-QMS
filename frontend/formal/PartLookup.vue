@@ -3,9 +3,11 @@ import {computed,ref,shallowRef,onMounted,onBeforeUnmount} from 'vue'
 import {ElButton,ElTag} from 'element-plus'
 import {ChatLineSquare,Clock,WarningFilled} from '@element-plus/icons-vue'
 import {ElDialog} from '../src/iqcDialog'
+import {readWithFlow} from './flow01Client'
 import PartRecords from './PartRecords.vue'
 
 const props=defineProps({call:Function,startId:String,paper:Object})
+const lookup=(operation,payload)=>readWithFlow(props.call,operation,payload)
 const data=shallowRef(),busy=ref(false),error=ref(''),panel=ref(''),expanded=ref(false)
 const title={process:'后制程',complaint:'客诉',advice:'检验注意'}
 const dialogs={history:'同料号检验历史',complaint:'客户投诉记录'}
@@ -19,7 +21,7 @@ async function load(){
   error.value=''
   data.value=undefined
   try{
-    const result=await props.call('partLookup',{startId:props.startId})
+    const result=await lookup('partLookup',{startId:props.startId})
     if(n===serial)data.value=result
   }catch(e){
     if(n===serial)error.value=e.status===403?'经办人或权限已变化，请核对当前检验。':'资料读取失败，当前输入已保留。'
@@ -85,7 +87,7 @@ onBeforeUnmount(()=>{
   <div v-else-if="error" role="alert">{{error}} <ElButton size="small" @click="load">重新读取</ElButton></div>
   <div v-else-if="!data?.canRead" role="alert">当前账号无明细查阅权限</div>
   <div v-else-if="!data.canDetails&&panel==='complaint'" role="alert">无客诉及关联资料查阅权限</div>
-  <PartRecords v-else :panel="panel" :data="data" :call="call" :start-id="startId" :paper="paper" @revoked="load"/>
+  <PartRecords v-else :panel="panel" :data="data" :call="lookup" :start-id="startId" :paper="paper" @revoked="load"/>
   <template #footer>
     <small v-if="data?.canRead">历史特采仅供参考，本批由 IQC 独立判定。</small>
     <ElButton @click="close">返回当前检验</ElButton>
