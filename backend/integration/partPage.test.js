@@ -73,7 +73,14 @@ test('IN-05 formal inspection: same-part lookup, retry, photos and return withou
   await button('客户投诉（2）').click()
   await field('筛选客诉资料').fill('SP组装')
   await expect(thumb.locator('img')).toBeVisible()
-  await page.route('**/auth/partPhotos',r=>r.abort(),{times:1})
+  // Keep interception installed through the recovery check. Abort just the
+  // first full-size request, never a thumbnail or the user's retry.
+  let failFull=true
+  await page.route('**/auth/partPhotos',r=>{
+    if(!failFull||r.request().postDataJSON().thumbnail)return r.continue()
+    failFull=false
+    return r.abort()
+  })
   await button('查看图片（2）').click()
   await expect(popup).toContainText('图片读取失败')
   await button('重试图片').click()
@@ -83,6 +90,7 @@ test('IN-05 formal inspection: same-part lookup, retry, photos and return withou
   await button('图片 1').click()
   await expect(popup).toContainText('1 / 2')
   await back()
+  await expect(button('检验历史（2）')).toBeVisible()
   await page.route('**/auth/partLookup',r=>r.abort(),{times:1})
   await openHistory()
   await expect(popup).toContainText('资料读取失败')
@@ -98,6 +106,9 @@ test('IN-05 formal inspection: same-part lookup, retry, photos and return withou
   await expect(popup).toContainText('REF-02')
   await back()
   assert.equal(writes.length,1)
+  // Closing the dialog rechecks access asynchronously. This case deliberately
+  // exercises an already visible entry that becomes stale before it is clicked.
+  await expect(button('检验历史（2）')).toBeVisible()
   await x.configure({...x.a.role,features:x.a.role.features.filter(f=>f.area!=='reports')})
   await openHistory()
   await expect(popup).toContainText('当前账号无明细查阅权限')
@@ -233,4 +244,38 @@ test('IN-05 retry stays available during a slow authorization check; late replie
   await expect(dialog).not.toContainText('CC-01')
   await button('返回当前检验').click()
   await expect(remark).toHaveValue('重试保留')
+})
+
+test('IN-05 access withdrawn before the return refresh cannot restore an old entry',async t=>{
+  const x=await setup(t)
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  x.cleanups.unshift(()=>browser.close())
+  const page=await browser.newPage({ignoreHTTPSErrors:true})
+  page.setDefaultTimeout(12000)
+  const button=name=>page.getByRole('button',{name,exact:true})
+  await page.goto(x.origin+'/#/auth')
+  await page.getByPlaceholder('请输入手机号').fill(x.a.number)
+  await page.getByPlaceholder('请输入密码').fill(x.a.pass)
+  await button('登录').click()
+  await button('来料检验台账').click()
+  await page.getByRole('row').filter({hasText:'READ-01'}).getByRole('button',{name:'继续检验'}).click()
+  const remark=page.getByLabel('跳动 备注')
+  await remark.fill('保留原输入')
+  await button('检验历史（2）').click()
+  const dialog=page.getByRole('dialog')
+  await expect(dialog).toContainText('REF-02')
+  const release=Promise.withResolvers()
+  await page.route('**/auth/partLookup',async route=>{
+    await release.promise
+    await route.continue()
+  })
+  try{
+    await Promise.all([page.waitForRequest('**/auth/partLookup'),button('返回当前检验').click()])
+    await expect(dialog).toHaveCount(0)
+    await x.configure({...x.a.role,features:x.a.role.features.filter(f=>f.area!=='reports')})
+  }finally{release.resolve()}
+  await expect(page.getByText('当前账号无历史及客诉明细查阅权限')).toBeVisible()
+  await expect(page.getByRole('button',{name:/检验历史|客户投诉/})).toHaveCount(0)
+  await expect(page.getByText(/复核跳动，记录实际读数/)).toBeVisible()
+  await expect(remark).toHaveValue('保留原输入')
 })
