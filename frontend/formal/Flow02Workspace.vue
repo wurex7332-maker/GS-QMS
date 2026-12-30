@@ -40,7 +40,7 @@ defineExpose({opened,locked,inspect})
 </script>
 <template>
   <div v-if="pending&&!opened" class="sign-pending" role="status">
-    本账号有签署请求待核对。确认结果前请勿重复签署或切换账号。
+    本账号有签署请求待核对。核对完成前不能退出登录或重复签署。
     <ElButton size="small" type="warning" plain @click="inspect()">核对本人签署请求</ElButton>
   </div>
   <Flow02Review v-if="opened" ref="review" :actor="actor" :task="selection.task"
