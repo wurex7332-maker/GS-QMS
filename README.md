@@ -4,7 +4,9 @@
 
 ## 当前阶段
 
-**✅ 2026-12-30 · QE-02 问题与发生业务验收通过。** [#70](https://github.com/wurex7332-maker/GS-QMS/pull/70) 已合入 [main@9b54f59](https://github.com/wurex7332-maker/GS-QMS/commit/9b54f5905fd093c298f2dee17bf57cadb9a7e83c)，合并后专项回归 23/23 通过。[49270 统一登录](https://127.0.0.1:49270/#/auth)保留验收包 `d13b3ed`，业务与工具代码和主线一致。见[验收记录](docs/testing/业务验收标准.md#qe-02-问题与发生验证)及[下一项安排](docs/development/开发任务总计划.md#下一项优先任务)。IN-04 公共接入和 QE-03 均未启动。
+**✅ 2026-12-30 · IN-04 初检正式报告业务验收通过。** [#76](https://github.com/wurex7332-maker/GS-QMS/pull/76) 已合入 [main@bb2edfa](https://github.com/wurex7332-maker/GS-QMS/commit/bb2edfa786ca5495c9212b2c3a307098dabc6074)，合并后专项回归 28/28 通过。[49270 统一登录](https://127.0.0.1:49270/#/auth)保留与合并版同树的验收包 `2090f63`（017）。选择「IQC 检验员 → 历史报告查询」，搜索 `IN04-A`。见[签认、回归及数据核对](docs/testing/业务验收标准.md#in-04-初检正式报告验证)。
+
+**✅ 2026-12-30 · QE-02 问题与发生业务验收通过。** [#70](https://github.com/wurex7332-maker/GS-QMS/pull/70) 已合入 [main@9b54f59](https://github.com/wurex7332-maker/GS-QMS/commit/9b54f5905fd093c298f2dee17bf57cadb9a7e83c)，合并后专项回归 23/23 通过。[49270 统一登录](https://127.0.0.1:49270/#/auth)当时运行验收包 `d13b3ed`。见[验收记录](docs/testing/业务验收标准.md#qe-02-问题与发生验证)及[下一项安排](docs/development/开发任务总计划.md#下一项优先任务)。QE-03 未启动。
 
 **✅ 2026-12-29 · IN-03 初检草稿与交接已合入。** [PR #65](https://github.com/wurex7332-maker/GS-QMS/pull/65) 以终审提交 `9faa49d` 合入 [main@4c1536f](https://github.com/wurex7332-maker/GS-QMS/commit/4c1536f45c30eb5ed9717b29f647396c3089aa9b)，主工程回归通过。[49270 统一验收](https://127.0.0.1:49270/#/auth)当时保留业务签认版 `9b2fa8f`，未换包。两项来源信息处理修复在隔离环境验证，详见 [IN-03 签认、整改及回归](docs/testing/业务验收标准.md#in-03-初检草稿与交接验证)。
 
