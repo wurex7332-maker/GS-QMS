@@ -6,6 +6,11 @@ import {mayDiscard,ElMessageBox} from '../src/iqcDialog'
 import {issueApi} from '../../backend/src/qeIssueContract'
 import {columns,rowsOf,display,timestamp,criteria,filterRows,repeatedRows,newEntry} from './issueRows'
 import {pendingAction} from './pending'
+import {useMeasures} from './measureEditor'
+import {linesOf,isMeasure,live,stageOf,measureTone} from './measureRows'
+import MeasureCell from './MeasureCell.vue'
+import MeasureDetail from './MeasureDetail.vue'
+import MeasureButtons from './MeasureButtons.vue'
 import IssueColumns from './IssueColumns.vue'
 import Pictures from './IssuePictures.vue'
 const props=defineProps(['actor','items','state','call','rows'])
@@ -31,7 +36,8 @@ const recovering=computed(()=>!!held.value&&!!project.value?.[held.value])
 const busy=ref(false),processing=ref(false),error=ref(''),waiting=ref(false),unavailable=ref(false)
 const config=ref(false),configBox=ref(),draft=ref(),note=ref({description:'',images:[]})
 const hasNote=computed(()=>!!(note.value.description||note.value.images.length))
-const typing=computed(()=>!!(draft.value||hasNote.value||config.value))
+const measures=useMeasures(props,'qe',async()=>{await read();emit('reload')},()=>emit('recheck'))
+const typing=computed(()=>measures.editing||!!(draft.value||hasNote.value||config.value))
 const editing=computed(()=>held.value!==''||typing.value||busy.value||waiting.value||processing.value)
 const entry=computed(()=>draft.value?.entry)
 const adding=computed(()=>draft.value?.action==='create')
@@ -39,7 +45,7 @@ const repeat=computed(()=>draft.value?.action==='repeat')
 const selected=ref(''),continuous=ref(false),matches=ref([]),matchError=ref('')
 const pictures=shallowRef({}),rechecking=ref(false)
 const snapshot=computed(()=>state.books[state.project]??={...criteria(),serial:'',top:0,left:0})
-const rows=computed(()=>rowsOf(book.value?.events??[]))
+const rows=computed(()=>rowsOf(book.value?.events??[],book.value?.measures))
 const labels=computed(()=>new Map(book.value?.models.map(m=>[m.id,m.name])))
 const modelOptions=computed(()=>{
   const choices=new Map(labels.value)
@@ -53,26 +59,50 @@ const repeated=computed(()=>repeatedRows(rows.value))
 const focus=computed(()=>drill.value?
   repeated.value.find(r=>r.serial===drill.value.serial)??repeated.value[0]:
   rows.value.find(r=>r.serial===selected.value))
-const trail=computed(()=>book.value?.events.filter(e=>e.issue===focus.value?.issue).reverse()??[])
+const trail=computed(()=>{
+  const events=book.value?.events.filter(e=>e.issue===focus.value?.issue)??[]
+  const updates=book.value?.measures.filter(e=>e.issue===focus.value?.issue).map(e=>{
+    const m=e.after.items.find(a=>a.id===e.target)
+    const description=m?[m.cause,m.plan,m.owner?.name,m.due,m.actual,e.reason,e.delay].filter(Boolean).join(' · '):
+      e.label==='补充原因'?e.after.reasons.at(-1)?.cause:e.after.assigned?.name
+    return {...e,number:focus.value.number,action:'measure',entry:{description,images:[]}}
+  })??[]
+  return [...events,...updates].sort((a,b)=>b.version-a.version)
+})
 const progress=computed(()=>trail.value.find(e=>e.action==='progress'))
 const layout=computed(()=>book.value?columns(book.value):[])
 const shown=computed(()=>layout.value.filter(c=>c.visible||draft.value&&(['description','grade','models','category','part','code'].includes(c.name)||c.name.includes('-'))))
 const count=computed(()=>rows.value.filter(r=>!r.ordinal).length)
+function context(row){
+  return {...row,id:state.project,projectVersion:book.value.version,expected:row.version,
+    progress:book.value.events.filter(e=>e.issue===row.issue&&e.ordinal===row.ordinal&&e.action==='progress'),
+    state:row.measureState,edit:!!project.value?.edit&&!row.old&&!drill.value}
+}
+function openMeasures(row,field=''){
+  if(editing.value)return
+  if(!drill.value)select(row)
+  const r=context(row),item=row.measure
+  if(!r.edit||!field||!item&&measures.hasPending(r))return measures.open(r)
+  if(!item&&field==='owner')return measures.open(r,'assign')
+  if(!item&&['cause','responsibility'].includes(field))return measures.open(r,'cause')
+  const inline=!!item&&!row.child&&shown.value.some(c=>c.name==='plan')
+  return measures.open(r,'save',item,inline)
+}
 const visibleRows=computed(()=>{
   const list=[...filtered.value],d=draft.value
-  if(!d)return list
+  if(!d)return list.flatMap(linesOf)
   const row={serial:d.serial,writing:true,entry:d.entry}
   if(d.action==='create')list.push(row)
   else{
     const i=list.findIndex(r=>r.issue===d.issue&&!r.old)
     if(i>=0)list.splice(i+Number(repeat.value),Number(!repeat.value),row)
   }
-  return list
+  return list.flatMap(linesOf)
 })
 const filters=computed(()=>snapshot.value.filters)
 const phaseOptions=computed(()=>[...new Set(rows.value.map(r=>r.phase))])
 const categories=computed(()=>[...new Set([...book.value.categories,...rows.value.map(r=>r.entry.category)])])
-const distinct=k=>[...new Set(rows.value.map(r=>display(r,k)))]
+const distinct=k=>[...new Set(rows.value.flatMap(linesOf).map(r=>display(r,k)))]
 const structuredClonePlain=v=>JSON.parse(JSON.stringify(v))
 const choice=ref({search:'',values:[]}),popup=ref('')
 function applyFilter(k,clear=false){
@@ -151,9 +181,9 @@ const localChanges=computed(()=>{
   if(before.images.some(f=>!value.images.includes(f)))lines.push('已调整原配图')
   return {lines,images:value.images.filter(f=>f.startsWith('data:'))}
 })
-const dirty=()=>hasNote.value||configBox.value?.dirty||draft.value&&draft.value.initial!==JSON.stringify(entry.value)
+const dirty=()=>measures.dirty||hasNote.value||configBox.value?.dirty||draft.value&&draft.value.initial!==JSON.stringify(entry.value)
 async function canLeave(){
-  if(busy.value||processing.value||rechecking.value)return false
+  if(busy.value||processing.value||rechecking.value||measures.busy||measures.processing)return false
   return mayDiscard(dirty(),'问题记录')
 }
 async function releaseInput(){
@@ -164,7 +194,7 @@ async function releaseInput(){
 async function abandon(){
   if(await canLeave())await releaseInput()
 }
-function guard(e){if(dirty()||busy.value||processing.value)e.preventDefault()}
+function guard(e){if(dirty()||busy.value||processing.value||measures.busy||measures.processing)e.preventDefault()}
 let generation=0,alive=true,pictureSerial=0
 const request=computed(()=>pendingAction(storage,prefix+state.project))
 async function loadImage(file){
@@ -203,6 +233,7 @@ async function preview(files){
   await Promise.all([worker(),worker()])
 }
 function purge(){
+  measures.reset()
   held.value='';suggestion++
   drill.value=null
   conflict.value=false;processing.value=false
@@ -217,7 +248,7 @@ async function read(target='',quiet=false){
   if(target)snapshot.value.target=target
   if(!quiet)busy.value=true
   try{
-    const result=await props.call('issueRead',{id})
+    const result=await props.call('issueReadV2',{id})
     if(n!==generation||!alive)return
     if(quiet&&editing.value)return
     book.value=result
@@ -260,7 +291,15 @@ async function read(target='',quiet=false){
 async function check(){
   if(!alive)return
   if(!project.value){purge();error.value='项目权限已变化，请选择其他项目。';return}
-  if(busy.value)return
+  if(busy.value||measures.busy)return
+  if(measures.editing){
+    unavailable.value=false
+    if(!project.value.edit&&measures.row?.edit){
+      measures.locked=true;measures.owners=[]
+      measures.error='操作权限已变化，已停止保存。请核对未保存的输入。'
+    }
+    return
+  }
   if(!editing.value){await read('',true);return}
   const op=adding.value?'add':(draft.value||hasNote.value||processing.value)?'edit':
     configBox.value?.sharedDirty?'manage':null
@@ -287,7 +326,7 @@ async function resumeEditor(){
   try{
     // Read a fresh, authorized snapshot but never rebase unsaved data on a
     // different project, occurrence, private draft or layout without review.
-    const fresh=await props.call('issueRead',{id})
+    const fresh=await props.call('issueReadV2',{id})
     const {items}=await props.call('issueProjects')
     if(!alive||book.value!==previous||!recovering.value)return
     const item=items.find(i=>i.id===id)
@@ -295,7 +334,7 @@ async function resumeEditor(){
     if(!item[held.value]){suspend();emit('recheck');return}
     const d=draft.value,source=d?.draft
     const issue=d?.issue||hasNote.value&&focus.value?.issue
-    const latest=issue&&rowsOf(fresh.events).find(r=>r.issue===issue&&!r.old)
+    const latest=issue&&rowsOf(fresh.events,fresh.measures).find(r=>r.issue===issue&&!r.old)
     if(fresh.version!==previous.version||fresh.fieldsVersion!==previous.fieldsVersion||
        (config.value&&fresh.layoutVersion!==previous.layoutVersion)||
        (source&&!fresh.drafts.some(r=>r.id===source.id&&r.version===source.version))||
@@ -418,8 +457,8 @@ async function compareLatest(){
   const prior=book.value,d=draft.value,original=focus.value
   busy.value=true
   try{
-    const fresh=await props.call('issueRead',{id:prior.id})
-    const latest=rowsOf(fresh.events).find(r=>r.issue===original?.issue&&!r.old)
+    const fresh=await props.call('issueReadV2',{id:prior.id})
+    const latest=rowsOf(fresh.events,fresh.measures).find(r=>r.issue===original?.issue&&!r.old)
     if(!alive||book.value!==prior||draft.value!==d)return
     if(d?.action!=='create'&&(!latest||latest.serial!==original?.serial||
       (d?.action==='edit'&&latest.version!==original.version))){
@@ -584,9 +623,9 @@ onUnmounted(()=>{
           <ElOption v-for="[id,name] in modelOptions" :key="id" :label="name" :value="id"/>
         </ElSelect>
       </div>
-      <ElTable ref="grid" :data="visibleRows" row-key="serial" border scrollbar-always-on
+      <ElTable ref="grid" :data="visibleRows" :row-key="r=>r.lineKey||r.serial" border scrollbar-always-on
         :max-height="adding?'max(230px,calc(100vh - 450px))':'max(240px,calc(100vh - 480px))'"
-        :row-class-name="({row})=>row.writing?'qi-writing':row.serial===selected?'qi-active':row.old?'qi-past':''"
+        :row-class-name="({row})=>row.writing?'qi-writing':row.child?'qm-child':row.serial===selected?'qi-active':row.old?'qi-past':''"
         :expand-row-keys="draft&&!adding?[draft.serial]:[]" @header-dragend="resize"
         @scroll="e=>{if(!drill){snapshot.top=e.scrollTop;snapshot.left=e.scrollLeft}}" empty-text="暂无符合条件的问题">
         <ElTableColumn type="expand" width="1" class-name="qi-expand">
@@ -599,10 +638,11 @@ onUnmounted(()=>{
             </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="NO" width="77" fixed :resizable="false">
+        <ElTableColumn label="NO" width="65" fixed :resizable="false">
           <template #header><ElButton link size="small" :disabled="editing" @click="snapshot.desc=!snapshot.desc">NO {{snapshot.desc?'↓':'↑'}}</ElButton></template>
           <template #default="{row}">
-            <ElButton link size="small" type="primary" :disabled="editing" :aria-label="'查看 '+row.serial+' 操作履历'" @click="select(row)">{{row.serial.includes('.')?'↳ ':''}}{{row.serial}}</ElButton>
+            <small v-if="row.child">└</small>
+            <ElButton v-else link size="small" type="primary" :disabled="editing" :aria-label="'查看 '+row.serial+' 操作履历'" @click="select(row)">{{row.serial.includes('.')?'↳ ':''}}{{row.serial}}</ElButton>
           </template>
         </ElTableColumn>
         <ElTableColumn v-for="(c,ci) in shown" :key="c.name"
@@ -622,7 +662,8 @@ onUnmounted(()=>{
           </template>
           <template #default="{row}">
             <template v-if="row.writing">
-              <Pictures :load-image="loadImage" v-if="c.name==='description'" :entry="entry" :cache="pictures" write :label="repeat?'本次发生情况':'问题点说明'" @processing="processing=$event"/>
+              <span v-if="isMeasure(c.name)">—</span>
+              <Pictures :load-image="loadImage" v-else-if="c.name==='description'" :entry="entry" :cache="pictures" write :label="repeat?'本次发生情况':'问题点说明'" @processing="processing=$event"/>
               <ElSelect v-else-if="c.name==='grade'" v-model="entry.grade" size="small" aria-label="严重等级">
                 <ElOption v-for="v in ['A','B','C']" :key="v" :value="v"/></ElSelect>
               <span v-else-if="c.name==='phase'">{{adding||repeat?book.phase:focus?.phase}}</span>
@@ -638,6 +679,9 @@ onUnmounted(()=>{
               <ElInput v-else-if="['code','part'].includes(c.name)" v-model="entry[c.name]" :aria-label="c.label" maxlength="200" size="small"/>
               <ElInput v-else v-model="entry.values[c.name]" size="small" maxlength="1000" :aria-label="c.label"/>
             </template>
+            <MeasureCell v-else-if="isMeasure(c.name)" :editor="measures" :row="row" :column="c" :context="context(row)"
+              :disabled="editing" @open="key=>openMeasures(row,key)"/>
+            <small v-else-if="row.child">{{c.name==='description'?'同次发生':''}}</small>
             <div v-else-if="c.name==='description'" class="qi-text">
               <Pictures :load-image="loadImage" :entry="row.entry" :cache="pictures" label="问题图片"/>
               <ElButton link size="small" :type="row.old?'default':'primary'" :disabled="editing"
@@ -647,15 +691,18 @@ onUnmounted(()=>{
             <span v-else>{{display(row,c.name)||'—'}}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" fixed="right" width="126" :resizable="false" align="center">
+        <ElTableColumn label="操作" fixed="right" width="116" :resizable="false" align="center">
           <template #default="{row}">
-            <small v-if="row.writing">编辑中</small><small v-else-if="row.old">历史 · 只读</small>
+            <small v-if="row.writing">编辑中</small>
+            <ElButton v-else-if="row.child" size="small" :disabled="editing" @click="openMeasures(row)">查看措施</ElButton>
+            <small v-else-if="row.old">历史 · 只读</small>
             <ElButton v-else-if="project?.edit" size="small" plain type="primary" :icon="Plus" :disabled="editing"
               :aria-label="row.serial+' 再次发生'" @click="start('repeat',row)">再次发生</ElButton>
             <ElButton v-else size="small" @click="select(row)">查看履历</ElButton>
           </template>
         </ElTableColumn>
       </ElTable>
+      <MeasureButtons v-if="measures.inline" :editor="measures"/>
       <div v-if="adding" class="qi-new">
         <div class="qflex"><b>新增问题</b><small>{{book.phase}}　{{actor.name}}　保存后自动编号 · 框内 ＋、拖入或 Ctrl + V 配图</small>
           <ElSwitch v-model="continuous" active-text="连续新增"/>
@@ -691,7 +738,9 @@ onUnmounted(()=>{
       </div>
     </section>
     <section v-if="focus&&!adding" ref="historyBox" class="qi-history" :inert="busy||waiting">
-      <div class="qflex"><h2>问题 {{focus.number}} · 操作履历</h2><small>点击 NO 切换问题</small><small class="qright">当前状态</small><ElTag type="warning" size="small">未结案</ElTag></div>
+      <div class="qflex"><h2>问题 {{focus.number}} · 操作履历</h2><small>点击 NO 切换问题</small><small class="qright">当前状态</small><ElTag :type="measureTone(stageOf(focus.measureState))" size="small">{{stageOf(focus.measureState)}}</ElTag>
+        <small>在用措施 {{live(focus.measureState).length}} 条</small>
+        <ElButton type="primary" plain :disabled="editing" @click="openMeasures(focus)">{{measures.hasPending(context(focus))?'核对措施回执':'措施与图片'}}</ElButton></div>
       <div class="traces">
         <article v-for="r in group" :key="r.serial" :class="{chosen:r.serial===focus.serial}">
           <b>{{r.serial}}　{{r.phase}} · {{r.ordinal?'再次发生':'首次发现'}}</b>
@@ -702,7 +751,7 @@ onUnmounted(()=>{
       </div>
       <!-- Keep a pending decode mounted until it hands the local image to the
            review strip. No controls or previous content are visible while held. -->
-      <div class="qflex progress" v-if="!drill&&!focus.old&&(project?.edit||processing&&!draft)" :inert="!!draft||!project?.edit">
+      <div class="qflex progress" v-if="!drill&&!focus.old&&(project?.edit||processing&&!draft)" :inert="!!draft||!project?.edit||measures.editing">
         <Pictures :load-image="loadImage" write compact :entry="note" :cache="pictures" label="最新进展" :placeholder="draft?'请先保存或取消本次编辑，再记录进展':'填写最新进展，例如送样或复测情况。记录进展不占用发生编号。'" @processing="processing=$event"/>
         <ElButton v-if="hasNote" size="small" :disabled="processing" @click="abandon">放弃进展</ElButton>
         <ElButton type="primary" plain :disabled="processing||!!draft" @click="saveNote">记录进展</ElButton>
@@ -710,7 +759,7 @@ onUnmounted(()=>{
       <details :key="focus.issue">
         <summary>全部操作记录（{{trail.length}}）　普通跟进 {{trail.filter(e=>e.action==='progress').length}} 条　·　再次发生 {{group.length-1}} 次</summary>
         <div class="event" v-for="e in trail" :key="e.version">
-          <b>{{e.number}}{{e.ordinal?'.'+e.ordinal:''}}　{{openLabel[e.action]}}</b>
+          <b>{{e.number}}{{e.ordinal?'.'+e.ordinal:''}}　{{e.label||openLabel[e.action]}}</b>
           <small>{{timestamp(e.at)}}　{{e.phase}}　{{e.author}}</small>
           <div>{{e.entry.description}}
             <small v-if="e.entry.models">{{e.entry.category}} · {{e.entry.grade}} 级　{{display(e,'models')}}　{{e.entry.part}} {{e.entry.code}}</small>
@@ -720,6 +769,7 @@ onUnmounted(()=>{
       </details>
     </section>
   </div>
+  <MeasureDetail v-if="!unavailable&&project&&book" :project="project" :editor="measures" :actor="actor" :load-image="loadImage"/>
   <IssueColumns v-if="config&&project&&book" ref="configBox" :book="book" :project="project" :busy="busy" :error="error"
     :pending="waiting" :offline="unavailable" :held="!!held" :recovering="recovering"
     @resume="resumeEditor" @verify="verify" @retry="$emit('recheck')"
@@ -748,6 +798,7 @@ onUnmounted(()=>{
 .qi :deep(td.el-table__cell){height:52px;color:#183753}
 .qi :deep(td.el-table__expanded-cell){padding:0!important}
 .qi :deep(.qi-active td){background:#edf6ff!important}
+.qi :deep(.qm-child td){background:#f5faff;color:#425e79}
 .qi :deep(.qi-past td){background:#fafcfe;color:#506a84}
 .qi :deep(.qi-writing td){background:#e6f2ff!important}
 .qi .filter-label,.qi-text .el-button{height:auto;font-size:13px;white-space:normal;text-align:left;font-weight:600}

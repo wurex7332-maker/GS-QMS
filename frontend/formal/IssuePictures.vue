@@ -4,7 +4,7 @@ import {ElButton,ElInput,ElImage,ElImageViewer,ElMessage} from 'element-plus'
 import {Plus,Close,Refresh} from '@element-plus/icons-vue'
 import {evidencePng} from './draftImage'
 import {ElMessageBox} from '../src/iqcDialog'
-const props=defineProps({entry:Object,cache:Object,loadImage:Function,write:Boolean,compact:Boolean,label:String,placeholder:String})
+const props=defineProps({entry:Object,cache:Object,loadImage:Function,write:Boolean,readonly:Boolean,compact:Boolean,label:String,placeholder:String})
 const emit=defineEmits(['processing'])
 const choose=ref(),busy=ref(false),replace=ref(-1)
 const src=file=>file.startsWith('data:')?file:props.cache[file]
@@ -41,7 +41,7 @@ function select(index){
   choose.value.click()
 }
 async function load(files,index=-1){
-  if(!active||busy.value||!props.write)return
+  if(!active||busy.value||!props.write||props.readonly)return
   const selected=[...files].filter(f=>f.type.startsWith('image/'))
   if(!selected.length)return
   if(index<0&&props.entry.images.length+selected.length>10)return ElMessage.warning('每条记录最多添加 10 张图片')
@@ -84,17 +84,17 @@ async function remove(index){
 </script>
 <template>
   <div v-if="write||entry.images.length" class="qi-images" :class="{write,compact}" @drop.prevent="load($event.dataTransfer.files)" @dragover.prevent @paste="paste">
-    <ElInput v-if="write" v-model="entry.description" type="textarea" :aria-label="label" :placeholder="placeholder||label" maxlength="4000" resize="none" :rows="compact?1:2"/>
+    <ElInput v-if="write" :readonly="readonly" v-model="entry.description" type="textarea" :aria-label="label" :placeholder="placeholder||label" maxlength="4000" resize="none" :rows="compact?1:2"/>
     <div class="images">
       <span v-for="(file,i) in entry.images" :key="i" class="thumb">
         <ElImage v-if="src(file)" :src="src(file)" fit="cover" role="button" tabindex="0" @click="show(i)" @keydown.enter.prevent="show(i)" :alt="label+' '+(i+1)"/>
         <small v-else>{{cache[file]===null?'图片不可用':'加载中'}}</small>
-        <template v-if="write">
+        <template v-if="write&&!readonly">
           <ElButton size="small" link :icon="Refresh" :disabled="busy" aria-label="替换图片" title="替换图片" @click="select(i)"/>
           <ElButton size="small" link :icon="Close" type="danger" aria-label="移除图片" :disabled="busy" title="移除图片" @click="remove(i)"/>
         </template>
       </span>
-      <template v-if="write">
+      <template v-if="write&&!readonly">
         <input hidden ref="choose" type="file" accept="image/jpeg,image/png,image/webp" :multiple="replace<0"
           @change="load($event.target.files,replace);$event.target.value=''"/>
         <ElButton size="small" type="primary" plain class="plus" :loading="busy" :icon="Plus" aria-label="添加图片" title="添加图片，也可拖入或粘贴" @click="select(-1)"/>

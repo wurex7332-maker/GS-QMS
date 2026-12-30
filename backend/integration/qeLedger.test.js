@@ -58,7 +58,7 @@ test('QE-02 workbench, inline draft, uncertain save, repeats, search, settings a
   await a.locator('.qi-writing input[type=file]').setInputFiles([1,2,3].map(i=>({name:'sample'+i+'.png',mimeType:'image/png',
     buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')})))
   await expect(a.locator('.qi-writing img')).toHaveCount(3)
-  await a.route('**/issueRead',route=>route.abort(),{times:1})
+  await a.route('**/issueReadV2',route=>route.abort(),{times:1})
   await a.route('**/issueSave',async route=>{await route.fetch();await route.abort()},{times:1})
   await click(a,'保存并继续')
   await expect(edit).toHaveValue('')

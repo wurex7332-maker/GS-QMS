@@ -7,6 +7,7 @@ const availability={
   print:'仅快照数据',export:'仅快照数据'
 }
 export function actionLabels(ops,area){
+  if(area==='improvement')return ops.filter(k=>k==='add'||k==='edit').map(k=>k==='add'?'填写本人措施':'编辑本人措施')
   if(area==='projects')return ops.filter(k=>k==='add'||k==='edit').map(k=>k==='add'?'建立项目':'维护项目及阶段')
-  return ops.filter(k=>k!=='view').map(k=>area==='issues'&&(k==='add'||k==='edit')?(k==='add'?'登记问题':'跟进及记录再次发生'):['maintain','raise','resolve','paperStart','paperResolve','calendar','takeDraft','transferDraft'].includes(k)?operations[k]:operations[k]+'（'+(availability[k]??'办理暂未接入')+'）')
+  return ops.filter(k=>k!=='view').map(k=>area==='issues'&&(k==='add'||k==='edit')?(k==='add'?'登记问题':'跟进、再次发生与改善措施'):['maintain','raise','resolve','paperStart','paperResolve','calendar','takeDraft','transferDraft'].includes(k)?operations[k]:operations[k]+'（'+(availability[k]??'办理暂未接入')+'）')
 }

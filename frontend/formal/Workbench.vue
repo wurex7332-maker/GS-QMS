@@ -43,7 +43,9 @@ function openArea(area){
 import ProjectHome from './ProjectHome.vue'
 import ProjectEditor from './ProjectEditor.vue'
 import IssueLedger from './IssueLedger.vue'
-const ledgerPage=ref()
+import PersonalImprovements from './PersonalImprovements.vue'
+import MeasureReceipts from './MeasureReceipts.vue'
+const ledgerPage=ref(),personalPage=ref()
 const issueState=reactive({project:'',source:'home',books:{},locate:null})
 async function openIssues(id,issue,grade){
   if(view.value==='projects'||view.value==='home')issueState.source=view.value
@@ -77,6 +79,8 @@ function changeNotice(previous,next){
   return ''
 }
 function refreshScope(fresh=false){
+  // Personal task authorization is refreshed by the PE page, independently of project grants.
+  if(personalPage.value)return
   if(!data.value?.qe||loading.value||paperView.value||templatesOpen.value||show.value||showDetail.value)return
   // A focus change must not reuse a response captured before a reassignment.
   if(projectCheck&&!fresh)return projectCheck
@@ -142,6 +146,7 @@ function resumeProjects(){
   if(deferredRefresh.value){deferredRefresh.value=false;load()}
 }
 function expireView(result){
+  if(personalPage.value?.editing){personalPage.value.check();return}
   // Detach the expired query, not the open editor. Writes still use the original
   // revision, and the server always checks the current grant in the transaction.
   if(view.value==='issues'&&ledgerPage.value){
@@ -184,6 +189,7 @@ async function navigate(id){
   await load('admin')
 }
 async function exit(){
+  if(personalPage.value&&!await personalPage.value.canLeave())return
   if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
   if(await props.canLeave())emit('logout')
 }
@@ -213,6 +219,7 @@ const iqc=computed(()=>['iqc','combined'].includes(home.value))
 const qe=computed(()=>['qe','combined'].includes(home.value))
 const lead=computed(()=>data.value?.rights.some(r=>r.profile==='leader'))
 const heading=computed(()=>{
+  if(view.value==='improvement')return '我的改善任务'
   if(view.value==='issues'&&data.value?.issues?.length)return '问题点跟进主表'
   if(onLedger.value)return '来料检验台账'
   if(onHistory.value)return '历史报告查询'
@@ -227,7 +234,9 @@ const heading=computed(()=>{
 const directory=shallowRef()
 const accounts=computed(()=>directory.value?.rows.filter(r=>r.account)??[])
 const selected=ref('')
+const personalHome=computed(()=>home.value==='pe'&&data.value?.menu.includes('improvement'))
 const sourceAreas=computed(()=>data.value?.menu.filter(k=>
+  !(personalHome.value&&k==='improvement')&&
   !(iqc.value&&['reports','ledger','iqcBoard','templates'].includes(k))&&
   !(qe.value&&['projects','issues','verify'].includes(k)))??[])
 const otherTasks=computed(()=>data.value?.tasks.filter(t=>sourceAreas.value.includes(t.area))??[])
@@ -299,6 +308,7 @@ async function drill(id){
   }finally{if(n===serial)loading.value=false}
 }
 async function load(next=view.value,open=false,keepPage=0,locate,requested){
+  if(personalPage.value&&!await personalPage.value.canLeave())return
   if(editor.value?.opened)return
   if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
   if((props.locked||props.pendingAccount&&view.value==='admin') && next!=='admin')return
@@ -366,7 +376,7 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
     }
     const homeRows=next==='home'||ledger?await readHome(d,ledger):{}
     if(n!==serial)return
-    const result=next==='home'||next==='admin'||ledger?null:
+    const result=next==='home'||next==='admin'||next==='improvement'||ledger?null:
       previous && next===previous.filter.area && (open||keepPage)
         ?await props.call('snapshotRead',{snapshotId:previous.snapshotId,mode:'page',page:keepPage||previous.page})
         :await props.call('snapshotOpen',{area:next,order:'progress',size:20})
@@ -391,6 +401,7 @@ function visibleProjects(){
   if(!document.hidden&&data.value?.qe)void refreshScope(true)
 }
 function focused(){
+  if(personalPage.value)return
   if(ledgerPage.value||editor.value?.opened||editor.value?.busy)return visibleProjects()
   if(view.value==='projects'&&!show.value&&!showDetail.value&&!loading.value)return load('projects')
   if(view.value!=='admin'&&!loading.value)load(view.value,show.value,snapshot.value?.page)
@@ -427,7 +438,7 @@ onUnmounted(()=>{
       <ElButton v-if="view==='issues'" size="small" @click="load('home')">‹ 返回工作台</ElButton>
       <ElButton v-if="view==='issues'&&issueState.source==='projects'" size="small" @click="load('projects')">‹ 返回我的项目</ElButton>
       <div>
-        <small>GS QMS　/　{{qe&&!iqc?'新产品质量':iqc&&!qe?'来料检验':'品质管理'}}</small>
+        <small>GS QMS　/　{{(qe&&!iqc)||personalHome||view==='improvement'?'新产品质量':iqc&&!qe?'来料检验':'品质管理'}}</small>
         <h1 :aria-label="view==='home'&&!heading.includes('我的工作台')?'我的工作台 · '+heading:heading">{{heading}}</h1>
       </div>
       <small v-if="view==='home'&&data&&(qe||iqc)">我的待办 {{data.tasks.length+personal}} 项</small>
@@ -441,6 +452,7 @@ onUnmounted(()=>{
       <ElButton size="small" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
       <ElButton size="small" :disabled="busy" @click="exit">退出登录</ElButton>
     </header>
+    <MeasureReceipts :actor="actor" :call="call" :editing="personalPage?.editing||ledgerPage?.editing"/>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
     <div v-if="view==='admin' && actor.duty" :inert="loading"><slot/></div>
     <div v-else-if="!paperPage" v-show="!deferredRefresh" class="formal-desk" :style="{visibility:checkingScope?'hidden':undefined}">
@@ -448,6 +460,8 @@ onUnmounted(()=>{
       <ProjectEditor v-if="data?.qe" ref="editor" :rechecking="checkingScope" :actor="actor" :drafts="drafts" :call="call" :info="data.qe"
         @refresh="reloadProjects" @closed="resumeProjects" @recheck="refreshScope(true)"/>
       <p v-if="error" role="alert">{{error}}</p>
+      <PersonalImprovements v-if="data&&(view==='improvement'||view==='home'&&personalHome)"
+        ref="personalPage" :actor="actor" :call="call"/>
       <template v-if="data && view==='home'">
         <div class="auth-shell permission-host" v-if="actor.duty&&directory">
           <div class="auth-body"><div class="auth-box">
