@@ -131,7 +131,23 @@ async function describe(db:Client,person:string,account:string,roles:Parameters<
   const policy=await projectPolicy(db,person,account)
   const projects=await readProjects(db)
   const names=await qeScopeNames(db)
+  const ids=projects.filter(p=>roles.some(g=>policy.issues(g,p,'view'))).map(p=>p.id)
+  const counts=new Map<string,number>(ids.length?(await db.query(
+    'select project,count(*)::int n from qe_issue where project=any($1::uuid[]) group by project',[ids]
+  )).rows.map(r=>[r.project,r.n]):[])
   return roles.flatMap(g=>explain(person,[g],rows,codes,sites.rows,names).map(item=>{
+    if(item.area==='issues'){
+      const visible=projects.filter(p=>policy.issues(g,p,'view'))
+      if(!visible.length)return item
+      const ops=new Set<Op>(item.ops)
+      ops.add('view')
+      for(const op of ['add','edit'] as const)if(visible.some(p=>policy.issues(g,p,op)))ops.add(op)
+      const reasons=item.reasons.filter(s=>!['暂无接入记录','无符合职责与范围的记录'].includes(s)&&
+        !(ops.has('add')&&s==='新增未满足办理条件')&&!(ops.has('edit')&&s==='编辑未满足办理条件'))
+      if(visible.some(p=>policy.issues(g,p,'manage')))reasons.push('可在获授权管理的项目维护共享栏位')
+      const count=visible.reduce((n,p)=>n+(counts.get(p.id)??0),item.count)
+      return {...item,ops:[...ops],count,reasons}
+    }
     if(item.area!=='projects')return item
     const visible=projects.filter(p=>policy.allows(g,p,'view'))
     const ops:Op[]=item.count||visible.length?['view']:[]
