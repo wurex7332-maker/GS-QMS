@@ -71,7 +71,7 @@ async function projectQueue(db:Client,rights:Rights,p:Project,day:string){
     and ordinal=i.occurrence and action in ('create','repeat','edit') order by version desc limit 1) e on true
     where i.project=$1 order by i.number`,[p.id])
   const byMeasure=groupBy(await historyOf(db,p)),byCheck=groupBy(await decisions(db,p))
-  const lead=rights.policy.names([p.lead])[0]?.name??''
+  const participants=rights.policy.names([p.lead,...p.assist]).map(x=>x.name)
   return rows.rows.flatMap(({issue,number,ordinal,version,snapshot})=>{
     const history=byMeasure(issue,ordinal)
     if(!history.length)return []
@@ -81,7 +81,7 @@ async function projectQueue(db:Client,rights:Rights,p:Project,day:string){
     const items=active(history.at(-1)!.after)
     const schedule=events.find(e=>e.id===state.schedule)
     const verified=events.findLast(e=>e.action==='verify'&&state.steps.some(x=>x.check===e.id))
-    return [{id:p.id,project:p.name+' · '+p.spec,projectVersion:p.version,issue,number,ordinal,version,lead,
+    return [{id:p.id,project:p.name+' · '+p.spec,projectVersion:p.version,issue,number,ordinal,version,participants,
       stage:p.phases[p.current].name,description:snapshot.description,grade:snapshot.grade,category:snapshot.category,
       owners:[...new Set(items.map(m=>m.owner?.name??''))],future:phases(p),
       remaining:items.flatMap((m,i)=>state.steps[i].status==='有效控制'?[]:[String(m.no).padStart(2,'0')+' '+m.plan]),

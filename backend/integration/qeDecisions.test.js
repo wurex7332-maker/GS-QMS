@@ -88,6 +88,38 @@ test('QE-04 multi-measure evidence tracks substantive versions, no temporary or 
   await post('verifyReceipt',{...ref,key:close.key,cancel:false},one.session,403)
   assert.equal((await read()).decisions[0].events.at(-1).body.basis.length,1)
 })
+test('QE-04 one booking survives either verification order, receipts, replanning and cancellation',async t=>{
+  const {submit,request,send,cmd,target,one,a,b,read,list,post,ref,query}=await decisionFixture(t)
+  const next=(await read()).future
+  const second=(await send(cmd(2,{action:'save',form:{...form,actual:'2026-01-02'},owner:{ref:one.ref}}))).target
+  const reserve=check(target,{result:'暂时控制',next:next[0].id})
+  const records=async()=> (await query('select phase,event from qe_decision_reservation where issue=$1',[ref.issue])).rows
+  let version=3
+  for(const reverse of [false,true]){
+    const actions=[reserve,check(second)]
+    let held
+    for(const change of reverse?actions.reverse():actions){
+      const order=request(version++,change),actor=change.target===target?a:b
+      const receipt=await submit(order,actor)
+      if(change===reserve)held=receipt.events[0]
+      assert.deepEqual(await submit(order,actor),receipt)
+      assert.deepEqual(await post('verifyReceipt',{...ref,key:order.key,cancel:false},actor),receipt)
+    }
+    assert.deepEqual(await records(),[{phase:next[0].id,event:held}])
+    const queue=await list(b)
+    assert.equal(queue.length,1)
+    assert.equal(queue[0].group,'后续阶段验证')
+    assert.deepEqual(queue[0].participants,['测试2','项目测试1'])
+    const revised=await submit(request(version++,{action:'plan',phase:next[1].id,verifier:'复测员',reason:'样件延期'}),b)
+    assert.deepEqual(await records(),[{phase:next[1].id,event:revised.events[0]}])
+    const cancel=request(version++,{action:'cancel',reason:'调整验证批次'})
+    const done=await submit(cancel)
+    assert.deepEqual(await post('verifyReceipt',{...ref,key:cancel.key,cancel:false},a),done)
+    assert.deepEqual(await records(),[])
+    assert.equal((await read()).decisions[0].events.at(-1).body.reason,'调整验证批次')
+    assert.deepEqual(await list(),[])
+  }
+})
 test('QE-04 queue, delay, resume, reservation and actual stage transition; no stale scheduling',async t=>{
   const {submit,request,target,a,b,post,read,list,key,id,entry,issue,cmd,send,query,one}=await decisionFixture(t)
   const first=(await read()).future[0]

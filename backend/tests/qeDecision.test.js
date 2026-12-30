@@ -55,3 +55,17 @@ test('QE-04 queue obeys business day and stable phase, no premature release',()=
   assert.equal(project([a],[schedule('plan',{phase:next})]).group,'后续阶段验证')
   assert.equal(project([a],[schedule('plan',{phase:next})],[],1).group,'当前待验证')
 })
+test('QE-04 verifying a different row does not silently consume a future booking',()=>{
+  for(const reverse of [false,true]){
+    const first=verify(a,'暂时控制',reverse?4:3),other=verify(b,'有效控制',reverse?3:4)
+    first.body.phase=next
+    const events=[first,other].sort((x,y)=>x.version-y.version)
+    const later=project([a,b],events)
+    assert.equal(later.group,'后续阶段验证')
+    assert.equal(later.schedule,first.id)
+    assert.equal(project([a,b],events,[],1).group,'当前待验证')
+    assert.equal(project([a,b],[...events,{action:'cancel',version:5,body:{reason:'不再预约'}}]).group,'')
+    assert.equal(project([a,b],[...events,verify(a,'有效控制',5)]).group,'待确认结案')
+    assert.equal(project([a,b],[...events,{id:randomUUID(),action:'delay',version:5,body:{resume:'2027-01-10'}}]).group,'延期验证')
+  }
+})

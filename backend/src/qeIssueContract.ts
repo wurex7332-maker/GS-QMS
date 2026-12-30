@@ -125,7 +125,7 @@ const judgment=occurrence.extend({version,status:z.string(),closed:z.boolean(),r
   steps:z.array(step),events:z.array(decisionEvent),schedule:id.nullable(),canVerify:z.boolean(),canClose:z.boolean()})
 const future=z.array(z.strictObject({id,name:title}))
 const queueItem=occurrence.extend({id,number:version,version,projectVersion:version,project:z.string(),
-  description:memo,grade:z.string(),category:title,stage:title,lead:z.string(),owners:z.array(z.string()),
+  description:memo,grade:z.string(),category:title,stage:title,participants:z.array(z.string()),owners:z.array(z.string()),
   verifier:z.string(),group:z.string(),status:z.string(),remaining:z.array(z.string()),actual:day,
   reason:memo,resume:day,planned:z.string(),plannedId:id.nullable(),future,canVerify:z.boolean(),canClose:z.boolean()})
 const decisionRef=occurrence.extend({id,key})

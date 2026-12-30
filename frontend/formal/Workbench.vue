@@ -51,7 +51,7 @@ import DecisionQueue from './DecisionQueue.vue'
 const decisionPage=ref(),verifyState=reactive({tab:'当前待验证'})
 const ledgerPage=ref(),personalPage=ref()
 function openQueue(tab,issue){
-  Object.assign(verifyState,{tab,open:issue,selected:issue,top:0,q:'',id:'',grade:'',owner:'',verifier:'',phase:''})
+  Object.assign(verifyState,{tab,open:issue,selected:issue,top:0,q:'',id:'',grade:'',owner:'',lead:'',verifier:'',phase:''})
   return load('verify')
 }
 const issueState=reactive({project:'',source:'home',books:{},locate:null})

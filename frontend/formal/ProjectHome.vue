@@ -195,7 +195,7 @@ const follow=computed(()=>[
       </section>
       <section v-if="canSee('verify')">
         <div class="qflex qstrip"><h2>验证安排</h2>
-          <ElButton type="primary" link class="qright" @click="$emit('open','verify')">验证清单</ElButton>
+          <ElButton type="primary" link class="qright" @click="$emit('queue','当前待验证')">验证清单</ElButton>
         </div>
         <button v-for="row in queue?.items??[]" :key="row.issue" class="qcheck" @click="$emit('queue',row.group,row.issue)">
           <b>{{row.group}}</b><span>{{row.project}} · {{row.number}}　{{row.description}}</span><ElIcon><ArrowRight/></ElIcon>

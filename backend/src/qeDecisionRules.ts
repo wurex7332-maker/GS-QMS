@@ -51,10 +51,16 @@ export function decisionOf(history:MeasureEvent[],events:SignedEvent[],p:Stage,t
   const status=closed?'已结案':!items.length?'待分析':steps.some(s=>s.status==='待验证')?'待验证':
     steps.some(s=>s.status==='改善中'||s.status==='改善无效')?'改善中':
     steps.some(s=>s.status==='暂时控制')?'暂时控制':block?'待分析':'待结案'
-  const last=events.at(-1)
+  // One booking per issue. A later explicit booking supersedes it. For a
+  // next stage chosen on verification, another row's result is not a cancellation.
+  let plan:SignedEvent|null=null
+  for(const event of events){
+    if(event.body.phase||event.body.resume)plan=event
+    else if(event.action!=='verify'||!plan?.target||plan.target===event.target)plan=null
+  }
+  if(plan?.target&&!steps.some(s=>s.target===plan?.target&&s.check===plan?.id))plan=null
   // A booking cannot outlive the work it covered. Once an intervening
   // revision removed the final outstanding item, later additions start fresh.
-  let plan=last&&(last.body.phase||last.body.resume)?last:null
   if(plan){
     const previous=new Map<string,Measure>(),rev=new Map<string,number>()
     for(const e of history){

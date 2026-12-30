@@ -9,7 +9,7 @@ import Field from './MeasureField.vue'
 import Buttons from './MeasureButtons.vue'
 import History from './MeasureHistory.vue'
 import Pics from './MeasurePictures.vue'
-const props=defineProps(['editor','project','actor','loadImage'])
+const props=defineProps(['editor','project','actor','loadImage','returnLabel'])
 const m=props.editor
 const r=computed(()=>m.row),d=computed(()=>m.draft)
 const reviewable=computed(()=>!r.value.old&&r.value.decision?.read&&!r.value.decision.closed)
@@ -170,7 +170,7 @@ function cell(a){if(controls.value&&!a.disposition&&!d.value)m.edit('save',a)}
     </div>
     <template #footer>
       <Buttons v-if="only" :editor="m"><small>当前账号　{{actor.name}}</small></Buttons>
-      <div v-else class="flex"><ElButton :disabled="m.busy||!!m.processing" @click="m.close">返回台账</ElButton>
+      <div v-else class="flex"><ElButton :disabled="m.busy||!!m.processing" @click="m.close">{{returnLabel||'返回台账'}}</ElButton>
         <small class="right">当前账号　{{actor.name}}</small>
         <template v-if="canCheck&&!m.review&&!d">
           <ElButton v-if="r.decision.block&&r.decision.steps.some(s=>s.status!=='有效控制')" type="warning" plain

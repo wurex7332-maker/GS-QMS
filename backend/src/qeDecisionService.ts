@@ -71,7 +71,11 @@ async function append(ctx:Context,p:Project,cmd:DecisionWrite,grant:Source,head:
   }
   const last=added.at(-1)!,closed=last.action==='close'
   await db.query('delete from qe_decision_reservation where issue=$1',[issue])
-  if(last.body.phase)await db.query('insert into qe_decision_reservation values($1,$2,$3,$4)',[issue,p.id,last.body.phase,last.id])
+  const all=[...events,...added]
+  const activePlan=decisionOf(history,all,p,day).schedule
+  const booking=all.find(e=>e.id===activePlan)
+  if(booking?.body.phase)await db.query('insert into qe_decision_reservation values($1,$2,$3,$4)',
+    [issue,p.id,booking.body.phase,booking.id])
   if(!(await db.query(`update qe_issue set version=$2,closed_at=case when $3 then clock_timestamp() else null end
     where id=$1 and version=$4 and closed_at is null`,[issue,last.version,closed,head.version])).rowCount)deny(409)
   return {state:'done',requestId:request,id:issue,version:last.version,closed,events:added.map(e=>e.id)}

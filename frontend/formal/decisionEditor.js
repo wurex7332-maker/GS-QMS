@@ -46,7 +46,7 @@ export function attachDecisions(m,props,reload,recheck,alive){
     const plan=row.decision.events.find(e=>e.id===row.decision.schedule)
     edit({action:'verify',target,view:!!old&&!renew,result:'',description:'',images:[],next:null,
       verifier:row.decision.plannedBy||plan?.body.verifier||actor.name})
-    if(pending(row).read())return recover()
+    if(!m.review.view&&row.decision.canVerify&&pending(row).read())return recover()
   }
   function schedule(row,action){
     if(m.editing)return

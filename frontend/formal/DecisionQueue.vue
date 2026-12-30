@@ -12,11 +12,11 @@ const st=props.state,items=ref([]),loading=ref(false),offline=ref(false),error=r
 const project=ref(),m=useMeasures(props,'qe',refresh,check)
 const filtered=computed(()=>items.value.filter(r=>
   (!st.id||r.id===st.id)&&(!st.grade||r.grade===st.grade)&&(!st.owner||r.owners.includes(st.owner))&&
-  (!st.lead||r.lead===st.lead)&&(!st.verifier||r.verifier===st.verifier)&&(!st.phase||(r.planned||r.stage)===st.phase)&&
+  (!st.lead||r.participants.includes(st.lead))&&(!st.verifier||r.verifier===st.verifier)&&(!st.phase||(r.planned||r.stage)===st.phase)&&
   [r.project,serial(r),r.description,r.verifier,...r.owners].join(' ').toLowerCase().includes((st.q||'').trim().toLowerCase())))
 const visible=computed(()=>filtered.value.filter(r=>r.group===st.tab))
 const projects=computed(()=>new Map(items.value.map(r=>[r.id,r.project])))
-const options=k=>[...new Set(items.value.flatMap(r=>k==='phase'?r.planned||r.stage:r[k]).filter(Boolean))]
+const options=k=>[...new Set(items.value.flatMap(r=>k==='phase'?r.planned||r.stage:k==='lead'?r.participants:r[k]).filter(Boolean))]
 const nextAction=r=>!r.canVerify?'查看详情':({'当前待验证':'立即验证','延期验证':'提前恢复','后续阶段验证':'调整安排','待确认结案':'核对结案'})[r.group]
 const hints=['措施已完成，等待 QE 验证','到期自动恢复，样件到齐可提前恢复','进入指定阶段后回到当前待验证','核对每条措施的有效依据后确认结案','复查与复发将在后续接入']
 let lifetime=0,interval
@@ -74,11 +74,13 @@ async function open(row,mode=''){
     if(!r?.decision?.read||r.version!==row.version||book.version!==row.projectVersion||r.decision.group!==row.group){
       await refresh();error.value='记录已变化，请核对最新安排。';return
     }
-    if(mode&&r.decision.canVerify)return m.schedule({...row,expected:r.version},mode)
+    const history=mode==='history'
+    if(mode&&!history&&r.decision.canVerify)return m.schedule({...row,expected:r.version},mode)
     project.value={id:row.id,name:row.project,spec:'',edit:false}
     const data={...decisionContext(book,r,false),signer:props.actor.name,canVerify:r.decision.canVerify}
+    if(history)data.decision={...r.decision,canVerify:false,canClose:false}
     await m.open(data)
-    if(!r.decision.canVerify||!m.row)return
+    if(!data.decision.canVerify||!m.row)return
     if(row.group==='待确认结案')m.beginClose()
     else if(row.group==='当前待验证'){
       const next=r.decision.steps.find(s=>s.status==='待验证')??r.decision.steps.find(s=>s.status!=='有效控制'&&s.check)
@@ -128,7 +130,7 @@ defineExpose({editing:computed(()=>m.editing),canLeave:m.allowed,check})
       <ElTable ref="table" :data="visible" :row-key="rowKey" :current-row-key="st.selected" highlight-current-row
         height="calc(100vh - 315px)" @scroll="e=>st.top=e.scrollTop" empty-text="当前条件没有验证事项">
         <ElTableColumn label="编号 / 项目" min-width="162"><template #default="{row}">
-          <b>{{serial(row)}}　{{row.project}}</b><small>{{row.stage}} · {{row.grade}} 级</small>
+          <ElButton link type="primary" :aria-label="serial(row)+' 查看履历'" @click="open(row,'history')">{{serial(row)}}</ElButton>　<b>{{row.project}}</b><small>{{row.stage}} · {{row.grade}} 级</small>
         </template></ElTableColumn>
         <ElTableColumn label="问题点说明" prop="description" min-width="205"/>
         <ElTableColumn label="负责人" width="115"><template #default="{row}">{{row.owners.filter(Boolean).join('、')||'—'}}</template></ElTableColumn>
@@ -141,12 +143,15 @@ defineExpose({editing:computed(()=>m.editing),canLeave:m.allowed,check})
         <ElTableColumn label="操作" fixed="right" width="190">
           <template #default="{row}">
             <ElButton size="small" :type="row.canVerify?'primary':'default'" :disabled="loading" @click="action(row)">{{nextAction(row)}}</ElButton>
-            <ElDropdown v-if="row.canVerify&&st.tab!=='待确认结案'" trigger="click" @command="op=>open(row,op)">
+            <ElDropdown v-if="row.canVerify" trigger="click" @command="op=>open(row,op)">
               <ElButton size="small" style="margin-left:8px">更多⌄</ElButton>
               <template #dropdown><ElDropdownMenu>
-                <ElDropdownItem command="delay">{{row.group==='延期验证'?'调整恢复日期':'延期验证'}}</ElDropdownItem>
-                <ElDropdownItem v-if="row.future.length&&row.group!=='后续阶段验证'" command="plan">安排到后续阶段</ElDropdownItem>
-                <ElDropdownItem v-if="row.group==='后续阶段验证'" command="cancel">取消本次验证安排</ElDropdownItem>
+                <template v-if="row.group!=='待确认结案'">
+                  <ElDropdownItem command="delay">{{row.group==='延期验证'?'调整恢复日期':'延期验证'}}</ElDropdownItem>
+                  <ElDropdownItem v-if="row.future.length&&row.group!=='后续阶段验证'" command="plan">安排到后续阶段</ElDropdownItem>
+                  <ElDropdownItem v-if="row.group==='后续阶段验证'" command="cancel">取消本次验证安排</ElDropdownItem>
+                </template>
+                <ElDropdownItem command="history">查看履历</ElDropdownItem>
               </ElDropdownMenu></template>
             </ElDropdown>
           </template>
@@ -154,7 +159,7 @@ defineExpose({editing:computed(()=>m.editing),canLeave:m.allowed,check})
       </ElTable>
     </div>
     <template v-if="!offline">
-      <MeasureDetail :project="project" :actor="actor" :editor="m" :load-image="problemImage"/>
+      <MeasureDetail return-label="返回清单" :project="project" :actor="actor" :editor="m" :load-image="problemImage"/>
       <DecisionSchedule :editor="m" :today="today"/>
     </template>
   </main>
