@@ -31,11 +31,16 @@ export type InitialIssue={
   message:string,row?:string,sample?:number
 }
 
+export function appearanceResult(raw:string){
+  const value=raw.trim()
+  return value==='正常'||value==='异常'?value:'人工判读'
+}
+
 function sampleResult(p:DraftPoint,v:string){
   const value=v.trim()
   if(!value)return '尚未填写'
   if(p.kind==='螺纹'||p.readingMode==='人工记录')return '人工判定'
-  if(p.kind==='外观')return value==='正常'||value==='异常'?value:'人工判读'
+  if(p.kind==='外观')return appearanceResult(v)
   if(p.readingMode==='通止组合')return gaugeIssue(v)||'人工判定'
   const result=readNumber(p,v)
   return result==='待核对'?'请填写有效数值':result

@@ -57,8 +57,11 @@ async function open(id,refreshing=false){
   }finally{if(n===seq)busy.value=false}
 }
 async function back(){
-  seq++;busy.value=false;state.detail=null;problem.value=''
+  state.detail=null
   report.value=undefined
+  // A remounted detail may not yet have a valid result set to return to.
+  if(busy.value||problem.value)await refresh()
+  if(problem.value)return
   await nextTick()
   table.value?.setScrollLeft(state.left??0)
   window.scrollTo(0,state.scroll??0)

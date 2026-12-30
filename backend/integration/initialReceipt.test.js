@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
 import {emptyDraft} from '../dist/draftContract.js'
@@ -11,6 +12,9 @@ test('IN-04 successful submission with lost response: reload the batch, recover 
   const startId=await x.start(x.b,'IN04-TAKEN','虚构乙','IN-100')
   const body=emptyDraft((await post('templateReadV2',{code:'IN-100'},x.b.session)).record)
   body.points[0].values=['0.0300','0.01','0.01','0.01','0.01']
+  const raw=[' 异常 ',' 正常 ','轻微色差','正常','正常']
+  body.points.push({row:randomUUID(),no:'02',kind:'外观',name:'表面',original:'无划伤',spec:'',unit:'',low:'',high:'',
+    readingMode:'',previous:null,match:'new',tool:'目视',remark:'',retained:false,values:raw})
   Object.assign(body.visual,{actual:'12',defects:'1',decision:'不合格'})
   const draft=await x.call(x.b,'draftSave',{startId,key:x.key(),expected:0,body})
   await x.call(a,'draftTake',{id:draft.id,key:x.key(),expected:1})
@@ -82,6 +86,7 @@ test('IN-04 successful submission with lost response: reload the batch, recover 
   await page.setViewportSize({width:1440,height:900})
   await button('继续检验').click()
   await expect(field('跳动 样板 1')).toHaveValue('0.0300')
+  const flags=await page.locator('.verdict strong').innerText()
   await page.locator('.decision').getByText('合格',{exact:true}).click()
   await expect(page.getByText(/外观不合格，整批判为合格/)).toBeVisible()
   await button('正式提交初检').click()
@@ -96,5 +101,61 @@ test('IN-04 successful submission with lost response: reload the batch, recover 
   await expect(detail).toContainText('0.0300')
   await expect(button('正式提交初检')).toHaveCount(0)
   assert.equal(submits,2)
+  await expect(detail).toContainText('外观逐件异常 1 项次')
+  const report=(await x.query('select snapshot from iqc_initial_report where batch=$1',[draft.id])).rows[0].snapshot
+  assert.deepEqual(report.body.points[1].values,raw)
+  assert.deepEqual(report.system.rows[1].samples,['异常','正常','人工判读','正常','正常'])
+  assert.equal(report.body.decision,'合格')
   assert.deepEqual(errors,[])
+  assert.equal(flags,'超差或异常 2 项次')
+})
+
+test('IN-04 returning during a history refresh preserves filters and distinguishes failure from an empty list',async t=>{
+  const x=await initialSetup(t),{a,post}=x
+  await post('templatePublish',x.create(),a.session)
+  const startId=await x.start(a,'HISTORY-01','虚构甲','IN-100')
+  const body=emptyDraft((await post('templateReadV2',{code:'IN-100'},a.session)).record)
+  body.points[0].values.fill('0.01')
+  body.decision='合格'
+  Object.assign(body.visual,{actual:'5',defects:'0',decision:'合格'})
+  await x.call(a,'initialSubmit',{startId,expected:0,key:x.key(),body})
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  x.cleanups.unshift(()=>browser.close())
+  const page=await browser.newPage({ignoreHTTPSErrors:true})
+  page.setDefaultTimeout(12000)
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const query=page.getByLabel('搜索历史报告',{exact:true})
+  const empty=page.getByText('没有匹配的正式检验报告')
+  const error=page.locator('.initial-history [role=alert]')
+  await page.goto(x.origin+'/#/auth')
+  await page.getByPlaceholder('请输入手机号').fill(a.number)
+  await page.getByPlaceholder('请输入密码').fill(a.pass)
+  await button('登录').click()
+  await button('来料检验台账').click()
+  await button('历史报告查询').click()
+  await query.fill('HISTORY-01')
+  await button('查看报告').click()
+  await expect(page.getByLabel('初检正式报告')).toBeVisible()
+  const list='**/auth/initialList'
+  await page.route(list,r=>r.abort('failed'),{times:2})
+  await button('刷新工作台').click()
+  await expect(error).toBeVisible()
+  await button('返回查询结果').click()
+  await expect(error).toBeVisible()
+  await expect(empty).toHaveCount(0)
+  await button('重新查询').click()
+  await expect(query).toHaveValue('HISTORY-01')
+  await button('查看报告').click()
+  await expect(page.getByLabel('初检正式报告')).toBeVisible()
+  const hold=Promise.withResolvers()
+  await page.route(list,async r=>{await hold.promise;await r.continue()},{times:1})
+  try{
+    await Promise.all([page.waitForRequest(list),button('刷新工作台').click()])
+    await button('返回查询结果').click()
+    await expect(button('查看报告')).toBeVisible()
+    await expect(query).toHaveValue('HISTORY-01')
+  }finally{hold.resolve()}
+  await query.fill('HISTORY-NONE')
+  await expect(empty).toBeVisible()
+  await expect(error).toHaveCount(0)
 })

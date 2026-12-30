@@ -7,6 +7,7 @@ import {gaugeReading,gaugeLegend} from '../src/iqcReading'
 import {newVisual} from '../src/iqcSampling'
 import VisualCheck from '../src/VisualCheck.vue'
 import {applyUpgrade,compatible,observed,planUpgrade,readNumber,reportProgress} from '../../backend/src/draftContract'
+import {appearanceResult} from '../../backend/src/initialReview'
 import {pointIssue,sameStandard} from '../../backend/src/inspectionContract'
 import StandardPoints from './StandardPoints.vue'
 import InspectionManager from './InspectionManager.vue'
@@ -80,7 +81,7 @@ function revise(i,item){
 }
 function status(p,v){
   if(!v.trim())return '待录入'
-  if(p.kind==='外观')return ['正常','异常'].includes(v)?v:'人工判读'
+  if(p.kind==='外观')return appearanceResult(v)
   if(p.kind==='螺纹'||p.readingMode==='人工记录')return '人工判定'
   if(p.readingMode==='通止组合')return gaugeReading(v).error?'待核对':'人工判定'
   return readNumber(p,v)
