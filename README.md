@@ -87,15 +87,19 @@ git log -1 --oneline
 
 ### 模块提前试用（ENV-01）
 
-**方案已确认，工具未实施，试点未启动。** 目前沿用上方两个入口。下列命令为规划示例，尚不可用。
+**✅ ENV-01 试点已通过。** [PR #79](https://github.com/wurex7332-maker/GS-QMS/pull/79) 合入 [main@cfe19ce](https://github.com/wurex7332-maker/GS-QMS/commit/cfe19ceb2accfa8b2c19a2b6d40f4fc2b0c4d255)，工具已在主线。IQC 与 QE 现有试用实例保留在 `tmp/env-01` 工作区，运行同树的 `99d33a3`。日常访问以对应业务窗口提供的实际试用网址为准。
 
-| 计划用途 | 拟用命令 |
+使用 Windows PowerShell，在实例所属工作区根目录运行。查看原试点实例时先进入 `tmp/env-01`，运行状态命令。主目录与其他工作区分别管理自己的实例，不能从另一工作区接管旧实例。停止或重启前确认归属、保存工作并避开人工试用。
+
+| 用途 | 命令 |
 | --- | --- |
-| 启动或复用 IQC 试用环境 | `npm run preview -- iqc` |
-| 启动或复用 QE 试用环境 | `npm run preview -- qe` |
-| 查看试用环境状态与网址 | `npm run preview:status` |
+| 查询两端的完整地址与版本 | `npm.cmd --prefix backend run preview:status` |
+| 启动或复用 IQC | `npm.cmd --prefix backend run preview -- iqc` |
+| 启动或复用 QE | `npm.cmd --prefix backend run preview -- qe` |
+| 确认 IQC 的本机设备 | `npm.cmd --prefix backend run preview -- iqc confirm` |
+| 确认 QE 的本机设备 | `npm.cmd --prefix backend run preview -- qe confirm` |
 
-工具可用后，由对应业务窗口发出标有「提前试用」的完整链接、切片与版本。打开后选择虚构测试账号，自动填密，首次点击登录；在工作台一键切人。各环境分别授权设备、保存密码和业务数据，重启后可继续使用已保存的记录。无需手工逐个创建账号。
+首次使用时，在对应页面点击「启用本机测试账号」，只把该页的确认码输入本机对应命令的提示中。两端分别确认。选择虚构账号后自动填密，首次手点登录，此后可在工作台切号。重启保留已保存的数据。停止、重启和按需补缺见[工具使用说明](backend/preview/README.md)。
 
 试用反馈交对应窗口整改。正式业务验收和跨模块联合验收仍走 [49270 统一入口](https://127.0.0.1:49270/#/auth)。见[专项计划](docs/development/开发任务总计划.md#env-01-环境管理优化)与[试点标准](docs/testing/业务验收标准.md#env-01-双模块试点)。
 
