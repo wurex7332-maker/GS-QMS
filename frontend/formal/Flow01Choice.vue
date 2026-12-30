@@ -9,7 +9,7 @@ const props=defineProps({
   seatIssue:String,engineering:String,qe:String
 })
 const plan=defineModel({required:true})
-const emit=defineEmits(['confirm'])
+const emit=defineEmits(['confirm','verify'])
 async function choose(kind){
   if(props.locked||plan.value.kind===kind)return
   const current=plan.value
@@ -50,7 +50,8 @@ async function choose(kind){
    <div class="choice-line">
     <b>签署人</b>
     <span v-if="ready">工程 · {{engineering}}　QE · {{qe}}</span>
-    <span v-else role="alert">{{seatIssue||'请核对签署资格，可先选择稍后处置。'}}</span>
+    <span v-else role="alert">{{seatIssue||'请核对签署资格。'}}</span>
+    <ElButton v-if="!ready" size="small" :disabled="locked" @click="emit('verify')">重新核对签署人</ElButton>
    </div>
    <div class="choice-line">
     <b>异常原因</b>

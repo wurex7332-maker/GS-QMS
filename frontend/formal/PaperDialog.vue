@@ -122,7 +122,8 @@ watch(()=>props.view.home,latest=>{
   if(busy.value||pending.value)return
   if(receipt.value){
     const row=latest.batches.find(r=>r.id===receipt.value.batch)?.initial
-    if(!row||row.flow?.version!==receipt.value.flow?.version){
+    if(!row||row.flow?.version!==receipt.value.flow?.version||
+       (receipt.value.flow?.canAct&&!row.flow?.canAct)){
       submitted.value=null
       changed('本批处置已变化，请返回台账核对最新记录。')
       return
@@ -487,7 +488,13 @@ async function send(action,body){
     catch(e){
       if([400,401,403,409,422].includes(e.status))tracker.rejected({operation,key:data.key})
       if(action==='flowApply'&&[403,409,422].includes(e.status)){
-        await disposition.refresh()
+        if(receipt.value&&data.intent.kind==='request'&&e.status===409){
+          const same=await disposition.recoverRequest(queued.value).catch(()=>false)
+          if(same){
+            await openSubmitted(receipt.value,true)
+            throw Object.assign(Error('签署人或资格已变化，原输入已保留。请核对后重新确认送签，或改选自主处置。'),{status:409})
+          }
+        }else await disposition.refresh()
         if(receipt.value&&e.status!==422){
           submitted.value=null
           changed('处置或权限已变化，请返回核对最新报告。原处置输入已保留。')
@@ -632,6 +639,11 @@ function saveCalendar(){
       <ElButton v-if="receipt.id&&!stale&&!pending" @click="openSubmitted(receipt,true)">重新读取</ElButton>
     </div>
     <InitialReport v-if="submitted" :report="submitted"/>
+    <div v-if="stale&&disposition.userInput.value" class="report-info">
+      <b>本次未提交的输入 · 仅供核对</b>
+      <p v-if="flowPlan.result">本次处置　{{flowPlan.result}}</p>
+      <p v-if="flowPlan.note" style="white-space:pre-wrap">{{flowPlan.kind==='request'?'异常原因':'判定说明'}}　{{flowPlan.note}}</p>
+    </div>
     <div v-if="!stale&&!pending&&(queued?.canAct||queued?.canTake)" class="report-info">
       <div class="timing">收货厂区 {{site?.name||paper.site}}　收货单号 {{paper.number}}　来料批次 {{paper.lot}}　料号 {{paper.code}}　当前经办人 {{queued.by}}</div>
       <template v-if="queued.canTake">
@@ -642,7 +654,7 @@ function saveCalendar(){
       <template v-else>
         <strong>初检不合格 · 办理处置</strong>
         <div v-if="flowError" role="alert">{{flowError}} <ElButton size="small" @click="disposition.refresh">重新核对</ElButton></div>
-        <Flow01Choice v-model="flowPlan" v-bind="flowFields" :locked="busy" @confirm="applyFlow()"/>
+        <Flow01Choice v-model="flowPlan" v-bind="flowFields" :locked="busy" @verify="disposition.refresh" @confirm="applyFlow()"/>
       </template>
     </div>
   </template>
@@ -682,7 +694,7 @@ function saveCalendar(){
     @busy="v=>{editingPhotos=v;loading=v}">
     <template #disposition v-if="disposition.inline.value">
       <div v-if="flowError" role="alert">{{flowError}} <ElButton size="small" @click="disposition.refresh">重新核对</ElButton></div>
-      <Flow01Choice v-model="flowPlan" v-bind="flowFields" inline :locked="busy||pending||stale"/>
+      <Flow01Choice v-model="flowPlan" v-bind="flowFields" @verify="disposition.refresh" inline :locked="busy||pending||stale"/>
     </template>
     <PartLookup v-if="!stale" :key="current.id" :start-id="current.draft?.startId??current.id" :paper="paper" :call="call"/>
   </DraftEditor>

@@ -22,6 +22,7 @@ test('FLOW-01 real login: deferred takeover, direct disposition, lost send reply
   await create('FLOW-SELF')
   await create('FLOW-SEND')
   await create('FLOW-OK')
+  const later=await call(a,'initialSubmit',{key:key(),startId:await x.start(a,'FLOW-RETRY','虚构甲','IN-100'),body,expected:0})
   const duty=async(seat,user,report=null)=>{
     const m=user.role.members[0]
     const role=seat==='take'?user.role:{...user.role,id:randomUUID(),name:'试用 '+seat,
@@ -155,5 +156,34 @@ test('FLOW-01 real login: deferred takeover, direct disposition, lost send reply
     await expect(page.getByRole('dialog')).toContainText('0.0300')
     await expect(btn(page,'确认送签')).toHaveCount(0)
   }
+  await p.unroute('**/auth/flowApply')
+  await click(p,'返回来料台账')
+  await click(byPaper(p,'FLOW-RETRY'),'办理处置')
+  await click(p,'提交工程和 QE')
+  await expect(p.getByText(/工程 · 查阅丁/)).toBeVisible()
+  await reason.fill('保留送签说明 0.0300')
+  await query("update iqc_flow_duty set active=false where seat='qe'")
+  await Promise.all([
+    p.waitForResponse(r=>r.url().endsWith('/auth/flowApply')&&r.status()===409),
+    click(p,'确认送签')
+  ])
+  await expect(reason).toHaveValue('保留送签说明 0.0300')
+  await expect(btn(p,'确认送签')).toBeDisabled()
+  await expect(btn(p,'IQC 自主处置')).toBeEnabled()
+  const taskCount=async()=>Number((await query('select count(*) n from iqc_flow_task where report=$1',[later.id])).rows[0].n)
+  assert.equal(await taskCount(),0)
+  await click(p,'IQC 自主处置')
+  await click(p,'继续编辑')
+  await expect(reason).toHaveValue('保留送签说明 0.0300')
+  await query("update iqc_flow_duty set active=true where seat='qe'")
+  await click(p,'重新核对签署人')
+  await expect(btn(p,'确认送签')).toBeEnabled()
+  await expect(reason).toHaveValue('保留送签说明 0.0300')
+  assert.equal(await taskCount(),0)
+  await click(p,'确认送签')
+  await expect(p.getByLabel('初检正式报告')).toContainText('待签核')
+  assert.equal(await taskCount(),2)
+  const event=(await query('select note from iqc_flow_event where report=$1',[later.id])).rows
+  assert.deepEqual(event,[{note:'保留送签说明 0.0300'}])
   assert.deepEqual(errors,[])
 })
