@@ -4,13 +4,14 @@ import {ElButton,ElImage} from 'element-plus'
 import {ArrowLeft,ArrowRight} from '@element-plus/icons-vue'
 const props=defineProps({images:Array,edit:Boolean,busy:Boolean})
 defineEmits(['replace','remove'])
-const index=ref(0)
+const index=ref(0),mainImage=ref()
+defineExpose({preview:()=>mainImage.value?.showPreview()})
 watch(()=>props.images.length,(n,prev)=>index.value=Math.max(0,n>prev?n-1:Math.min(index.value,n-1)))
 </script>
 <template>
  <div class="gallery">
   <div class="photo">
-   <ElImage v-if="images.length" :src="images[index]" :preview-src-list="images" :initial-index="index" @switch="index=$event" fit="contain" preview-teleported alt="点击放大投诉图片"/>
+   <ElImage ref="mainImage" v-if="images.length" :src="images[index]" :preview-src-list="images" :initial-index="index" @switch="index=$event" fit="contain" preview-teleported alt="点击放大投诉图片"/>
    <span v-else>暂无图片</span>
    <template v-if="images.length>1">
     <ElButton circle class="prev" :icon="ArrowLeft" aria-label="上一张" @click="index=(index+images.length-1)%images.length"/>

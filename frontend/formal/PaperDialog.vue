@@ -8,6 +8,7 @@ import {ElConfigProvider} from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
 import {initialReview} from '../../backend/src/initialReview'
 import {initialApi} from '../../backend/src/initialContract'
+import PartLookup from './PartLookup.vue'
 import InitialReport from './InitialReport.vue'
 import PaperCalendar from './PaperCalendar.vue'
 import DraftEditor from './DraftEditor.vue'
@@ -599,7 +600,9 @@ function saveCalendar(){
   </div>
   <DraftEditor v-if="form" ref="editor" :review="reportCheck" v-model="form" :actor="actor" :call="call" :base="base" :latest="latestTemplate" :upgrade="upgrade" :paper="paper"
     :writable="writable" :history="trail" :locked="busy||pending||stale||waiting" @refresh="checkLatest" @adopt="adopt" @undo="undoUpgrade"
-    @busy="v=>{editingPhotos=v;loading=v}"/>
+    @busy="v=>{editingPhotos=v;loading=v}">
+    <PartLookup v-if="!stale" :key="current.id" :start-id="current.draft?.startId??current.id" :paper="paper" :call="call"/>
+  </DraftEditor>
   <div v-else-if="standards" class="report-points">
     <StandardPoints :form="standards" readonly/>
   </div>

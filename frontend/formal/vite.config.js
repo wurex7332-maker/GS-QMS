@@ -27,7 +27,7 @@ export default defineConfig({
           if(component.endsWith('/backend/src/initialContract.ts')||component.endsWith('/backend/src/initialReview.ts')||
              component.endsWith('/backend/src/draftContract.ts')||component.endsWith('/backend/src/qeContract.ts')||component.endsWith('/backend/src/qeIssueContract.ts')||component.endsWith('/backend/src/inspectionContract.ts')||component.endsWith('/backend/src/paperContract.ts')||
             ['ToolPicker.vue','UnitPicker.vue','TemplateChanges.vue','iqcDialog.js','iqcDialog.css',
-             'iqcReading.js','matchPoints.mjs','VisualCheck.vue','VisualPhotos.vue','iqcSampling.js'].some(file=>component.endsWith('/frontend/src/'+file)))continue
+             'iqcReading.js','matchPoints.mjs','VisualCheck.vue','VisualPhotos.vue','ComplaintGallery.vue','iqcSampling.js'].some(file=>component.endsWith('/frontend/src/'+file)))continue
           // UI-T06 pure navigation definitions and the original workspace styles only.
           if(['/frontend/src/quality/iqcMenus.js','/frontend/src/quality/quality.css','/frontend/src/qe/desk.css']
             .some(file=>component.endsWith(file))) continue

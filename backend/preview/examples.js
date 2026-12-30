@@ -39,6 +39,16 @@ export async function examples(loc,s,config){
         version:0,copy:null,reason:'',verified:true,points:[{kind:'尺寸',no:'01',name:'跳动',original:'≤0.02',
           low:'',high:'0.02',unit:'mm',tool:'DG',readingMode:'数值测量',spec:'',previous:null,match:'new'}]})
     })
+    // Only the new IQC manual preview receives the IN-05 reading examples.
+    // Disposable ENV-01 isolation trials retain their empty business baseline.
+    if(loc.name==='iqc'&&!loc.trial){
+      const use=fn=>owner(loc,s,fn)
+      const seeded=await use(async db=>(await db.query('select 1 from iqc_reading_feed limit 1')).rowCount)
+      if(!seeded){
+        const {installReadings}=await import('../integration/partSamples.js')
+        await as('iqc',(post,key)=>installReadings(use,loc.files,post,key,'ENV-100'))
+      }
+    }
     if(!done.project)await as('qe',async(post,key)=>{
       await post('qeCreate',{key:key(),project:{name:'试用线轮',group:'试用一组',spec:'05',lead:s.people.qe,
         assist:[s.people.qe2],engineer:'项目工程',categories:['组装','结构检查'],models:[{name:'甲'}],
