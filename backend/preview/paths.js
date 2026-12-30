@@ -79,7 +79,7 @@ export function version(){
   const commit=git('rev-parse','HEAD')
   guard(/^[0-9a-f]{40}$/.test(commit))
   // Include tracked edits and new source files, never ignored build or runtime directories.
-  const paths=git('ls-files','-z','--cached','--others','--exclude-standard','--','backend/preview','backend/src','backend/package*.json','backend/migrations','backend/integration/*.js','frontend/formal','frontend/src','frontend/package*.json','tools/acceptance').split('\0').filter(p=>p&&!p.endsWith('.test.js')&&!p.endsWith('.md')).sort()
+  const paths=git('ls-files','-z','--cached','--others','--exclude-standard','--','backend/preview','backend/src','backend/package*.json','backend/migrations','backend/integration/*.js','frontend/formal','frontend/src','frontend/package*.json','tools/acceptance').split('\0').filter(p=>p&&p!=='backend/preview/seats.json'&&!p.endsWith('.test.js')&&!p.endsWith('.md')).sort()
   const content=paths.map(p=>[p,existsSync(resolve(workspace,p))?sha(read(regular(resolve(workspace,p)))):null])
   return {commit,source:sha(JSON.stringify(content))}
 }

@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto'
-import {guard} from './paths.js'
+import {checkpoint} from './vault.js'
+import {sha,guard} from './paths.js'
 import {loadModule} from './build.js'
 import {owner} from './cluster.js'
-import {seats,grantFor} from './template.js'
+import {seats,grantFor,validateSeats} from './template.js'
 
 async function inspect(db,s,template){
   const plan={missing:[],retained:[],conflicts:[]}
@@ -34,13 +35,14 @@ async function inspect(db,s,template){
   return plan
 }
 
-export async function provision(loc,s,mode,template=seats){
+export async function provision(loc,s,mode,template,vault){
+  validateSeats(template)
   guard(['init','plan','apply'].includes(mode))
   guard(loc.trial||template===seats)
   const {transaction}=await loadModule(loc,'dist/data')
   const {protect}=await loadModule(loc,'dist/accountPolicy')
   const {configuredRole,applicable}=await loadModule(loc,'dist/permission')
-  const credentials={}
+  const credentials={},people={},ids={}
   const plan=await owner(loc,s,db=>transaction(db,async c=>{
     const query=(sql,args)=>c.query(sql,args)
     await query('lock table preview_meta.seat in exclusive mode')
@@ -75,10 +77,33 @@ export async function provision(loc,s,mode,template=seats){
       if(profile==='manager')await query("insert into auth_officer values($1,'quality')",[person])
       await query('insert into preview_meta.seat values($1,$2,$3,$4)',[key,person,a.id,id])
       credentials[key]={phone,pw}
-      s.people[key]=person
+      people[key]=person
+      ids[key]=a.id
     }
+    // Seal new secrets before COMMIT. A failed rename aborts this SQL transaction.
+    s.pending={credentials,people,ids,template:sha(JSON.stringify(template)),mode}
+    checkpoint(loc,vault,s)
     return p
   }))
-  Object.assign(s.logins,credentials)
+  if(s.pending)await reconcile(loc,s,vault)
   return plan
+}
+
+// A crash after COMMIT leaves a sealed pending batch, never an unrecoverable password.
+// Refuse mixed results; a rolled back transaction has no seat receipts.
+export async function reconcile(loc,s,vault){
+  if(!s.pending)return
+  const {ids,credentials,people,template,mode}=s.pending
+  const receipts=await owner(loc,s,async db=>(await db.query(
+    'select label,account,person from preview_meta.seat where label=any($1::text[])',[Object.keys(ids)])).rows)
+  if(receipts.length){
+    guard(receipts.length===Object.keys(ids).length&&receipts.every(r=>
+      r.account===ids[r.label]&&r.person===people[r.label]),'补缺回执不完整，保留原状态')
+    Object.assign(s.logins,credentials)
+    Object.assign(s.people,people)
+    s.template=template
+    if(mode==='init')s.setup='examples'
+  }
+  delete s.pending
+  checkpoint(loc,vault,s)
 }

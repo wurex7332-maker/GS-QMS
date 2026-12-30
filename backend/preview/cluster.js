@@ -5,7 +5,7 @@ import {existsSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {createServer} from 'node:net'
 import {once} from 'node:events'
-import {guard,read,regular,folder,windows,safePort,checkedTree,onlyLocal} from './paths.js'
+import {sha,guard,read,regular,folder,windows,safePort,checkedTree,onlyLocal} from './paths.js'
 import {checkState} from './vault.js'
 import {loadModule} from './build.js'
 
@@ -33,6 +33,10 @@ export function connection(s,role){
 }
 function systemId(loc){
   return read(regular(join(loc.pg,'global','pg_control'))).subarray(0,8).toString('hex')
+}
+function clusterFiles(loc){
+  return sha(JSON.stringify(['postgresql.conf','postgresql.auto.conf','pg_hba.conf','pg_ident.conf'].map(name=>
+    sha(read(regular(join(loc.pg,name)))))))
 }
 export function checkCluster(loc,s){
   checkState(loc,s)
@@ -90,8 +94,9 @@ export async function startCluster(loc,s,first){
   guard(!existsSync(join(loc.pg,'postmaster.pid')),'数据库仍在运行或上次未安全退出')
   if(!first){
     checkedTree(loc.pg)
-    guard(s.system===systemId(loc),'数据库与实例不匹配')
+    guard(s.system===systemId(loc)&&s.clusterFiles===clusterFiles(loc),'数据库与实例不匹配')
   }else guard(!existsSync(loc.pg))
+  if(existsSync(join(loc.dir,'postgres.log')))regular(join(loc.dir,'postgres.log'))
   const cluster=new EmbeddedPostgres({databaseDir:loc.pg,port:s.pgPort,user:'qms_test',password:s.passwords.qms_test,
     persistent:true,initdbFlags:['--locale=C','--encoding=UTF8'],authMethod:'scram-sha-256',
     postgresFlags:['-h','127.0.0.1','-c','log_statement=none','-c','log_min_error_statement=panic'],onLog:()=>{}})
@@ -100,6 +105,7 @@ export async function startCluster(loc,s,first){
   if(first){
     await cluster.initialise()
     s.system=systemId(loc)
+    s.clusterFiles=clusterFiles(loc)
   }
   if(windows)run('start','-l',join(loc.dir,'postgres.log'),'-o','-h 127.0.0.1 -p '+s.pgPort+' -c log_statement=none -c log_min_error_statement=panic')
   else await cluster.start()

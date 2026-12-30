@@ -6,10 +6,10 @@ import {existsSync,mkdirSync,readdirSync,rmdirSync,rmSync} from 'node:fs'
 import {deviceFile} from '../integration/devices.js'
 import {localApproval} from '../integration/browserApproval.js'
 import {location,onlyLocal,guard,regular,checkedTree,protectDir,read,folder,version,sha,windows} from './paths.js'
-import {load,persist,checkState} from './vault.js'
+import {load,checkpoint,persist,checkState} from './vault.js'
 import {choosePort,startCluster,connection,owner,checkCluster} from './cluster.js'
 import {compile,fingerprint,loadModule,identity} from './build.js'
-import {provision} from './bootstrap.js'
+import {provision,reconcile} from './bootstrap.js'
 import {examples} from './examples.js'
 import {seats} from './template.js'
 
@@ -74,7 +74,7 @@ async function fresh(loc){
   finally{if(previous===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=previous}
   certificate(loc)
   return {owner:loc.dir,module:loc.name,trial:loc.trial,rev,bundle,instance:randomUUID(),passwords,
-    db:'qms_test_'+randomUUID().replaceAll('-',''),team:randomUUID(),epoch:randomUUID(),logins:{},people:{},
+    setup:'init',db:'qms_test_'+randomUUID().replaceAll('-',''),team:randomUUID(),epoch:randomUUID(),logins:{},people:{},
     'cert.pem':sha(read(join(loc.dir,'cert.pem'))),'key.pem':sha(read(join(loc.dir,'key.pem')))}
 }
 
@@ -87,7 +87,7 @@ export async function openInstance(loc,vault,mode='start',template=seats){
   guard(!s.pid&&!s.pgPid,'已有实例或未安全退出，拒绝重复启动')
   if(!first)verifyFiles(loc,s)
   const now=version()
-  guard(s.rev.source===now.source&&s.rev.commit===now.commit,'代码发生变化，需核对升级，已保留原试用实例')
+  guard(s.rev.source===now.source,'代码发生变化，需核对升级，已保留原试用实例')
   const prior=s.port
   s.port=await choosePort(prior)
   s.pgPort=await choosePort(s.pgPort,s.port)
@@ -96,16 +96,22 @@ export async function openInstance(loc,vault,mode='start',template=seats){
   let app
   try{
     const cfg=config(loc,s)
+    if(first)checkpoint(loc,vault,s)
+    await reconcile(loc,s,vault)
     if(mode!=='start'){
-      const plan=await provision(loc,s,mode,template)
+      guard(!s.setup,'请先完成初次启动')
+      const plan=await provision(loc,s,mode,template,vault)
       await stop()
-      if(mode==='apply'&&!plan.conflicts.length&&plan.missing.length)persist(loc,vault,s)
       return plan
     }
-    if(first){
-      const plan=await provision(loc,s,'init',template)
-      guard(!plan.conflicts.length)
+    if(s.setup==='init'){
+      const plan=await provision(loc,s,'init',template,vault)
+      guard(!plan.conflicts.length&&s.setup==='examples')
+    }
+    if(s.setup==='examples'){
       await examples(loc,s,cfg)
+      delete s.setup
+      checkpoint(loc,vault,s)
     }
     const {startBrowserAcceptance}=await loadModule(loc,'integration/browserAcceptance')
     const phones=Object.fromEntries(Object.entries(s.logins).map(([k,v])=>[k,v.phone]))

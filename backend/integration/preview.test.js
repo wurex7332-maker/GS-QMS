@@ -153,7 +153,9 @@ test('ENV-01 dual HTTPS previews and disposable concurrent browser isolation',{t
 })
 
 async function isolatedTask(i,q,peer,editor){
-  const child=fork(new URL('./previewCopy.js',import.meta.url),[],{execArgv:[],windowsHide:true})
+  const env={...process.env}
+  delete env.NODE_TEST_CONTEXT
+  const child=fork(new URL('./previewCopy.js',import.meta.url),[],{execArgv:[],windowsHide:true,env})
   let proof
   child.on('message',data=>{proof=data})
   const [status]=await once(child,'exit')

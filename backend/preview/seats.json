@@ -1,0 +1,13 @@
+[
+  {"key":"admin","name":"试用管理员","external":"ENV-admin","phone":"10001000101"},
+  {"key":"iqc","name":"检验甲","profile":"iqc","external":"ENV-iqc","phone":"10001000102"},
+  {"key":"iqc2","name":"检验乙","profile":"iqc","external":"ENV-iqc2","phone":"10001000103"},
+  {"key":"leader","name":"检验组长","profile":"leader","external":"ENV-leader","phone":"10001000104"},
+  {"key":"qe","name":"品质甲","profile":"qe","external":"ENV-qe","phone":"10001000105"},
+  {"key":"qe2","name":"品质乙","profile":"qe","external":"ENV-qe2","phone":"10001000106"},
+  {"key":"supervisor","name":"品质主管","profile":"supervisor","external":"ENV-supervisor","phone":"10001000107"},
+  {"key":"manager","name":"品质经理","profile":"manager","external":"ENV-manager","phone":"10001000108"},
+  {"key":"pe","name":"项目工程","profile":"pe","external":"ENV-pe","phone":"10001000109"},
+  {"key":"engineering","name":"工程签核","profile":"engineering","external":"ENV-engineering","phone":"10001000110"},
+  {"key":"purchase","name":"采购员","profile":"purchase","external":"ENV-purchase","phone":"10001000111"}
+]

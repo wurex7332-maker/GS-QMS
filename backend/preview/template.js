@@ -1,10 +1,19 @@
-// Fictional identities only. Each database creates its own person, account and grant IDs.
-export const seats=[
-  ['admin','试用管理员'],['iqc','检验甲','iqc'],['iqc2','检验乙','iqc'],
-  ['leader','检验组长','leader'],['qe','品质甲','qe'],['qe2','品质乙','qe'],
-  ['supervisor','品质主管','supervisor'],['manager','品质经理','manager'],
-  ['pe','项目工程','pe'],['engineering','工程签核','engineering'],['purchase','采购员','purchase']
-].map(([key,name,profile],i)=>({key,name,profile,external:'ENV-'+key,phone:String(10001000101+i)}))
+import template from './seats.json' with {type:'json'}
+import {labels} from '../integration/loginPicker.js'
+import {guard} from './paths.js'
+
+export const seats=template
+export function validateSeats(rows){
+  guard(rows.length>0&&rows.some(r=>r.key==='admin'),'缺少模板管理员')
+  for(const field of ['key','name','phone','external']){
+    guard(new Set(rows.map(r=>r[field])).size===rows.length,'模板标识冲突')
+  }
+  for(const {key,name,phone,external,profile} of rows){
+    guard(Object.hasOwn(labels,key)&&/^1[0-9]{10}$/.test(phone)&&/^ENV-[a-z0-9]+$/.test(external)&&
+      typeof name==='string'&&name.trim()===name&&name.length>0&&name.length<=25&&
+      (key==='admin'?profile===undefined:Object.hasOwn(operations,profile)),'账号模板或选择器不匹配')
+  }
+}
 
 const operations={
   iqc:{ledger:'view inspect takeDraft',templates:'view maintain raise',reports:'view'},

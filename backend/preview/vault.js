@@ -52,3 +52,10 @@ export function load(loc,vault){
   const file=regular(join(loc.dir,'instance.bin'))
   return checkState(loc,JSON.parse(vault.open(read(file)).toString()))
 }
+
+export function checkpoint(loc,vault,s){
+  const state={...s}
+  delete state.pgPid
+  guard(!state.pid)
+  persist(loc,vault,state)
+}

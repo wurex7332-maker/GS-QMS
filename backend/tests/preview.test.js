@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {location,uniquePorts,onlyLocal,checkModule} from '../preview/paths.js'
 import {disposableVault,checkState} from '../preview/vault.js'
-import {seats,grantFor} from '../preview/template.js'
+import {seats,grantFor,validateSeats} from '../preview/template.js'
 import {labels} from '../integration/loginPicker.js'
 
 test('ENV-01 preview allowlist, workspace and port guard',()=>{
@@ -25,6 +25,13 @@ test('ENV-01 preview allowlist, workspace and port guard',()=>{
   finally{if(prev===undefined)delete process.env.QMS_DATABASE;else process.env.QMS_DATABASE=prev}
 })
 test('ENV-01 eleven stable fictional identities, no credentials, distinct per-role grants',()=>{
+  validateSeats(seats)
+  validateSeats([...seats].reverse())
+  const subset=seats.filter(s=>s.key!=='iqc')
+  validateSeats(subset)
+  assert.equal(subset.find(s=>s.key==='qe').phone,seats.find(s=>s.key==='qe').phone)
+  assert.throws(()=>validateSeats([...seats,{...seats[0],key:'unexpected'}]))
+  assert.throws(()=>validateSeats([...seats,{...seats[1],phone:seats[0].phone}]))
   assert.deepEqual(seats.map(s=>s.key).sort(),Object.keys(labels).sort())
   assert.equal(new Set(seats.map(s=>s.phone)).size,11)
   assert.equal(new Set(seats.map(s=>s.external)).size,11)

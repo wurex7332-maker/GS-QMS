@@ -24,7 +24,14 @@ async function status(loc){
   const s=load(loc,vault)
   if(!s.pid)return
   await verify(loc,s)
-  process.kill(s.pid,0) // existence check only
+  guard(Number.isSafeInteger(s.pid)&&s.pid>1)
+  const shell=join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe')
+  const test="$ErrorActionPreference='Stop';$c=Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -LocalPort "+s.port+
+    ";if($c.OwningProcess -ne "+s.pid+"){throw 'pid'};"+
+    "$p=Get-CimInstance Win32_Process -Filter 'ProcessId="+s.pid+"';"+
+    "if($p.ExecutablePath -ne $env:ENV_NODE -or $p.CommandLine -notlike '*preview/cli.js "+loc.name+" worker *'){throw 'worker'}"
+  execFileSync(shell,['-NoProfile','-NonInteractive','-Command',test],{
+    windowsHide:true,stdio:'pipe',env:{...process.env,ENV_NODE:process.execPath}})
   return s
 }
 async function worker(loc,id){
@@ -98,13 +105,13 @@ async function command(loc,op,id){
   guard(['start','stop','restart'].includes(op),'支持 start、status、stop、restart、confirm、plan、apply')
   if(s&&op==='start'){
     const rev=version()
-    guard(s.rev.commit===rev.commit&&s.rev.source===rev.source,'原实例版本不同，请核对升级')
+    guard(s.rev.source===rev.source,'原实例版本不同，请核对升级')
     return console.log(describe(loc,s))
   }
   if(s){
     if(op==='restart'){
       const rev=version()
-      guard(rev.commit===s.rev.commit&&rev.source===s.rev.source,'代码变化，保持原服务')
+      guard(rev.source===s.rev.source,'代码变化，保持原服务')
     }
     guard(/^[0-9a-f-]{36}$/.test(s.nonce))
     const signal=join(loc.dir,'stop-'+s.nonce)
