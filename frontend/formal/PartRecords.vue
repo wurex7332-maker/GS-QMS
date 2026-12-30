@@ -15,7 +15,9 @@ const labels={part:'零件履历',process:'后制程异常',advice:'检验注意
 const history=props.panel==='history'
 const f=reactive({query:'',inspector:'',supplier:'',onlyWaiver:false,mine:false,state:''})
 const page=ref(1),selected=ref(''),report=shallowRef(),reportError=ref(''),loading=ref(false)
-const host=ref(),table=ref(),photos=shallowRef([]),photoError=ref(''),loadingImage=ref(false)
+const host=ref(),table=ref(),photos=shallowRef([]),photoError=ref('')
+const imageRequest=ref(0),recovering=ref(false)
+const loadingImage=computed(()=>imageRequest.value!==0)
 const unique=values=>[...new Set(values)]
 const suppliers=unique(props.data.history.map(r=>r.paper.supplier))
 const names=unique(props.data.history.map(r=>r.inspector))
@@ -58,7 +60,8 @@ async function select(row,preview=false){
   selected.value=row?.id
   photos.value=[]
   photoError.value=''
-  loadingImage.value=false
+  imageRequest.value=0
+  recovering.value=false
   complaint.value=undefined
   checking.value=!!row
   if(!row)return validateView()
@@ -114,15 +117,24 @@ async function back(){
   table.value?.setScrollLeft(left)
   body()?.scrollTo(0,scroll)
 }
+// A failed fetch ends the button's busy state immediately. Keep the old
+// projection hidden until this check or a newer retry validates it.
+async function reconcileFailure(n){
+  try{
+    if(await recheck(n)&&n===request)recovering.value=false
+  }catch{if(n===request)emit('revoked')}
+}
 async function showImages(preview=false){
+  if(loadingImage.value)return
   checking.value=false
   const n=++request
   photoError.value=''
-  loadingImage.value=true
+  imageRequest.value=n
   try{
     const {photos:items}=await props.call('partPhotos',{startId:props.startId,id:selected.value})
     if(n===request){
       if(!await recheck(n)||n!==request)return
+      recovering.value=false
       photos.value=items
       if(!items.length)photoError.value='图片记录已变化，请重新查阅。'
       else if(preview){
@@ -134,16 +146,25 @@ async function showImages(preview=false){
     if(n!==request)return
     if(e.status===403)emit('revoked')
     else{
+      photos.value=[]
+      recovering.value=true
       photoError.value='图片读取失败，请重试。'
-      await recheck(n).catch(()=>{if(n===request)emit('revoked')})
+      void reconcileFailure(n)
     }
-  }finally{if(n===request)loadingImage.value=false}
+  }finally{if(imageRequest.value===n)imageRequest.value=0}
 }
 onBeforeUnmount(()=>{request++})
 </script>
 <template>
 <div class="reading" ref="host">
-  <template v-if="report||reportError||loading">
+  <div v-if="recovering">
+    <span v-if="loadingImage" role="status">正在重新读取图片…</span>
+    <template v-else>
+      <span role="alert">{{photoError}}</span>
+      <ElButton @click="showImages()">重试图片</ElButton>
+    </template>
+  </div>
+  <template v-else-if="report||reportError||loading">
     <ElButton class="back" @click="back">返回历史列表</ElButton>
     <span v-if="loading" role="status">读取报告中…</span>
     <span v-else-if="reportError" role="alert">{{reportError}} <ElButton @click="view({id:selected},true)">重新读取</ElButton></span>

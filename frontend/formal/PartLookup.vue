@@ -74,7 +74,7 @@ onBeforeUnmount(()=>{
       <small v-else-if="!data.canDetails">无客诉及关联资料查阅权限</small>
     </template>
   </div>
-  <div v-if="data?.canRead" class="actions">
+  <div v-if="!panel&&data?.canRead" class="actions">
     <ElButton size="small" :icon="Clock" @click="open('history')">检验历史（{{data.history.length}}）</ElButton>
     <ElButton v-if="data.canDetails" size="small" :icon="ChatLineSquare" @click="open('complaint')">客户投诉{{hasFeed('complaint')?'（'+complaints+'）':' · 暂未接入'}}</ElButton>
   </div>

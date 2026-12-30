@@ -158,3 +158,79 @@ for(const action of ['history','complaint','next','enlarge','viewer','filter','r
   await expect(button('检验历史（2）')).toBeVisible()
   await expect(page.getByRole('button',{name:/客户投诉/})).toHaveCount(0)
 })
+
+test('IN-05 retry stays available during a slow authorization check; late replies, row change and withdrawal',async t=>{
+  const x=await setup(t)
+  const browser=await chromium.launch({channel:process.env.QE_BROWSER||(process.platform==='win32'?'msedge':'chrome')})
+  x.cleanups.unshift(()=>browser.close())
+  const page=await browser.newPage({ignoreHTTPSErrors:true})
+  page.setDefaultTimeout(12000)
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const dialog=page.getByRole('dialog')
+  await page.goto(x.origin+'/#/auth')
+  await page.getByPlaceholder('请输入手机号').fill(x.a.number)
+  await page.getByPlaceholder('请输入密码').fill(x.a.pass)
+  await button('登录').click()
+  await button('来料检验台账').click()
+  await page.getByRole('row').filter({hasText:'READ-01'}).getByRole('button',{name:'继续检验'}).click()
+  const remark=page.getByLabel('跳动 备注')
+  await remark.fill('重试保留')
+  await button('客户投诉（2）').click()
+  const full=button('查看图片（2）'),retry=button('重试图片')
+  const open=async()=>{
+    await button('CC-01').click()
+    await expect(full).toBeEnabled()
+    await expect(button('放大 CC-01 投诉图片').locator('img')).toBeVisible()
+  }
+  // Hold just one response. Other requests go to the real isolated service.
+  async function delay(kind,work){
+    const release=Promise.withResolvers()
+    const url='**/auth/'+kind
+    await page.route(url,async route=>{
+      const original=await route.fetch()
+      await release.promise
+      await route.fulfill({response:original})
+    },{times:1})
+    try{
+      const [request]=await Promise.all([page.waitForRequest(url),full.click()])
+      const done=page.waitForResponse(r=>r.request()===request)
+      done.catch(()=>{})
+      await work()
+      release.resolve()
+      await (await done).finished()
+    }finally{release.resolve()}
+  }
+  async function failed(work){
+    await open()
+    await page.route('**/auth/partPhotos',route=>route.abort(),{times:1})
+    await delay('partLookup',async()=>{
+      await expect(dialog).toContainText('图片读取失败')
+      await expect(retry).toBeEnabled()
+      await expect(dialog.locator('img')).toHaveCount(0)
+      await expect(dialog).not.toContainText('试装时轴肩卡滞')
+      await work()
+    })
+  }
+  await failed(async()=>{
+    await retry.click()
+    await expect(dialog).toContainText('1 / 2')
+  })
+  await button('下一张').click()
+  await expect(dialog).toContainText('2 / 2')
+  await open()
+  await delay('partPhotos',async()=>{
+    await button('CC-02').click()
+    await expect(dialog).toContainText('增加包装隔离')
+  })
+  await expect(dialog.locator('.gallery')).toHaveCount(0)
+  await expect(dialog).not.toContainText('图片读取失败')
+  await failed(async()=>{
+    await narrowToSummary(x)
+    await retry.click()
+    await expect(dialog).toContainText('无客诉及关联资料查阅权限')
+  })
+  await expect(dialog.locator('img')).toHaveCount(0)
+  await expect(dialog).not.toContainText('CC-01')
+  await button('返回当前检验').click()
+  await expect(remark).toHaveValue('重试保留')
+})
