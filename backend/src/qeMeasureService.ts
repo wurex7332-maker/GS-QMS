@@ -1,3 +1,5 @@
+import {decisionOf} from './qeDecisionRules.ts'
+import {decisions,businessDay,personalProgress} from './qeDecisionView.ts'
 import {hash} from 'node:crypto'
 import type {Client} from 'pg'
 import {grants} from './access.ts'
@@ -5,16 +7,17 @@ import type {Session} from './authContract.ts'
 import {deny} from './authRoutes.ts'
 import {lockRequest} from './operations.ts'
 import type {Project} from './qeContract.ts'
-import {measureApi,type MeasureAction,type MeasureChange,type MeasureWrite,type MeasureState,type Owner} from './qeIssueContract.ts'
+import {measureApi,type MeasureAction,type MeasureChange,type MeasureWrite,type MeasureState,type MeasureEvent,type Owner} from './qeIssueContract.ts'
 import {measureContext,ownerOptions,personalState,personalTasks,resolveOwner} from './qeMeasureAccess.ts'
 import {prepareImages,readMeasureFile} from './qeMeasureImages.ts'
 import {applyMeasure,emptyState,owns,peScope,summary} from './qeMeasureRules.ts'
 import {projectPolicy} from './qePolicy.ts'
 import {readProjects} from './qeStore.ts'
 
-export async function historyOf(db:Client,p:Project){
+export async function historyOf(db:Client,p:Project,issue?:string,ordinal?:number):Promise<MeasureEvent[]>{
   const {rows}=await db.query(`select issue,ordinal,version,recorded_at,phase,author,label,target,delay,reason,body
-    from qe_measure_event where project=$1 and version is not null order by issue,version`,[p.id])
+    from qe_measure_event where project=$1 and version is not null
+      and ($2::uuid is null or issue=$2) and ($3::int is null or ordinal=$3) order by issue,version`,[p.id,issue,ordinal])
   return rows.map(({recorded_at,phase,body,...event})=>({...event,after:body,timing:summary(body),
     phase:p.phases.find(s=>s.id===phase)!.name,at:recorded_at.toISOString()}))
 }
@@ -39,7 +42,7 @@ function accessFor(c:Command){
   return op.action==='save'&&op.target?'edit':'add'
 }
 async function frame(db:Client,actor:Session,p:Project,issue:string,ordinal:number,channel:'qe'|'pe'){
-  const head=(await db.query('select version,occurrence from qe_issue where project=$1 and id=$2 for update',[p.id,issue])).rows[0]
+  const head=(await db.query('select version,occurrence,closed_at from qe_issue where project=$1 and id=$2 for update',[p.id,issue])).rows[0]
   if(!head||ordinal>head.occurrence)deny(403)
   const {rows}=await db.query(`select body from qe_measure_event where issue=$1 and ordinal=$2 and version is not null
     order by version desc limit 1`,[issue,ordinal])
@@ -55,7 +58,7 @@ async function frame(db:Client,actor:Session,p:Project,issue:string,ordinal:numb
   const policy=await projectPolicy(db,actor.person,actor.account)
   async function authorized(op:Permission,target?:string|null,role?:string){
     const source=(await grants(db,actor)).find(g=>(!role||g.id===role)&&(pe?
-      binding&&ordinal===head.occurrence&&peScope(g,keys,op)&&owns(state,binding.ref,target):
+      !head.closed_at&&binding&&ordinal===head.occurrence&&peScope(g,keys,op)&&owns(state,binding.ref,target):
       policy.issues(g,p,op)))
     if(!source)deny(403)
     return source
@@ -102,7 +105,7 @@ async function record(db:Client,p:Project,actor:Session,cmd:Command,f:Frame,requ
   if('cancel' in cmd&&!cmd.cancel)return {state:'unknown'}
   let version:number|null=null,update
   if('change' in cmd){
-    if(ordinal!==f.head.occurrence||cmd.expected!==f.head.version||cmd.projectVersion!==p.version)deny(409)
+    if(f.head.closed_at||ordinal!==f.head.occurrence||cmd.expected!==f.head.version||cmd.projectVersion!==p.version)deny(409)
     update=await prepare(db,root,paths,request,cmd,f,actor)
     version=cmd.expected+1
     if(!(await db.query('update qe_issue set version=$2 where id=$1 and version=$3',[issue,version,cmd.expected])).rowCount)deny(409)
@@ -114,6 +117,10 @@ async function record(db:Client,p:Project,actor:Session,cmd:Command,f:Frame,requ
   [...who,digest,request,actor.name,grant.id,grant.version,role,op,p.id,p.version,p.phases[p.current].id,
     issue,ordinal,version,'change' in cmd?cmd.change.action:'void',update?.target,update?.label??'',update?.reason??'',
     update?.delay??'',update?.state,receipt])
+  if(update&&(await db.query('select 1 from qe_decision_reservation where issue=$1',[issue])).rowCount){
+    const current=decisionOf(await historyOf(db,p,issue,ordinal),await decisions(db,p,issue,ordinal),p,await businessDay(db))
+    if(!current.schedule)await db.query('delete from qe_decision_reservation where issue=$1',[issue])
+  }
   await f.authorized(op,row,grant.id)
   return receipt
 }
@@ -140,7 +147,13 @@ export async function handleMeasure(db:Client,actor:Session,kind:MeasureAction,i
   if(!('id' in cmd)){
     const roles=await grants(db,actor)
     if(!roles.some(g=>g.profile==='pe'&&g.features.some(o=>o.area==='improvement'&&o.ops.includes('view'))))deny(403)
-    return {items:await personalTasks(db,await measureContext(db,actor),roles,await readProjects(db))}
+    const projects=await readProjects(db)
+    const ctx=await measureContext(db,actor)
+    const tasks=await personalTasks(db,ctx,roles,projects)
+    if(kind==='measureTasks')return {items:tasks}
+    const items=await personalProgress(db,tasks,projects)
+    if(roles.some(g=>g.until&&Date.parse(g.until)<=Date.now()))deny(403)
+    return {items}
   }
   const p=(await readProjects(db,cmd.id))[0]
   if(!p)deny(403)

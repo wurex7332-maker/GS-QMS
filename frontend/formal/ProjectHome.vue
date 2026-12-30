@@ -12,14 +12,22 @@ import '../src/qe/desk.css'
 // Preserve QeDesk sections. A visible record is not evidence of a stage,
 // urgency, completion, assignment or verification result.
 const props=defineProps({data:Object,lists:Object,selected:String,emptyReason:Function,actor:Object,scroll:Object,full:Boolean})
-const emit=defineEmits(['open','inspect','project','issues'])
+const emit=defineEmits(['open','inspect','project','issues','queue'])
 const ledgers=computed(()=>props.data.issues??[])
 const issueInfo=row=>ledgers.value.find(r=>r.id===row.project.id)
 const metric=name=>name==='未结案'?'open':name==='A 级未结'?'high':null
 const total=name=>ledgers.value.reduce((sum,r)=>sum+r[metric(name)],0)
+const queue=computed(()=>props.data.queue)
+const countFor=name=>name==='暂时控制'?queue.value.temporary.length:queue.value.items.filter(r=>r.group===name).length
 const focus=ref(props.scroll.issueFocus??''),work=ref()
 watch(focus,value=>{props.scroll.issueFocus=value})
 function openStat(name,area){
+  if(area==='verify')return emit('queue',name)
+  if(name==='暂时控制'){
+    focus.value=focus.value===name?'':name
+    nextTick(()=>work.value?.scrollIntoView({block:'nearest'}))
+    return
+  }
   if(!metric(name))return emit('open',area)
   focus.value=focus.value===name?'':name
   nextTick(()=>work.value?.scrollIntoView({block:'nearest'}))
@@ -93,17 +101,17 @@ const tasks=computed(()=>new Set(props.data.tasks.map(row=>row.id)))
 const follow=computed(()=>[
   ...ledgers.value.flatMap(p=>p.recent.map(i=>({...i,project:p.id,defect:p.name+' · '+p.spec+' / '+i.number+'　'+i.description,result:i.grade+' 级 · 未结案'}))),
   ...(props.lists.issues??[])
-].filter(r=>!focus.value||(focus.value==='未结案'?r.project:r.grade==='A'))
+].filter(r=>!focus.value||(focus.value==='未结案'?r.project:focus.value==='暂时控制'?queue.value?.temporary.includes(r.id):r.grade==='A'))
   .sort((a,b)=>Number(tasks.value.has(b.id))-Number(tasks.value.has(a.id))||Number(b.grade==='A')-Number(a.grade==='A')))
 </script>
 <template>
 <div class="qdesk">
   <main>
     <div class="qstats" v-if="!full&&stats.length">
-      <button v-for="[name,area,ic,color] in stats" :key="name" :style="{'--accent':color}" :disabled="area!=='projects'&&!(metric(name)&&ledgers.length)"
+      <button v-for="[name,area,ic,color] in stats" :key="name" :style="{'--accent':color}" :disabled="area!=='projects'&&(metric(name)?!ledgers.length:!queue)"
         :aria-label="name" @click="openStat(name,area)">
         <ElIcon><component :is="ic"/></ElIcon>
-        <span>{{name}}<b v-if="area==='projects'">{{projectCount}}</b><b v-else-if="metric(name)&&ledgers.length">{{total(name)}}</b><small v-else>暂未接入</small></span>
+        <span>{{name}}<b v-if="area==='projects'">{{projectCount}}</b><b v-else-if="metric(name)&&ledgers.length">{{total(name)}}</b><b v-else-if="queue&&!metric(name)">{{countFor(name)}}</b><small v-else>暂未接入</small></span>
         <ElIcon><ArrowRight/></ElIcon>
       </button>
     </div>
@@ -189,7 +197,10 @@ const follow=computed(()=>[
         <div class="qflex qstrip"><h2>验证安排</h2>
           <ElButton type="primary" link class="qright" @click="$emit('open','verify')">验证清单</ElButton>
         </div>
-        <small class="lane-empty" v-if="!lists.verify?.length">{{emptyReason('verify')}}</small>
+        <button v-for="row in queue?.items??[]" :key="row.issue" class="qcheck" @click="$emit('queue',row.group,row.issue)">
+          <b>{{row.group}}</b><span>{{row.project}} · {{row.number}}　{{row.description}}</span><ElIcon><ArrowRight/></ElIcon>
+        </button>
+        <small class="lane-empty" v-if="!queue?.items.length&&!lists.verify?.length">{{emptyReason('verify')}}</small>
         <button v-for="row in lists.verify" :key="row.id" class="qcheck" @click="$emit('inspect',row)">
           <b>{{tasks.has(row.id)?'本人待办':'授权查阅'}}</b><span>{{row.progress||row.defect||'查看明细'}}</span>
           <ElIcon><ArrowRight/></ElIcon>

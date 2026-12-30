@@ -11,7 +11,7 @@ export async function readProjects(db:Client,id?:string){
 
 export async function revise(db:Client,id:string,draft:Draft,prior?:Project){
   const old=prior?.phases??[]
-  const refs=await db.query('select phase from qe_phase_reservation where project=$1',[id])
+  const refs=await db.query('select phase from qe_phase_reservation where project=$1 union select phase from qe_decision_reservation where project=$1',[id])
   if(!checkSchedule(old,prior?.current??0,draft.phases,refs.rows.map(r=>r.phase)))deny(409)
   const phases=draft.phases.map(s=>({...s,id:s.id??randomUUID(),end:old.find(p=>p.id===s.id)?.end??null}))
   const models=draft.models.map(m=>{

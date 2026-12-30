@@ -14,7 +14,7 @@ export function columns(book){
   }
   return result.concat([...keys.values()])
 }
-export function rowsOf(events,measures){
+export function rowsOf(events,measures,decisions){
   const rows=[],last=new Map()
   for(const e of events){
     const prior=last.get(e.issue)
@@ -29,7 +29,7 @@ export function rowsOf(events,measures){
     rows.push(row)
     last.set(e.issue,row)
   }
-  return annotate(rows,measures)
+  return annotate(rows,measures,decisions)
 }
 export const timestamp=value=>new Date(value).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',hour12:false}).slice(0,16)
 export function display(r,k){

@@ -84,8 +84,8 @@ export async function handleQe(db:Client,actor:Session,kind:QeAction,input:unkno
   if(prior&&'id' in cmd&&(cmd.version!==prior.version||cmd.membersVersion!==prior.membersVersion||
     cmd.stageVersion!==prior.stageVersion))deny(409)
   if(prior&&(kind==='qeAdvance'||kind==='qeAdvanceOpen')){
-    // All registered issues are open until closure and voiding land.
-    const count=(await db.query('select count(*)::int as n from qe_issue where project=$1',[prior.id])).rows[0].n
+    // Only open issues require confirmation on a phase transition.
+    const count=(await db.query('select count(*)::int as n from qe_issue where project=$1 and closed_at is null',[prior.id])).rows[0].n
     if(count!==('confirmedOpen' in cmd?cmd.confirmedOpen:0))deny(409)
   }
   const action=kind==='qeAdvanceOpen'?'qeAdvance':kind

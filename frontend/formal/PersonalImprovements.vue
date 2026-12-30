@@ -10,7 +10,8 @@ import Buttons from './MeasureButtons.vue'
 const props=defineProps(['actor','call'])
 const items=ref([]),term=ref(''),filter=ref(''),project=ref(''),error=ref(''),offline=ref(false),loading=ref(false)
 const m=useMeasures(props,'pe',refresh,refresh)
-const stages=[['',Tickets],['待分析',EditPen],['改善中',Timer],['待验证',Clock]]
+const stages=computed(()=>[['',Tickets],['待分析',EditPen],['改善中',Timer],['待验证',Clock],
+  ...['暂时控制','待结案'].filter(s=>items.value.some(r=>r.timing.status===s)).map(s=>[s,Clock])])
 const title=k=>k==='待验证'?'待 QE 验证':k||'未结问题'
 const projects=computed(()=>new Map(items.value.map(r=>[r.id,r.project])))
 const shown=computed(()=>items.value.filter(r=>(!filter.value||r.timing.status===filter.value)&&(!project.value||project.value===r.id)&&
@@ -25,7 +26,7 @@ async function refresh(){
   const n=++generation
   loading.value=true
   try{
-    const result=await props.call('measureTasks',{})
+    const result=await props.call('measureTasksV2',{})
     if(n!==generation||m.busy||m.processing)return
     const list=result.items.map(r=>({...r,serial:r.number+(r.ordinal?'.'+r.ordinal:''),latest:r.state.items.at(-1)}))
     items.value=list;offline.value=false;error.value=''
@@ -133,7 +134,7 @@ defineExpose({canLeave,check,suspend,editing:computed(()=>m.editing)})
           </div>
           <div v-for="c in m.row.state.reasons" :key="c.id">已填原因　{{c.cause}}<Pics :editor="m" :row="m.row" :source="c" label="原因图"/></div>
           <article v-for="a in m.row.state.items" :key="a.id">
-            <div class="line"><b>措施 {{sequence(a)}} · {{a.kind}}</b><ElTag size="small" :type="measureTone(statusOf(a))">{{title(statusOf(a))}}</ElTag>
+            <div class="line"><b>措施 {{sequence(a)}} · {{a.kind}}</b><ElTag size="small" :type="measureTone(statusOf(a))">{{title(m.row.progress[a.id]||statusOf(a))}}</ElTag>
               <ElButton v-if="m.row.edit&&!m.draft&&!m.waiting" size="small" @click="m.edit('save',a)">编辑措施</ElButton></div>
             <p v-for="[k,label] in [['cause','原因'],['plan','对策'],['note','完成备注']]" :key="k">
               {{label}}　{{a[k]||'—'}}<Pics :editor="m" :row="m.row" :form="a" :field="k" :label="label"/></p>

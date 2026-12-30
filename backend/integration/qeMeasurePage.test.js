@@ -176,7 +176,7 @@ test('QE-03 PE workbench, add own measure, reschedule, live reassignment and cro
   await click(b,'编辑措施')
   await b.getByLabel('完成备注').fill('兼岗工程填写')
   await b.route('**/qeProjects',r=>r.abort())
-  const check=b.waitForResponse(r=>r.url().endsWith('/measureTasks'))
+  const check=b.waitForResponse(r=>r.url().endsWith('/measureTasksV2'))
   await b.evaluate(()=>{window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'))})
   await check
   await expect(b.getByLabel('完成备注')).toHaveValue('兼岗工程填写')

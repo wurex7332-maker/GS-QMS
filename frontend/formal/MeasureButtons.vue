@@ -1,4 +1,5 @@
 <script setup>
+import {computed} from 'vue'
 import {ElAlert,ElButton,ElInput} from 'element-plus'
 import MeasureField from './MeasureField.vue'
 import {Check} from '@element-plus/icons-vue'
@@ -6,10 +7,15 @@ import {delayed} from './measureEditor'
 import {sequence} from './measureRows'
 const props=defineProps({editor:Object,pe:Boolean})
 const m=props.editor
+const substantive=computed(()=>{
+  const a=m.draft?.old,b=m.draft?.form
+  return a&&b&&(a.kind!==b.kind||a.cause.trim()!==b.cause.trim()||a.plan.trim()!==b.plan.trim()||a.actual!==b.actual)
+})
 const labels={assign:'保存指派',cause:'单独保存原因',save:'保存措施',adjust:'保存改派与调期',replace:'确认替代',cancel:'确认取消措施'}
 </script>
 <template>
   <div class="qm-buttons" v-if="m.draft||m.waiting||m.error">
+    <ElAlert v-if="substantive" type="warning" :closable="false" title="措施类型、内容、原因或实际完成日期有变更。保存后原验证失效，须重新验证。"/>
     <ElAlert v-if="m.error" :title="m.error" :closable="false" type="warning" role="alert"/>
     <div v-if="m.draft&&delayed(m.draft)&&m.draft.mode==='save'" class="qm-line">
       <b>延期原因 <em>*</em></b>

@@ -58,7 +58,7 @@ export async function personalTasks(db:Client,ctx:Context,roles:Source[],project
       and e.action in ('create','edit','repeat') order by version desc limit 1) entry on true
     join lateral (select body from qe_measure_event e where e.issue=i.id and e.ordinal=i.occurrence
       and e.version is not null order by version desc limit 1) measures on true
-    where i.project=any($1::uuid[]) order by i.project,i.number`,[ids])
+    where i.closed_at is null and i.project=any($1::uuid[]) order by i.project,i.number`,[ids])
   return visible().flatMap(({p,keys})=>rows.filter(r=>r.project===p.id&&owns(r.body,ref)).map(r=>{
     const state=personalState(r.body,ref)
     return {id:p.id,project:p.name+' · '+p.spec,projectVersion:p.version,issue:r.issue,ordinal:r.ordinal,number:r.number,

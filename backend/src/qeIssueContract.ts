@@ -10,7 +10,7 @@ const draft=ref.extend({version})
 const field=ref.extend({label:title,active:z.boolean()})
 const column=z.strictObject({name:text(100).min(1),width:z.int().min(60).max(1600),visible:z.boolean()})
 const layout=z.array(column).max(120)
-export const builtins=['description','grade','phase','category','models','part','code','author','time','cause','plan','owner','due','actual','note','status','responsibility'] as const
+export const builtins=['description','grade','phase','category','models','part','code','author','time','cause','plan','owner','due','actual','note','status','responsibility','verifier'] as const
 const input=z.strictObject({
   description:text(4000),grade:z.enum(['A','B','C']),category:text(100),
   models:z.array(id).max(200),part:text(200),code:text(200),
@@ -91,13 +91,61 @@ export const measureApi={
   measureOutcome:post(z.strictObject({key,cancel:z.boolean().optional()}),z.strictObject({settled:z.boolean()})),
   measureOwners:post(z.strictObject({id}),z.strictObject({items:z.array(owner.extend({label:z.string(),add:z.boolean(),edit:z.boolean()}))})),
   measureTasks:post(z.strictObject({}),z.strictObject({items:z.array(task)})),
+  measureTasksV2:post(z.strictObject({}),z.strictObject({items:z.array(task.extend({progress:z.record(id,z.string())}))})),
   measureImage:post(occurrence.extend({id,role,file:id}),z.strictObject({data:z.string().max(1398200)})),
   measureSave:post(measureWrite,done),
   measureReceipt:post(lookup.extend({cancel:z.boolean()}),z.union([done,z.strictObject({state:z.enum(['void','unknown'])})]))
 }
 export type MeasureAction=keyof typeof measureApi
 
+
+// QE-04. Keep the earlier receipt and ledger contracts byte-compatible.
+const choice=z.enum(['有效控制','暂时控制','改善无效'])
+const signName=required.max(100)
+const verify=z.strictObject({action:z.literal('verify'),target:id,result:choice,verifier:signName,
+  evidence:required,images:files,close:z.boolean(),next:id.nullable()})
+const confirm=z.strictObject({action:z.literal('close')})
+const scheduled=z.strictObject({verifier:signName,reason:required})
+export const decisionChange=z.discriminatedUnion('action',[verify,confirm,
+  scheduled.extend({action:z.literal('delay'),resume:z.iso.date()}),
+  scheduled.extend({action:z.literal('plan'),phase:id}),
+  z.strictObject({action:z.literal('resume'),reason:required}),
+  z.strictObject({action:z.literal('cancel'),reason:required})
+])
+export type DecisionChange=z.infer<typeof decisionChange>
+const basis=z.array(z.strictObject({target:id,revision:version,verification:id}))
+const decisionEvent=z.strictObject({id,version,stage:z.string(),author:z.string(),at:z.iso.datetime(),
+  action:z.enum(['verify','close','delay','plan','resume','cancel']),target:id.nullable(),revision:version.nullable(),
+  body:z.strictObject({verifier:z.string().optional(),result:choice.optional(),evidence:memo.optional(),
+    images:refs.optional(),basis:basis.optional(),reason:memo.optional(),phase:id.optional(),
+    phaseName:z.string().optional(),resume:day.optional()})})
+export type DecisionEvent=z.infer<typeof decisionEvent>
+const step=z.strictObject({target:id,status:z.string(),revision:version,check:id.nullable(),stale:z.boolean()})
+const judgment=occurrence.extend({version,status:z.string(),closed:z.boolean(),read:z.boolean(),reasonReady:z.boolean(),plannedBy:z.string(),block:z.string(),group:z.string(),
+  steps:z.array(step),events:z.array(decisionEvent),schedule:id.nullable(),canVerify:z.boolean(),canClose:z.boolean()})
+const future=z.array(z.strictObject({id,name:title}))
+const queueItem=occurrence.extend({id,number:version,version,projectVersion:version,project:z.string(),
+  description:memo,grade:z.string(),category:title,stage:title,lead:z.string(),owners:z.array(z.string()),
+  verifier:z.string(),group:z.string(),status:z.string(),remaining:z.array(z.string()),actual:day,
+  reason:memo,resume:day,planned:z.string(),plannedId:id.nullable(),future,canVerify:z.boolean(),canClose:z.boolean()})
+const decisionRef=occurrence.extend({id,key})
+const decisionWrite=decisionRef.extend({projectVersion:version,expected:version,change:decisionChange})
+export type DecisionWrite=z.infer<typeof decisionWrite>
+const decisionDone=z.strictObject({state:z.literal('done'),requestId:id,id,version,events:refs,closed:z.boolean()})
+export const decisionApi={
+  verifyQueue:post(z.strictObject({}),z.strictObject({items:z.array(queueItem),day:z.iso.date(),temporary:refs})),
+  verifySave:post(decisionWrite,decisionDone),
+  verifyReceipt:post(decisionRef.extend({cancel:z.boolean()}),z.union([decisionDone,z.strictObject({state:z.enum(['void','unknown'])})])),
+  verifyImage:post(occurrence.extend({id,file:id}),z.strictObject({data:z.string().max(1398200)})),
+  verifyOutcome:post(z.strictObject({key,cancel:z.boolean()}),z.strictObject({settled:z.boolean()}))
+}
+export type DecisionAction=keyof typeof decisionApi
+const ledgerV3=read.extend({measures:measureHistory,decisions:z.array(judgment),future,day:z.iso.date(),
+  testers:z.array(z.string())})
+
 export const issueApi={
+  ...decisionApi,
+  issueReadV3:post(ref,ledgerV3),
   ...measureApi,
   issueProjects:post(z.strictObject({}),z.strictObject({items:z.array(item)})),
   issueRead:post(ref,read),
