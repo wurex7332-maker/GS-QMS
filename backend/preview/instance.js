@@ -13,9 +13,14 @@ import {provision,reconcile} from './bootstrap.js'
 import {examples} from './examples.js'
 import {seats} from './template.js'
 
-function certificate(loc){
+function sslTool(){
   const gitSSL='C:/Program Files/Git/usr/bin/openssl.exe'
   const openssl=process.env.OPENSSL||(windows&&existsSync(gitSSL)?gitSSL:'openssl')
+  try{execFileSync(openssl,['version'],{windowsHide:true,timeout:5000,stdio:'pipe'})}
+  catch{guard(false,'请先安装 OpenSSL 或配置 OPENSSL 路径')}
+  return openssl
+}
+function certificate(loc,openssl){
   execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','90','-subj','/CN=localhost',
     '-addext','subjectAltName=IP:127.0.0.1','-keyout',join(loc.dir,'key.pem'),'-out',join(loc.dir,'cert.pem')],
     {windowsHide:true,stdio:'pipe'})
@@ -62,6 +67,7 @@ function validateLocation(loc){
   for(const k of Object.keys(expected))guard(expected[k]===loc[k])
 }
 async function fresh(loc){
+  const tool=sslTool()
   folder(dirname(loc.dir),true)
   mkdirSync(loc.dir,{mode:0o700})
   protectDir(loc.dir)
@@ -72,7 +78,7 @@ async function fresh(loc){
   let bundle
   try{bundle=await compile(loc,rev)}
   finally{if(previous===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=previous}
-  certificate(loc)
+  certificate(loc,tool)
   return {owner:loc.dir,module:loc.name,trial:loc.trial,rev,bundle,instance:randomUUID(),passwords,
     setup:'init',db:'qms_test_'+randomUUID().replaceAll('-',''),team:randomUUID(),epoch:randomUUID(),logins:{},people:{},
     'cert.pem':sha(read(join(loc.dir,'cert.pem'))),'key.pem':sha(read(join(loc.dir,'key.pem')))}

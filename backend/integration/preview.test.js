@@ -79,8 +79,10 @@ test('ENV-01 dual HTTPS previews and disposable concurrent browser isolation',{t
   const a=await ctx.newPage(),b=await ctx.newPage()
   await pair(a,i);await pair(b,q)
   await login(a,i,'iqc',true);await login(b,q,'qe',true)
+  console.log('ENV-01 01–03 两个 HTTPS 服务，四个独立端口，两套 11 身份，同上下文独立配对、预填和登录')
   await draft(a)
   await isolatedTask(i,q,b,a)
+  console.log('ENV-01 09–11 独立进程和浏览器副本已回收，保留原页面输入。停用、撤权、过期、补缺故障恢复及端口冲突通过')
   await login(b,q,'qe2')
   await click(b,'退出登录')
   await expect(field(a,'跳动 备注')).toHaveValue('试用复核')
@@ -108,6 +110,7 @@ test('ENV-01 dual HTTPS previews and disposable concurrent browser isolation',{t
   await click(b,'保存问题')
   await expect(b.locator('.qledger')).toContainText(title)
   await records(i,q)
+  console.log('ENV-01 05–07 IQC 草稿、经办、计时及回执，QE 首次发生、回执和有效图片摘要，双向隔离及编辑保护通过')
   const ip=i.s.port,qp=q.s.port
   await i.close()
   await verify(q.loc,q.s)
@@ -149,6 +152,7 @@ test('ENV-01 dual HTTPS previews and disposable concurrent browser isolation',{t
   await expect(button(reopened,'登录')).toBeVisible()
   await expect(button(reopened,'启用本机测试账号')).toBeVisible()
   await expect(picker(reopened)).toHaveCount(0)
+  console.log('ENV-01 04/08 重开和逐端重启后业务、凭据隔离，单端撤销，旧浏览器凭据不能跨库复用')
   await ctx.close()
 })
 

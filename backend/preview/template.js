@@ -9,6 +9,8 @@ export function validateSeats(rows){
     guard(new Set(rows.map(r=>r[field])).size===rows.length,'模板标识冲突')
   }
   for(const {key,name,phone,external,profile} of rows){
+    const expected={admin:undefined,iqc2:'iqc',qe2:'qe'}
+    guard(profile===(Object.hasOwn(expected,key)?expected[key]:key),'身份与岗位不匹配')
     guard(Object.hasOwn(labels,key)&&/^1[0-9]{10}$/.test(phone)&&/^ENV-[a-z0-9]+$/.test(external)&&
       typeof name==='string'&&name.trim()===name&&name.length>0&&name.length<=25&&
       (key==='admin'?profile===undefined:Object.hasOwn(operations,profile)),'账号模板或选择器不匹配')

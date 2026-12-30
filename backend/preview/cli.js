@@ -9,7 +9,9 @@ import {load,localVault} from './vault.js'
 import {verify,describe,openInstance} from './instance.js'
 
 const vault=localVault()
-const home=join(backend,'tmp','env-01','manual')
+const trial=process.env.GS_PREVIEW_TRIAL??''
+const locate=name=>location(name,trial)
+const home=join(backend,'tmp','env-01',trial||'manual')
 const message=e=>e instanceof PreviewError?e.message:'实例未就绪或校验失败，请保留目录核对进程、端口、证书和版本'
 async function waitFor(check,seconds){
   const end=Date.now()+seconds*1000
@@ -124,10 +126,10 @@ async function command(loc,op,id){
 async function run(){
   onlyLocal()
   const [name,op='start',token]=process.argv.slice(2)
-  if(op==='worker')return worker(location(name),token)
+  if(op==='worker')return worker(locate(name),token)
   guard(name&&!token&&(name!=='status'||op==='start'),'请选择模块或 status')
   for(const module of name==='status'?['iqc','qe']:[name]){
-    const loc=location(module),id=randomUUID()
+    const loc=locate(module),id=randomUUID()
     folder(home,true)
     const lock=join(home,module+'.lock')
     guard(!existsSync(lock),'本模块正在维护，或上次未确认完成')

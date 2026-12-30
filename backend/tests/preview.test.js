@@ -26,6 +26,7 @@ test('ENV-01 preview allowlist, workspace and port guard',()=>{
 })
 test('ENV-01 eleven stable fictional identities, no credentials, distinct per-role grants',()=>{
   validateSeats(seats)
+  assert.throws(()=>validateSeats(seats.map(s=>s.key==='qe'?{...s,profile:'manager'}:s)))
   validateSeats([...seats].reverse())
   const subset=seats.filter(s=>s.key!=='iqc')
   validateSeats(subset)
