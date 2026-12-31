@@ -38,7 +38,7 @@ const recovering=computed(()=>!!held.value&&!!project.value?.[held.value])
 const busy=ref(false),processing=ref(false),error=ref(''),waiting=ref(false),unavailable=ref(false)
 const config=ref(false),configBox=ref(),draft=ref(),note=ref({description:'',images:[]})
 const hasNote=computed(()=>!!(note.value.description||note.value.images.length))
-const measures=useMeasures(props,'qe',async()=>{await read();emit('reload')},()=>emit('recheck'))
+const measures=useMeasures(props,'qe',async(_,reopened)=>{if(reopened)state.locate={issue:reopened};await read();emit('reload')},()=>emit('recheck'))
 const typing=computed(()=>measures.editing||!!(draft.value||hasNote.value||config.value))
 const editing=computed(()=>held.value!==''||typing.value||busy.value||waiting.value||processing.value)
 const entry=computed(()=>draft.value?.entry)
@@ -283,7 +283,7 @@ async function read(target='',quiet=false){
   if(target)snapshot.value.target=target
   if(!quiet)busy.value=true
   try{
-    const result=await props.call('issueReadV3',{id})
+    const result=await props.call('issueReadV4',{id})
     if(n!==generation||!alive)return
     if(quiet&&editing.value)return
     book.value=result
@@ -332,7 +332,7 @@ async function check(){
   if(editing.value&&book.value?.decisions.some(d=>d.read)){
     const original=book.value
     try{
-      const current=await props.call('issueReadV3',{id:original.id})
+      const current=await props.call('issueReadV4',{id:original.id})
       if(!alive||cycle!==accessReview||book.value!==original||measures.busy||busy.value)return
       const opened=measures.row
       const read=current.decisions.some(d=>d.read)
@@ -340,7 +340,7 @@ async function check(){
         // Discard protected evidence, including previous filter choices.
         // Preserve the writer's revision: never silently rebase an editor.
         book.value={...original,testers:[],decisions:original.decisions.map(d=>({...d,
-          read:false,canVerify:false,canClose:false,plannedBy:'',steps:[],events:[],group:'',schedule:null,block:''}))}
+          read:false,canVerify:false,canClose:false,plannedBy:'',steps:[],events:[],group:'',schedule:null,plannedName:'',block:''}))}
         delete snapshot.value.filters.verifier
         popup.value='';choice.value={search:'',values:[]}
         if(opened){
@@ -359,7 +359,7 @@ async function check(){
           (measures.review&&(!d.canVerify||!d.canClose))){
           measures.locked=true;measures.error='记录或验证权限已变化，请核对后重新打开。'
         }
-        if(d)opened.decision={...opened.decision,canVerify:d.canVerify,canClose:d.canClose}
+        if(d&&!drill.value)opened.decision={...opened.decision,canVerify:d.canVerify,canClose:d.canClose}
       }
     }catch(e){
       if(cycle!==accessReview||book.value!==original)return
@@ -401,7 +401,7 @@ async function resumeEditor(){
   try{
     // Read a fresh, authorized snapshot but never rebase unsaved data on a
     // different project, occurrence, private draft or layout without review.
-    const fresh=await props.call('issueReadV3',{id})
+    const fresh=await props.call('issueReadV4',{id})
     const {items}=await props.call('issueProjects')
     if(!alive||book.value!==previous||!recovering.value)return
     const item=items.find(i=>i.id===id)
@@ -532,7 +532,7 @@ async function compareLatest(){
   const prior=book.value,d=draft.value,original=focus.value
   busy.value=true
   try{
-    const fresh=await props.call('issueReadV3',{id:prior.id})
+    const fresh=await props.call('issueReadV4',{id:prior.id})
     const latest=rowsOf(fresh.events,fresh.measures,fresh.decisions).find(r=>r.issue===original?.issue&&!r.old)
     if(!alive||book.value!==prior||draft.value!==d)return
     if(d?.action!=='create'&&(!latest||latest.serial!==original?.serial||
@@ -785,7 +785,7 @@ onUnmounted(()=>{
             <small v-else-if="row.old">历史 · 只读</small>
             <ElButton v-else-if="project?.edit&&!row.decision?.closed" size="small" plain type="primary" :icon="Plus" :disabled="editing"
               :aria-label="row.serial+' 再次发生'" @click="start('repeat',row)">再次发生</ElButton>
-            <ElButton v-else size="small" @click="select(row)">查看履历</ElButton>
+            <ElButton v-else size="small" @click="row.decision?.closed?openMeasures(row):select(row)">查看履历</ElButton>
           </template>
         </ElTableColumn>
       </ElTable>

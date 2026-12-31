@@ -3,7 +3,9 @@ import {ElMessage} from 'element-plus'
 import {mayDiscard} from '../src/iqcDialog'
 import {measureRequest,settleOwn} from './measurePending'
 
-export const labelOf={verify:'验证',close:'确认结案',delay:'延期验证',plan:'安排到后续阶段',resume:'提前恢复验证',cancel:'取消本次验证安排'}
+import {reviewNames,reviewMessages,reviewDraft} from './reviewActions'
+
+export const labelOf={...reviewNames,verify:'验证',close:'确认结案',delay:'延期验证',plan:'安排到后续阶段',resume:'提前恢复验证',cancel:'取消本次验证安排'}
 export const serial=r=>r.number+(r.ordinal?'.'+r.ordinal:'')
 export const titles=['当前待验证','延期验证','后续阶段验证','待确认结案','已结案待复查']
 export const resultTone=k=>({'有效控制':'success','改善无效':'danger','暂时控制':'warning','已结案':'success','待结案':'success'})[k]||'primary'
@@ -11,7 +13,7 @@ export function historyEntries(row){
   return (row.decision?.events??[]).map(e=>{
     const m=row.measureState.items.find(a=>a.id===e.target)
     const {verifier,result,reason,evidence,phaseName,resume,images,basis}=e.body
-    const description=[m?'措施 '+String(m.no).padStart(2,'0'):'',result,verifier&&'验证人 '+verifier,evidence,phaseName,resume,reason,
+    const description=[e.round?'第 '+e.round+' 轮':'',m?'措施 '+String(m.no).padStart(2,'0'):'',result,verifier&&'验证人 '+verifier,evidence,phaseName,resume,reason,
       basis&&'引用 '+basis.length+' 项有效验证依据'].filter(Boolean).join(' · ')
     return {...e,ordinal:row.ordinal,number:row.number,phase:e.stage,label:labelOf[e.action],decision:true,
       entry:{description,images:images??[]}}
@@ -19,7 +21,7 @@ export function historyEntries(row){
 }
 export function decisionContext(book,row,editable){
   return {...row,id:book.id,projectVersion:book.version,expected:row.version,
-    future:book.future,day:book.day,testers:book.testers,edit:editable&&!row.old&&!row.decision?.closed,
+    current:book.current,future:book.future,day:book.day,testers:book.testers,edit:editable&&!row.old&&!row.decision?.closed,
     progress:book.events.filter(e=>e.issue===row.issue&&e.ordinal===row.ordinal&&e.action==='progress').concat(historyEntries(row)),
     state:row.measureState}
 }
@@ -48,6 +50,12 @@ export function attachDecisions(m,props,reload,recheck,alive){
       verifier:row.decision.plannedBy||plan?.body.verifier||actor.name})
     if(!m.review.view&&row.decision.canVerify&&pending(row).read())return recover()
   }
+  function beginReview(action){
+    const r=m.row
+    if(!r?.decision?.closed||r.old||!r.decision.canVerify||!r.decision.canClose||m.blocked||m.review)return
+    edit(reviewDraft(action))
+    if(pending(r).read())return recover()
+  }
   function schedule(row,action){
     if(m.editing)return
     m.row=row
@@ -60,23 +68,25 @@ export function attachDecisions(m,props,reload,recheck,alive){
     edit({action:'close'})
     if(pending(m.row).read())return recover()
   }
-  async function finish(result){
+  async function finish(result,change){
+    const message=reviewMessages[change]
     m.reset()
     ElMessage.closeAll('success')
-    ElMessage.success({message:result.closed?'已确认结案':'已保存验证记录',duration:1500})
-    await reload(result.id)
+    ElMessage.success({message:message||(change?result.closed?'已确认结案':'已保存验证记录':'已核对原操作，记录已保存'),duration:1500})
+    await reload(result.id,change==='reopen'?result.id:null)
   }
   async function recover(){
     const r=m.row,req=pending(r)
     if(!r||m.busy||!req.read())return
     m.busy=true;m.checkPending=true
     try{
+      const reviewRequest=req.read()?.operation==='reviewSave'
       const lookup=cancel=>req.lookup(({key})=>props.call('verifyReceipt',{...scope(r),key,cancel}))
       let result=await lookup(false)
       if(result.state==='unknown')result=await lookup(true)
       if(!live(r))return
       m.checkPending=false
-      if(result.state==='done')return finish(result)
+      if(result.state==='done')return finish(result,reviewRequest&&!result.closed?'reopen':undefined)
       m.error='原请求未生效，请核对后重新提交。'
     }catch(e){
       if(!live(r))return
@@ -101,14 +111,14 @@ export function attachDecisions(m,props,reload,recheck,alive){
     m.busy=true;m.error=''
     try{
       const data=JSON.parse(JSON.stringify({...scope(r),projectVersion:r.projectVersion,expected:r.expected,change}))
-      const result=await req.send('verifySave',actor.epoch,data,async({operation,...cmd})=>{
+      const result=await req.send(m.review.reviewing?'reviewSave':'verifySave',actor.epoch,data,async({operation,...cmd})=>{
         try{return await props.call(operation,cmd)}
         catch(e){
           if([400,401,403,409,422].includes(e.status))req.rejected(cmd)
           throw e
         }
       })
-      if(live(r))return finish(result)
+      if(live(r))return finish(result,change.action)
     }catch(e){
       if(!live(r))return
       m.busy=false
@@ -130,5 +140,5 @@ export function attachDecisions(m,props,reload,recheck,alive){
     if(!first)return
     nextTick(()=>document.querySelector('[data-step="'+first.target+'"]')?.scrollIntoView({block:'nearest'}))
   }
-  Object.assign(m,{start,beginClose:confirm,schedule,submitDecision:submit,cancelDecision:cancel,recover,verifyImage,locate})
+  Object.assign(m,{start,beginReview,beginClose:confirm,schedule,submitDecision:submit,cancelDecision:cancel,recover,verifyImage,locate})
 }

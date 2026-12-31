@@ -2,6 +2,7 @@
 import {computed} from 'vue'
 import {ElTag,ElButton,ElTable,ElTableColumn,ElDropdown,ElDropdownMenu,ElDropdownItem,ElInput,ElSelect,ElOption,ElAlert} from 'element-plus'
 import {Plus,EditPen} from '@element-plus/icons-vue'
+import ReviewActions from './ReviewActions.vue'
 import DecisionPanel from './DecisionPanel.vue'
 import {ElDialog} from '../src/iqcDialog'
 import {live,sequence,measureTone,statusOf,photoKeys} from './measureRows'
@@ -172,6 +173,7 @@ function cell(a){if(controls.value&&!a.disposition&&!d.value)m.edit('save',a)}
       <Buttons v-if="only" :editor="m"><small>当前账号　{{actor.name}}</small></Buttons>
       <div v-else class="flex"><ElButton :disabled="m.busy||!!m.processing" @click="m.close">{{returnLabel||'返回台账'}}</ElButton>
         <small class="right">当前账号　{{actor.name}}</small>
+        <ReviewActions v-if="r.decision?.closed&&r.decision.read&&!r.old" :editor="m"/>
         <template v-if="canCheck&&!m.review&&!d">
           <ElButton v-if="r.decision.block&&r.decision.steps.some(s=>s.status!=='有效控制')" type="warning" plain
             @click="m.locate">定位待处理措施</ElButton>

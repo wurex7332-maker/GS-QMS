@@ -23,7 +23,7 @@ export async function businessDay(db:Client):Promise<string>{
   return (await db.query("select to_char(clock_timestamp() at time zone 'Asia/Shanghai','YYYY-MM-DD') as day")).rows[0].day
 }
 export async function decisions(db:Client,p:Project,issue?:string,ordinal?:number){
-  const {rows}=await db.query(`select e.issue,e.ordinal,e.id,e.version,e.phase,e.author,e.recorded_at,e.action,e.target,e.revision,e.body,e.actor,
+  const {rows}=await db.query(`select e.issue,e.ordinal,e.round_no as round,e.id,e.version,e.phase,e.author,e.recorded_at,e.action,e.target,e.revision,e.body,e.actor,
     case when r.actor=e.actor and r.account=e.account and r.role_id=e.role_id and r.role_version=e.role_version
       and r.receipt->>'state'='done' and r.receipt->>'requestId'=e.request_id::text and r.receipt->>'id'=e.issue::text
       and (r.receipt->'events') ? e.id::text then e.account end account
@@ -44,7 +44,7 @@ function groupBy<T extends {issue:string,ordinal:number}>(rows:T[]){
 }
 type Slot={issue:string,ordinal:number,version:number}
 const phases=(p:Project)=>p.phases.slice(p.current+1).map(({id,name})=>({id,name}))
-export async function projectDecisions(db:Client,actor:Session,p:Project,history:MeasureEvent[],entries:Slot[]){
+export async function projectDecisions(db:Client,actor:Session,p:Project,history:MeasureEvent[],entries:Slot[],withReviews=false){
   const rights=await decisionRights(db,actor)
   const today=await businessDay(db)
   const byMeasure=groupBy(history),byCheck=groupBy(await decisions(db,p))
@@ -56,8 +56,12 @@ export async function projectDecisions(db:Client,actor:Session,p:Project,history
     const measures=byMeasure(issue,ordinal)
     const {closed,steps,block,status,group,schedule,reasonReady,plannedBy}=decisionOf(measures,actions,p,today)
     const version=Math.max(v,measures.at(-1)?.version??0,actions.at(-1)?.version??0)
-    const events=actions.map(({actor:_,account:__,issue:___,ordinal:____,...e})=>e)
-    const common={issue,ordinal,version,closed,read,reasonReady,canVerify,canClose,status}
+    const all=actions.map(({actor:_,account:__,issue:___,ordinal:____,...e})=>e)
+    const events=withReviews?all:all.filter(e=>!e.action.startsWith('review')&&e.action!=='reopen')
+      .map(({round:_,...e})=>e)
+    const phase=read&&schedule?actions.find(e=>e.id===schedule)?.body.phase:null
+    const plannedName=phase?p.phases.find(s=>s.id===phase)?.name??'':''
+    const common={issue,ordinal,version,closed,read,reasonReady,canVerify,canClose,status,...withReviews?{plannedName}:{}}
     return read?{...common,block,steps,group,schedule,events,plannedBy:plannedBy??''}:
       {...common,block:'',steps:[],group:'',schedule:null,events:[],plannedBy:''}
   })

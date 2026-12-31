@@ -103,7 +103,9 @@ export async function handleIssue(db:Client,actor:Session,kind:IssueAction,input
     const add=allowed(p,'add')
     const result=await readLedger(db,actor,p,fields,fieldsVersion,add)
     const measures=kind==='issueRead'?[]:await historyOf(db,p)
-    const response=kind==='issueReadV3'?{...result,measures,...await projectDecisions(db,actor,p,measures,result.events)}:
+    const now=p.phases[p.current],v4=kind==='issueReadV4'
+    const response=v4||kind==='issueReadV3'?{...result,measures,...v4?{current:{id:now.id,name:now.name}}:{},
+      ...await projectDecisions(db,actor,p,measures,result.events,v4)}:
       kind==='issueReadV2'?{...result,measures}:result
     if(!allowed(p,'view')||add&&!allowed(p,'add'))deny(403)
     return response
