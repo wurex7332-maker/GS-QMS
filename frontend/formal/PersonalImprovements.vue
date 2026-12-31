@@ -1,8 +1,9 @@
 <script setup>
-import {computed,ref,onMounted,onBeforeUnmount} from 'vue'
+import {computed,nextTick,ref,watch,onMounted,onBeforeUnmount} from 'vue'
 import {ElTable,ElTableColumn,ElSelect,ElOption,ElButton,ElInput,ElTag,ElIcon,ElAlert} from 'element-plus'
 import {Tickets,EditPen,Timer,Clock,ArrowRight,Close,Search} from '@element-plus/icons-vue'
-import {sequence,statusOf,measureTone} from './measureRows'
+import {sequence} from './measureRows'
+import {personalRows,personalSpan,personalStatus} from './peRows'
 import {useMeasures} from './measureEditor'
 import Pics from './MeasurePictures.vue'
 import Field from './MeasureField.vue'
@@ -11,11 +12,28 @@ const props=defineProps(['actor','call'])
 const items=ref([]),term=ref(''),filter=ref(''),project=ref(''),error=ref(''),offline=ref(false),loading=ref(false)
 const m=useMeasures(props,'pe',refresh,refresh)
 const stages=computed(()=>[['',Tickets],['待分析',EditPen],['改善中',Timer],['待验证',Clock],
-  ...['暂时控制','待结案'].filter(s=>items.value.some(r=>r.timing.status===s)).map(s=>[s,Clock])])
+  ...['暂时控制','待结案'].filter(s=>filter.value===s||items.value.some(r=>r.timing.status===s)).map(s=>[s,Clock])])
 const title=k=>k==='待验证'?'待 QE 验证':k||'未结问题'
 const projects=computed(()=>new Map(items.value.map(r=>[r.id,r.project])))
-const shown=computed(()=>items.value.filter(r=>(!filter.value||r.timing.status===filter.value)&&(!project.value||project.value===r.id)&&
-  [r.serial,r.project,r.description,...r.state.items.map(a=>a.plan)].join(' ').toLowerCase().includes(term.value.trim().toLowerCase())))
+const shown=computed(()=>personalRows(items.value.filter(r=>
+  (!filter.value||r.timing.status===filter.value)&&(!project.value||project.value===r.id)),term.value))
+const pane=ref(),selected=ref(null)
+const selectedId=computed(()=>m.draft?.old?.id??selected.value)
+const viewing=r=>m.row?.issue===r.task.issue&&m.row.ordinal===r.task.ordinal&&selectedId.value===(r.item?.id??null)
+watch([term,project],()=>{
+  if(m.row&&!m.editing&&!shown.value.rows.some(viewing))m.reset()
+})
+const tone=status=>status==='改善中'?'warning':status==='待验证'?'success':'info'
+async function reveal(selector){
+  await nextTick()
+  const el=pane.value?.querySelector(selector)
+  if(el)el.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+function edit(item){
+  selected.value=item?.id??null
+  m.edit('save',item)
+  void reveal('.form')
+}
 let generation=0,timer
 const canLeave=()=>m.allowed()
 function guard(e){if(m.busy||m.dirty||m.processing)e.preventDefault()}
@@ -28,15 +46,17 @@ async function refresh(){
   try{
     const result=await props.call('measureTasksV2',{})
     if(n!==generation||m.busy||m.processing)return
-    const list=result.items.map(r=>({...r,serial:r.number+(r.ordinal?'.'+r.ordinal:''),latest:r.state.items.at(-1)}))
+    const list=result.items.map(r=>({...r,serial:r.number+(r.ordinal?'.'+r.ordinal:'')}))
     items.value=list;offline.value=false;error.value=''
     if(!projects.value.has(project.value))project.value=''
     if(m.row){
       const fresh=list.find(r=>r.issue===m.row.issue&&r.ordinal===m.row.ordinal)
       if(!fresh){
         m.reset();error.value='该问题已不在本人当前责任范围，原记录已隐藏。'
-      }else if(!m.draft&&!m.waiting)m.row=fresh
-      else if(m.draft?.old&&!fresh.state.items.some(x=>x.id===m.draft.old.id)){
+      }else if(!m.draft&&!m.waiting){
+        m.row=fresh
+        if(!shown.value.rows.some(viewing))m.reset()
+      }else if(m.draft?.old&&!fresh.state.items.some(x=>x.id===m.draft.old.id)){
         m.reset();error.value='本条措施已不在本人责任范围，原记录已隐藏。'
       }else if(fresh.expected!==m.row.expected||fresh.projectVersion!==m.row.projectVersion){
         m.locked=true
@@ -52,10 +72,15 @@ async function refresh(){
     else suspend()
   }finally{if(n===generation)loading.value=false}
 }
-async function select(r){
-  if(m.row?.issue===r.issue)return
-  if(!await canLeave()||!items.value.includes(r))return
-  await m.open(r,r.add&&!r.latest?'save':'')
+async function select(row){
+  if(m.busy||m.processing)return
+  if(viewing(row))return reveal(m.draft?'.form':'article.selected')
+  const {task,item}=row
+  if(!await canLeave()||!items.value.includes(task))return
+  selected.value=item?.id??null
+  await m.open(task,task.add&&!item?'save':'')
+  if(pane.value)pane.value.scrollTop=0
+  await reveal(item?'article.selected':'.form')
 }
 async function switchFilter(key){
   if(!await canLeave())return
@@ -105,25 +130,34 @@ defineExpose({canLeave,check,suspend,editing:computed(()=>m.editing)})
             <ElSelect aria-label="我的项目" placeholder="全部项目" v-model="project" clearable :disabled="m.editing" style="width:145px;margin-left:auto">
               <ElOption v-for="[id,name] in projects" :key="id" :value="id" :label="name"/>
             </ElSelect>
-            <ElInput style="width:215px" v-model="term" clearable :prefix-icon="Search" placeholder="搜索编号、问题或措施" :disabled="m.editing"/>
+            <ElInput style="width:245px" v-model="term" clearable :prefix-icon="Search" placeholder="搜索编号、问题、原因或对策" :disabled="m.editing"/>
           </div>
-          <ElTable :data="shown" height="100%" :current-row-key="m.row?.issue" row-key="issue" highlight-current-row @row-click="select"
+          <ElTable :data="shown.rows" height="100%" row-key="key" border :span-method="personalSpan" @row-click="select"
+            :row-class-name="({row})=>viewing(row)?'pe-current':''"
             :empty-text="loading?'正在核对…':'暂无符合条件的本人事项'">
-            <ElTableColumn label="编号 / 项目" width="145"><template #default="{row}"><b>{{row.serial}} · {{row.phase}}</b><small>{{row.project}}</small></template></ElTableColumn>
-            <ElTableColumn label="等级" prop="grade" width="60"/>
-            <ElTableColumn label="问题描述 / 我的措施" min-width="195"><template #default="{row}">
-              <b>{{row.description}}</b>
-              <small>{{row.latest?sequence(row.latest)+'　'+row.latest.plan:'已指派，待填写改善措施'}}</small></template></ElTableColumn>
-            <ElTableColumn label="预计完成" width="118"><template #default="{row}">{{row.timing.latest||'待填写'}}<small v-if="row.latest&&row.timing.incomplete">计划不完整</small></template></ElTableColumn>
-            <ElTableColumn label="本人进度" width="112"><template #default="{row}">
-              <ElTag :type="measureTone(row.timing.status)" size="small">{{title(row.timing.status)}}</ElTag></template></ElTableColumn>
-            <ElTableColumn label="操作" fixed="right" width="112"><template #default="{row}">
-              <ElButton size="small" :disabled="m.busy" @click.stop="select(row)">{{m.hasPending(row)?'核对回执':m.row?.issue===row.issue?'当前查看':!row.latest&&row.add?'填写措施':'查看详情'}}</ElButton>
+            <ElTableColumn label="编号 / 项目" width="133"><template #default="{row}">
+              <b>{{row.task.serial}} · {{row.task.phase}}</b><small>{{row.task.project}}</small>
+            </template></ElTableColumn>
+            <ElTableColumn label="等级" prop="task.grade" width="64" align="center"/>
+            <ElTableColumn label="问题描述" :min-width="m.row?162:201"><template #default="{row}">{{row.task.description}}</template></ElTableColumn>
+            <ElTableColumn label="措施序号" width="93" align="center"><template #default="{row}">{{row.number||'—'}}</template></ElTableColumn>
+            <ElTableColumn label="原因分析" :min-width="m.row?132:172"><template #default="{row}">{{row.cause||'—'}}</template></ElTableColumn>
+            <ElTableColumn label="改善对策" :min-width="m.row?143:188"><template #default="{row}">
+              <span v-if="row.item">{{row.item.plan}}</span><small v-else>已指派，待填写改善措施</small>
+            </template></ElTableColumn>
+            <ElTableColumn label="预计完成" width="117"><template #default="{row}">
+              {{row.item?.due||'待填写'}}<small v-if="row.item&&!row.item.due">计划不完整</small>
+            </template></ElTableColumn>
+            <ElTableColumn label="实际完成" width="117"><template #default="{row}">{{row.item?.actual||'—'}}</template></ElTableColumn>
+            <ElTableColumn label="本人进度" width="116" align="center"><template #default="{row}">
+              <ElTag :type="tone(row.status)" size="small">{{title(row.status)}}</ElTag></template></ElTableColumn>
+            <ElTableColumn label="操作" fixed="right" width="100" align="center"><template #default="{row}">
+              <ElButton size="small" :disabled="m.busy||!!m.processing" @click.stop="select(row)">{{viewing(row)?'当前查看':!row.item&&m.hasPending(row.task)?'核对回执':!row.item&&row.task.add?'填写措施':'查看详情'}}</ElButton>
             </template></ElTableColumn>
           </ElTable>
-          <small class="bar">共 {{shown.length}} 个问题 · 仅统计本人负责的事项</small>
+          <small class="bar">共 {{shown.issues}} 个问题 · {{shown.measures}} 条措施 · 仅统计本人负责的事项</small>
         </div>
-        <div v-if="m.row" class="pane side">
+        <div v-if="m.row" ref="pane" class="pane side">
           <div class="line"><h2>改善跟进</h2><ElTag size="small">问题 {{m.row.serial}}</ElTag>
             <ElButton style="margin-left:auto" text :icon="Close" aria-label="关闭改善跟进" @click="m.close"/></div>
           <div class="summary">
@@ -133,9 +167,9 @@ defineExpose({canLeave,check,suspend,editing:computed(()=>m.editing)})
             <Pics :editor="m" :row="m.row" :source="m.row" label="问题图片"/>
           </div>
           <div v-for="c in m.row.state.reasons" :key="c.id">已填原因　{{c.cause}}<Pics :editor="m" :row="m.row" :source="c" label="原因图"/></div>
-          <article v-for="a in m.row.state.items" :key="a.id">
-            <div class="line"><b>措施 {{sequence(a)}} · {{a.kind}}</b><ElTag size="small" :type="measureTone(statusOf(a))">{{title(m.row.progress[a.id]||statusOf(a))}}</ElTag>
-              <ElButton v-if="m.row.edit&&!m.draft&&!m.waiting" size="small" @click="m.edit('save',a)">编辑措施</ElButton></div>
+          <article v-for="a in m.row.state.items" :key="a.id" :class="{selected:a.id===selectedId}">
+            <div class="line"><b>措施 {{sequence(a)}} · {{a.kind}}</b><ElTag size="small" :type="tone(personalStatus(m.row,a))">{{title(personalStatus(m.row,a))}}</ElTag>
+              <ElButton v-if="m.row.edit&&!m.draft&&!m.waiting" size="small" @click="edit(a)">编辑措施</ElButton></div>
             <p v-for="[k,label] in [['cause','原因'],['plan','对策'],['note','完成备注']]" :key="k">
               {{label}}　{{a[k]||'—'}}<Pics :editor="m" :row="m.row" :form="a" :field="k" :label="label"/></p>
             <small>预计 {{a.due||'待补计划'}}　实际 {{a.actual||'待完成'}}</small>
@@ -153,7 +187,7 @@ defineExpose({canLeave,check,suspend,editing:computed(()=>m.editing)})
             <small>单独保存原因不生成措施。框内 ＋、拖入或粘贴可配图。</small>
           </div>
           <Buttons :editor="m" pe><small>实际填写人　{{actor.name}}</small></Buttons>
-          <ElButton v-if="m.row.add&&!m.draft&&!m.waiting" type="primary" @click="m.edit('save')">补充措施</ElButton>
+          <ElButton v-if="m.row.add&&!m.draft&&!m.waiting" type="primary" @click="edit()">补充措施</ElButton>
         </div>
       </div>
     </template>
@@ -172,5 +206,12 @@ defineExpose({canLeave,check,suspend,editing:computed(()=>m.editing)})
 .side>*{flex-shrink:0}.summary{background:#f4f8fc;padding:12px;border:1px solid #e6edf5;border-radius:6px}
 .form{display:grid;gap:8px}.dates{grid-template-columns:1fr 1fr}.dates b{display:block;margin-bottom:6px}
 small{display:block;color:#56718a;font-size:13px;line-height:1.6}h2{margin:0;font-size:17px}article{padding:9px 0;border-bottom:1px solid #dce7f3}p{margin:6px 0}em{color:#d94747}
+.pane :deep(.el-table){min-height:0;color:#173858;--el-table-border-color:#dce6f0;--el-table-header-bg-color:#f2f6fb;--el-table-header-text-color:#324e6b}
+.pane :deep(.el-table td .cell){line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.pane :deep(.el-table td){padding:13px 0;cursor:pointer}
+.pane :deep(.el-table .pe-current>td){background:#e6f2ff}
+.side article{padding:12px;border:1px solid #dce7f3;border-radius:6px;scroll-margin:8px}
+.side article.selected{border-color:#77b6f8;background:#f3f9ff;box-shadow:inset 3px 0 #348ff2}
+.side article p{white-space:pre-wrap}
 @media(max-width:950px){.split.active{grid-template-columns:minmax(0,1fr);grid-template-rows:300px minmax(400px,auto);height:auto}.stats{grid-template-columns:1fr 1fr}}
 </style>
