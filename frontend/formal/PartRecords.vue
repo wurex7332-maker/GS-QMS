@@ -13,7 +13,8 @@ const props=defineProps({panel:String,data:Object,paper:Object,startId:String,ca
 const emit=defineEmits(['revoked'])
 const labels={part:'零件履历',process:'后制程异常',advice:'检验注意事项',concession:'历史特采',complaint:'客户投诉'}
 const history=props.panel==='history'
-const f=reactive({query:'',inspector:'',supplier:'',onlyWaiver:false,mine:false,state:''})
+const filters=()=>({query:'',inspector:'',supplier:'',onlyWaiver:false,mine:false,state:'',result:''})
+const f=reactive(filters())
 const page=ref(1),selected=ref(''),report=shallowRef(),reportError=ref(''),loading=ref(false)
 const host=ref(),table=ref(),photos=shallowRef([]),photoError=ref('')
 const imageRequest=ref(0),recovering=ref(false)
@@ -77,7 +78,7 @@ watch(f,()=>{page.value=1})
 if(history)watch([f,page],validateView,{deep:true})
 watch(visible,list=>select(list[0]),{immediate:true})
 function reset(){
-  Object.assign(f,{query:'',inspector:'',supplier:'',onlyWaiver:false,mine:false,state:''})
+  Object.assign(f,filters())
 }
 const body=()=>host.value?.closest('.el-dialog__body')
 async function view(row,retry=false){
@@ -192,6 +193,9 @@ onBeforeUnmount(()=>{request++})
       </ElSelect>
       <ElSelect v-else v-model="f.state" placeholder="全部状态" clearable>
         <ElOption v-for="s in states" :key="s" :value="s"/>
+      </ElSelect>
+      <ElSelect v-if="history" v-model="f.result" clearable :persistent="false" placeholder="全部处置" aria-label="有效处置筛选">
+        <ElOption v-for="result in ['接受入库','特采','挑选','加工','退货']" :key="result" :value="result"/>
       </ElSelect>
       <ElCheckbox v-if="data.hasSupplier ?? !!paper.supplierId" v-model="f.mine">仅本供应商</ElCheckbox>
       <small v-else>供应商未关联档案，可按名称筛选</small>

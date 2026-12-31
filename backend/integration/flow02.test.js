@@ -1,10 +1,11 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {installReadings} from './partSamples.js'
 import {setupSign} from './flow02Fixture.js'
 
 test('FLOW-02 authorized signatures, immutable results, lost receipts, rule conflict and simultaneous decisions',async t=>{
-  const {a,b,eng,qe,key,query,call,send}=await setupSign(t)
+  const {a,b,eng,qe,key,query,call,send,db}=await setupSign(t)
   const status=authStatus=>({authStatus})
   const task=(ref,u)=>({...ref,seat:u===eng?'engineering':'qe'})
   const sign=(ref,u,result)=>({...task(ref,u),result,rule:'FLOW-02/v1',key:key()})
@@ -77,4 +78,37 @@ test('FLOW-02 authorized signatures, immutable results, lost receipts, rule conf
   await assert.rejects(call(qe,'flowSign',late),status(409))
   assert.equal((await tasks(qe)).length,1)
   assert.equal((await query('select * from iqc_sign_vote')).rowCount,6)
+
+  // The historical reference must itself be authorized, in addition to
+  // the open referral. A thumbnail and the original use the same guard.
+  const history=await installReadings(fn=>fn(db.owner),db.files,(kind,input)=>call(a,kind,input),key,'IN-100')
+  const linked=async (report,u)=>query('insert into access_object(id,facts) values ($1,$2)',[report,{
+    area:'reports',formal:true,keys:['document:'+report],fields:{},
+    relations:{[u.role.members[0].person]:{[u.role.profile]:['linked']}}
+  }])
+  await linked(history.first,qe)
+  const context=task(last,qe)
+  const reading=await call(qe,'flowSignLookup',context)
+  const note=reading.entries.find(n=>n.report===history.first&&n.images===2)
+  assert.ok(note)
+  const photos=thumbnail=>call(qe,'flowSignPhotos',{...context,id:note.id,thumbnail})
+  assert.equal((await photos(true)).photos.length,1)
+  assert.equal((await photos(false)).photos.length,2)
+  await query("update iqc_flow_duty set active=false where seat='qe'")
+  await assert.rejects(photos(true),status(403))
+  await assert.rejects(photos(false),status(403))
+  await query("update iqc_flow_duty set active=true where seat='qe'")
+  await query('delete from access_object where id=$1',[history.first])
+  await assert.rejects(photos(false),status(403))
+
+  for(const [one,two] of [[eng,qe],[qe,eng]]){
+    const target=await send('S-SPECIAL-'+(one===eng?'A':'B'))
+    for(const u of [one,two])await call(u,'flowSign',sign(target,u,u===qe?'特采':'退货'))
+    const summary=async u=>(await call(u,'flowSummaryV2')).items.find(row=>row.report===target.report)
+    assert.equal((await summary(a)).waiverBy,qe.name)
+    assert.deepEqual((await trace(target)).opinions.map(row=>row.author),[one.name,two.name])
+    await linked(target.report,b)
+    assert.equal((await summary(b)).waiverBy,'')
+    assert.deepEqual((await call(b,'flowSignTrace',{report:target.report})).opinions,[])
+  }
 })

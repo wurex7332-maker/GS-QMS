@@ -17,7 +17,7 @@ type Projection='flowTasksV2'|'flowSignTrace'|'flowSummaryV2'|'flowQueueV2'
 export async function signSummary(db:Client,actor:Session,roles:Roles,paper?:Sheet){
   const rows=await db.query<Row>(selectReport+`,p.effective,p.progress,
     case when p.effective='特采' then (select string_agg(v.author,'、' order by v.seat)
-      from iqc_sign_vote v join iqc_sign_round s using(source) where s.report=r.id) end authors`+
+      from iqc_sign_vote v join iqc_sign_round s using(source) where s.report=r.id and v.result='特采') end authors`+
     source+` join iqc_sign_progress p on p.report=r.id where r.conclusion='不合格'`+
     (paper?" and lower(btrim(r.snapshot->'paper'->>'code'))=$1":''),paper?[normalize(paper.code)]:[])
   return {items:rows.rows.filter(r=>(!paper||samePart(paper,r))&&readable(roles,actor,r))

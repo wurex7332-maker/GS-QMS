@@ -10,7 +10,7 @@ function inScope(row,f){
 export function records(data,f){
   const waivers=new Map()
   for(const e of data.entries)if(e.kind==='concession'&&!waivers.has(e.report))waivers.set(e.report,e)
-  return data.history.filter(r=>inScope(r,f)&&(!f.inspector||f.inspector===r.inspector)&&
+  return data.history.filter(r=>inScope(r,f)&&(!f.result||r.effective===f.result)&&(!f.inspector||f.inspector===r.inspector)&&
     (!f.onlyWaiver||r.effective==='特采'||waivers.has(r.id))&&matches(f,r.number,r.paper.lot,r.paper.number,r.paper.supplier,r.inspector))
     .map(r=>({...r,waiver:waivers.get(r.id)}))
 }

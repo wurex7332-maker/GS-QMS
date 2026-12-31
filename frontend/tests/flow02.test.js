@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID as id} from 'node:crypto'
+import {records} from '../formal/partReading.js'
 import {signForm,signLookup,signTracker,recoverSignature,submitOpinion,inspectReferral} from '../formal/flow02Client.js'
 
 const actor={person:id(),account:id(),epoch:id()}
@@ -12,6 +13,19 @@ function storage(){
     removeItem:k=>entries.delete(k),entries}
 }
 
+test('FLOW-02 exact disposition composes with supplier and historical concession filters',()=>{
+  const history=['特采','加工','挑选','退货','接受入库',null].map((effective,i)=>({
+    id:String(i),effective,paper:{supplier:'甲'},sameSupplier:i!==1
+  }))
+  const data={history,entries:[{kind:'concession',report:'3'}]}
+  for(const row of history.slice(0,5)){
+    assert.deepEqual(records(data,{result:row.effective}).map(r=>r.id),[row.id])
+  }
+  assert.equal(records(data,{mine:true,result:'加工'}).length,0)
+  assert.deepEqual(records(data,{onlyWaiver:true}).map(r=>r.id),['0','3'])
+  assert.deepEqual(records(data,{onlyWaiver:true,result:'退货'}).map(r=>r.id),['3'])
+  assert.equal(records(data,{result:''}).length,6)
+})
 test('FLOW-02 preserves the current opinion while reading and ignores a stale result for a different referral',async()=>{
   const form={result:'退货',note:'  本人意见 '}
   const calls=[]
