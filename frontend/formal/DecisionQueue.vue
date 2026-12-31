@@ -5,6 +5,7 @@ import {Search,Refresh} from '@element-plus/icons-vue'
 import {titles,serial,decisionContext} from './decisionEditor'
 import {rowsOf} from './issueRows'
 import {useMeasures} from './measureEditor'
+import {dueForReview} from './reviewActions'
 import MeasureDetail from './MeasureDetail.vue'
 import DecisionSchedule from './DecisionSchedule.vue'
 const props=defineProps(['actor','call','state'])
@@ -17,8 +18,8 @@ const filtered=computed(()=>items.value.filter(r=>
 const visible=computed(()=>filtered.value.filter(r=>r.group===st.tab))
 const projects=computed(()=>new Map(items.value.map(r=>[r.id,r.project])))
 const options=k=>[...new Set(items.value.flatMap(r=>k==='phase'?r.planned||r.stage:k==='lead'?r.participants:r[k]).filter(Boolean))]
-const nextAction=r=>!r.canVerify?'查看详情':({'当前待验证':'立即验证','延期验证':'提前恢复','后续阶段验证':'调整安排','待确认结案':'核对结案'})[r.group]
-const hints=['措施已完成，等待 QE 验证','到期自动恢复，样件到齐可提前恢复','进入指定阶段后回到当前待验证','核对每条措施的有效依据后确认结案','复查与复发将在后续接入']
+const nextAction=r=>!r.canVerify?'查看详情':({'当前待验证':'立即验证','延期验证':'提前恢复','后续阶段验证':'调整安排','待确认结案':'核对结案','已结案待复查':dueForReview(r)?'执行复查':'查看安排'})[r.group]
+const hints=['措施已完成，等待 QE 验证','到期自动恢复，样件到齐可提前恢复','进入指定阶段后回到当前待验证','核对每条措施的有效依据后确认结案','复查通过保留结案，明确确认复发后重开原问题']
 let lifetime=0,interval
 const rowKey=r=>r.issue
 const clickTab=v=>{st.tab=v;st.top=0;st.selected='';table.value?.setScrollTop(0)}
@@ -37,7 +38,7 @@ async function refresh(){
     if(m.row){
       const current=result.items.find(r=>r.issue===m.row.issue&&r.ordinal===m.row.ordinal)
       if(!current||current.version!==m.row.expected||current.projectVersion!==m.row.projectVersion||!current.canVerify&&m.row.canVerify){
-        const book=await props.call('issueReadV3',{id:m.row.id})
+        const book=await props.call('issueReadV4',{id:m.row.id})
         if(n!==lifetime)return
         const d=book.decisions.find(v=>v.issue===m.row?.issue&&v.ordinal===m.row?.ordinal)
         if(!d?.read){m.reset();error.value='原记录的验证权限已变化。'}
@@ -68,20 +69,23 @@ async function open(row,mode=''){
   st.selected=row.issue
   loading.value=true
   try{
-    const book=await props.call('issueReadV3',{id:row.id})
+    const book=await props.call('issueReadV4',{id:row.id})
     if(n!==lifetime)return
     const r=rowsOf(book.events,book.measures,book.decisions).find(x=>x.issue===row.issue&&!x.old)
     if(!r?.decision?.read||r.version!==row.version||book.version!==row.projectVersion||r.decision.group!==row.group){
       await refresh();error.value='记录已变化，请核对最新安排。';return
     }
     const history=mode==='history'
-    if(mode&&!history&&r.decision.canVerify)return m.schedule({...row,expected:r.version},mode)
+    if(mode&&!history&&!r.decision.closed&&r.decision.canVerify)return m.schedule({...row,expected:r.version},mode)
     project.value={id:row.id,name:row.project,spec:'',edit:false}
     const data={...decisionContext(book,r,false),signer:props.actor.name,canVerify:r.decision.canVerify}
     if(history)data.decision={...r.decision,canVerify:false,canClose:false}
     await m.open(data)
     if(!data.decision.canVerify||!m.row)return
-    if(row.group==='待确认结案')m.beginClose()
+    if(row.group==='已结案待复查'){
+      if(mode==='reviewCancel')m.beginReview('reviewCancel')
+      else if(dueForReview(row))m.beginReview('reviewPass')
+    }else if(row.group==='待确认结案')m.beginClose()
     else if(row.group==='当前待验证'){
       const next=r.decision.steps.find(s=>s.status==='待验证')??r.decision.steps.find(s=>s.status!=='有效控制'&&s.check)
       if(next)m.start(next.target)
@@ -135,7 +139,7 @@ defineExpose({editing:computed(()=>m.editing),canLeave:m.allowed,check})
         <ElTableColumn label="问题点说明" prop="description" min-width="205"/>
         <ElTableColumn label="负责人" width="115"><template #default="{row}">{{row.owners.filter(Boolean).join('、')||'—'}}</template></ElTableColumn>
         <ElTableColumn label="当前状态" prop="status" width="110"/>
-        <ElTableColumn :label="st.tab==='延期验证'?'延期原因':st.tab==='后续阶段验证'?'计划验证阶段':'待验证措施'" min-width="230">
+        <ElTableColumn :label="st.tab==='延期验证'?'延期原因':st.tab==='后续阶段验证'?'计划验证阶段':st.tab==='已结案待复查'?'复查阶段':'待验证措施'" min-width="230">
           <template #default="{row}">{{row.planned||row.resume}} {{row.reason||row.remaining.join('、')||'在用措施均已有效'}}</template>
         </ElTableColumn>
         <ElTableColumn label="实际完成" prop="actual" width="123"/>
@@ -146,7 +150,8 @@ defineExpose({editing:computed(()=>m.editing),canLeave:m.allowed,check})
             <ElDropdown v-if="row.canVerify" trigger="click" @command="op=>open(row,op)">
               <ElButton size="small" style="margin-left:8px">更多⌄</ElButton>
               <template #dropdown><ElDropdownMenu>
-                <template v-if="row.group!=='待确认结案'">
+                <ElDropdownItem v-if="row.group==='已结案待复查'" command="reviewCancel">取消复查安排</ElDropdownItem>
+                <template v-else-if="row.group!=='待确认结案'">
                   <ElDropdownItem command="delay">{{row.group==='延期验证'?'调整恢复日期':'延期验证'}}</ElDropdownItem>
                   <ElDropdownItem v-if="row.future.length&&row.group!=='后续阶段验证'" command="plan">安排到后续阶段</ElDropdownItem>
                   <ElDropdownItem v-if="row.group==='后续阶段验证'" command="cancel">取消本次验证安排</ElDropdownItem>

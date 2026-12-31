@@ -1,3 +1,5 @@
+import {appendReview,isReview} from './qeReviewService.ts'
+import type {ReviewWrite} from './qeIssueContract.ts'
 import type {Client} from 'pg'
 import {hash,randomUUID} from 'node:crypto'
 import {deny} from './authRoutes.ts'
@@ -13,10 +15,13 @@ import {decisionOf,type SignedEvent} from './qeDecisionRules.ts'
 import {queue,decisions,decisionRights,businessDay,type Rights} from './qeDecisionView.ts'
 
 type Lookup=ReturnType<typeof decisionApi.verifyReceipt.input.parse>
-type Write=DecisionWrite|Lookup
+type Write=DecisionWrite|ReviewWrite|Lookup
 type Source=NonNullable<ReturnType<Rights['grant']>>
 type Context={db:Client,root:string,paths:string[],actor:Session,request:string}
 type Head={version:number,occurrence:number,closed_at:Date|null,round_no:number}
+export type DecisionContext=Context & {digest:string}
+export type DecisionGrant=Source
+export type DecisionHead=Head
 type Body=DecisionEvent['body']
 function phaseOf(p:Project,id:string){
   const i=p.phases.findIndex(s=>s.id===id)
@@ -35,7 +40,7 @@ async function append(ctx:Context,p:Project,cmd:DecisionWrite,grant:Source,head:
   const added:SignedEvent[]=[]
   function event(action:SignedEvent['action'],body:Body,target:string|null=null,revision:number|null=null){
     const id=randomUUID(),version=cmd.expected+added.length+1
-    added.push({id,version,actor:actor.person,account:actor.account,author:actor.name,stage:p.phases[p.current].name,
+    added.push({id,version,round:head.round_no,actor:actor.person,account:actor.account,author:actor.name,stage:p.phases[p.current].name,
       target,revision,action,body,at:new Date().toISOString()})
   }
   if(c.action==='verify'){
@@ -112,7 +117,7 @@ async function locked(ctx:Context,cmd:Write){
     await voidRequest(ctx,who)
     return {state:'void'}
   }
-  const receipt=await append(ctx,p,cmd,g,head)
+  const receipt=isReview(cmd)?await appendReview({...ctx,digest},p,cmd,g,head):await append(ctx,p,cmd,g,head)
   await db.query(`insert into qe_decision_request(actor,account,request_key,digest,request_id,role_id,role_version,
     project,issue,ordinal,receipt) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
   [...who,digest,request,g.id,g.version,p.id,cmd.issue,cmd.ordinal,receipt])
@@ -129,6 +134,7 @@ export async function handleDecision(db:Client,actor:Session,kind:DecisionAction
   request:string,root:string,paths:string[]){
   const ctx={db,actor,request,root,paths}
   if(kind==='verifyQueue')return queue(db,actor)
+  if(kind==='reviewSave')return locked(ctx,decisionApi.reviewSave.input.parse(input))
   if(kind==='verifySave')return locked(ctx,decisionApi.verifySave.input.parse(input))
   if(kind==='verifyReceipt')return locked(ctx,decisionApi.verifyReceipt.input.parse(input))
   if(kind==='verifyOutcome'){

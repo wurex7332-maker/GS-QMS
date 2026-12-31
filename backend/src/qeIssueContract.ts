@@ -119,7 +119,9 @@ const decisionEvent=z.strictObject({id,version,stage:z.string(),author:z.string(
   body:z.strictObject({verifier:z.string().optional(),result:choice.optional(),evidence:memo.optional(),
     images:refs.optional(),basis:basis.optional(),reason:memo.optional(),phase:id.optional(),
     phaseName:z.string().optional(),resume:day.optional()})})
-export type DecisionEvent=z.infer<typeof decisionEvent>
+const roundEvent=decisionEvent.extend({round:version,
+  action:z.union([decisionEvent.shape.action,z.enum(['reviewPlan','reviewPass','reviewCancel','reopen'])])})
+export type DecisionEvent=z.infer<typeof roundEvent>
 const step=z.strictObject({target:id,status:z.string(),revision:version,check:id.nullable(),stale:z.boolean()})
 const judgment=occurrence.extend({version,status:z.string(),closed:z.boolean(),read:z.boolean(),reasonReady:z.boolean(),plannedBy:z.string(),block:z.string(),group:z.string(),
   steps:z.array(step),events:z.array(decisionEvent),schedule:id.nullable(),canVerify:z.boolean(),canClose:z.boolean()})
@@ -132,7 +134,16 @@ const decisionRef=occurrence.extend({id,key})
 const decisionWrite=decisionRef.extend({projectVersion:version,expected:version,change:decisionChange})
 export type DecisionWrite=z.infer<typeof decisionWrite>
 const decisionDone=z.strictObject({state:z.literal('done'),requestId:id,id,version,events:refs,closed:z.boolean()})
+const reviewInput=z.strictObject({reason:required,images:files})
+const reviewWrite=decisionWrite.extend({change:z.discriminatedUnion('action',[
+  reviewInput.extend({action:z.literal('reviewPlan'),phase:id}),
+  reviewInput.extend({action:z.literal('reviewPass')}),
+  reviewInput.extend({action:z.literal('reviewCancel')}),
+  reviewInput.extend({action:z.literal('reopen'),confirmed:z.literal(true)})
+])})
+export type ReviewWrite=z.infer<typeof reviewWrite>
 export const decisionApi={
+  reviewSave:post(reviewWrite,decisionDone),
   verifyQueue:post(z.strictObject({}),z.strictObject({items:z.array(queueItem),day:z.iso.date(),temporary:refs})),
   verifySave:post(decisionWrite,decisionDone),
   verifyReceipt:post(decisionRef.extend({cancel:z.boolean()}),z.union([decisionDone,z.strictObject({state:z.enum(['void','unknown'])})])),
@@ -146,6 +157,8 @@ const ledgerV3=read.extend({measures:measureHistory,decisions:z.array(judgment),
 export const issueApi={
   ...decisionApi,
   issueReadV3:post(ref,ledgerV3),
+  issueReadV4:post(ref,ledgerV3.extend({current:ref.extend({name:title}),
+    decisions:z.array(judgment.extend({plannedName:z.string(),events:z.array(roundEvent)}))})),
   ...measureApi,
   issueProjects:post(z.strictObject({}),z.strictObject({items:z.array(item)})),
   issueRead:post(ref,read),
