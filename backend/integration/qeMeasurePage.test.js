@@ -189,7 +189,7 @@ test('QE-03 lost PE receipt with reassignment never locks the remaining measure 
   const first=await send(cmd(1,add('第一条待改派')))
   await send(cmd(2,add('第二条照常办理')))
   const page=await login(one)
-  await click(page,'查看详情')
+  await click(page.getByRole('row').filter({hasText:'第一条待改派'}),'查看详情')
   await click(page.locator('article').filter({hasText:'第一条待改派'}),'编辑措施')
   await page.getByLabel('完成备注').fill('已完成抽检')
   await page.route('**/measureSave',async route=>{await route.fetch();await route.abort()},{times:1})
