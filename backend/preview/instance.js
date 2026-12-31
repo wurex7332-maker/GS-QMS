@@ -12,6 +12,7 @@ import {compile,fingerprint,loadModule,identity} from './build.js'
 import {provision,reconcile} from './bootstrap.js'
 import {examples} from './examples.js'
 import {seats} from './template.js'
+import {cleanup} from './cleanup.js'
 
 function sslTool(){
   const gitSSL='C:/Program Files/Git/usr/bin/openssl.exe'
@@ -99,7 +100,11 @@ export async function openInstance(loc,vault,mode='start',template=seats){
   s.pgPort=await choosePort(s.pgPort,s.port)
   verifyFiles(loc,s)
   const stop=await startCluster(loc,s,first)
-  let app
+  let app,retire,stopping=false
+  const closeApp=async()=>{
+    retire?.()
+    await app?.close()
+  }
   try{
     const cfg=config(loc,s)
     if(first)checkpoint(loc,vault,s)
@@ -107,6 +112,7 @@ export async function openInstance(loc,vault,mode='start',template=seats){
     if(mode!=='start'){
       guard(!s.setup,'请先完成初次启动')
       const plan=await provision(loc,s,mode,template,vault)
+      stopping=true
       await stop()
       return plan
     }
@@ -123,7 +129,7 @@ export async function openInstance(loc,vault,mode='start',template=seats){
     const phones=Object.fromEntries(Object.entries(s.logins).map(([k,v])=>[k,v.phone]))
     app=await startBrowserAcceptance(cfg,{phones,credential:key=>s.logins[key],
       storage:deviceFile(loc.dir,vault),approved:localApproval(loc.dir)})
-    const retire=trackPreconnects(app.server)
+    retire=trackPreconnects(app.server)
     await verify(loc,s)
     s.pid=process.pid
     s.nonce=randomUUID()
@@ -131,14 +137,18 @@ export async function openInstance(loc,vault,mode='start',template=seats){
     return {loc,s,app,changed:Boolean(prior&&prior!==s.port),async close(){
       const current=load(loc,vault)
       guard(current.pid===process.pid&&current.nonce===s.nonce)
-      retire()
-      await app.close()
-      await stop()
+      if(loc.trial)await cleanup([closeApp,stop])
+      else{
+        await closeApp()
+        await stop()
+      }
       delete s.pid
       delete s.nonce
       persist(loc,vault,s)
     }}
-  }catch(e){try{await app?.close()}finally{if(s.pgPid)await stop()}throw e}
+  }catch(e){
+    await cleanup([closeApp,()=>{if(!stopping&&s.pgPid)return stop()}],e)
+  }
 }
 export function dispose(loc,vault,instance){
   validateLocation(loc)
