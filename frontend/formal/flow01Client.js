@@ -5,12 +5,17 @@ export async function readWithFlow(call,operation,payload={}){
   if(operation==='initialRead'||operation==='partReport'){
     if(data.decision!=='不合格')return data
     const flow=await call('flowStatus',{report:data.id})
-    if(flow.history?.some(e=>e.action==='request')||flow.status==='待贴标'&&!flow.effective){
+    flow.purchase=await call('purchaseTrace',{report:data.id})
+    if(flow.purchase.signing){
       flow.signing=await call('flowSignTrace',{report:data.id})
       if(flow.signing.effective){
         flow.effective=flow.signing.effective
         flow.status='待贴标'
       }
+    }
+    if(flow.purchase.effective){
+      flow.effective=flow.purchase.effective
+      flow.status='待贴标'
     }
     return {...data,flow,status:flow.status}
   }
@@ -34,7 +39,7 @@ export async function readWithFlow(call,operation,payload={}){
 export async function readQueue(call){
   const {items}=await call('initialQueue',{})
   if(!items.some(row=>row.decision==='不合格'))return items
-  const byBatch=new Map((await call('flowQueueV2',{})).items.map(r=>[r.batch,r]))
+  const byBatch=new Map((await call('flowQueueV3',{})).items.map(r=>[r.batch,r]))
   return items.map(r=>{
     if(r.decision!=='不合格')return r
     const flow=byBatch.get(r.batch)

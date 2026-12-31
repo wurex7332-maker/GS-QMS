@@ -1,7 +1,7 @@
 <script setup>
 import {computed} from 'vue'
 import {beijing} from './paperRows'
-const props=defineProps({seat:String,name:String,signing:Object,current:Boolean})
+const props=defineProps({seat:String,name:String,signing:Object,current:Boolean,ended:Boolean})
 const opinion=computed(()=>props.signing?.opinions.find(x=>x.seat===props.seat))
 </script>
 <template>
@@ -10,6 +10,7 @@ const opinion=computed(()=>props.signing?.opinions.find(x=>x.seat===props.seat))
     <small>{{opinion.author}} · {{beijing(opinion.at)}}</small>
     <small v-if="opinion.note" class="note">{{opinion.note}}</small>
   </template>
+  <template v-else-if="ended"><b>未签</b><small>已提前结案，无需补签</small></template>
   <template v-else-if="signing?.waiting.includes(seat)">
     <b :class="{current}">{{current?'待本人签署':'未签'}}</b>
     <small>等待 {{name}}</small>

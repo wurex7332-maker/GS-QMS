@@ -100,9 +100,10 @@ test('FLOW-02 report access and active seat are both rechecked before revealing 
   const read=async(op)=>{
     calls.push(op)
     if(op==='initialRead')return {id:task.report,decision:'不合格'}
+    if(op==='purchaseTrace')return {effective:null}
     if(op==='flowStatus')return {status:'待签核'}
     throw Object.assign(Error('已失权'),{status:403})
   }
   await assert.rejects(inspectReferral(read,task),{status:403})
-  assert.deepEqual(calls,['initialRead','flowStatus','flowSignStatus'])
+  assert.deepEqual(calls,['initialRead','flowStatus','purchaseTrace','flowSignStatus'])
 })

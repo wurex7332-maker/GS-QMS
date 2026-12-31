@@ -16,16 +16,22 @@ const seatNames={engineering:'工程',qe:'QE'}
     <div v-for="(name,seat) in seatNames" :key="seat">
       <span>{{name}}建议</span>
       <Flow02Opinion v-if="assigned(seat)&&flow.signing" :seat="seat" :name="assigned(seat)"
-        :signing="flow.signing" :current="flow.current===seat"/>
+        :signing="flow.signing" :ended="flow.purchase?.ended" :current="flow.current===seat"/>
       <b v-else>{{flow.status==='待签核'?'待签核':flow.signing?'意见受限':self?'无需签核':'尚未送签'}}</b>
+    </div>
+    <div v-if="flow.purchase?.pending||flow.purchase?.history?.length">
+      <span>品质经理复核</span>
+      <b>{{flow.purchase.pending?'待复核':flow.purchase.history.at(-1)?.action==='reject'?'不批准，维持原处置':flow.purchase.history.at(-1)?.action==='early'?'已提前结案':'已批准'}}</b>
+      <small v-if="flow.purchase.effective">有效处置 · {{flow.purchase.effective}}</small>
     </div>
   </div>
   <p v-if="report.body.note">判定说明　{{report.body.note}}</p>
-  <p v-if="self"><b>生效处置　{{self.result}}</b>　{{self.author}} · {{beijing(self.at)}}</p>
-  <p v-else-if="flow.signing?.effective"><b>生效处置　{{flow.effective}}</b>　{{flow.signing.basis}}
-    <span v-if="flow.effective==='特采'">　可贴特采标</span>
+  <p v-if="self"><b>{{flow.purchase?.reviewed?'原自主处置':'生效处置'}}　{{self.result}}</b>　{{self.author}} · {{beijing(self.at)}}</p>
+  <p v-else-if="flow.signing?.effective"><b>{{flow.purchase?.reviewed?'原双签处置':'生效处置'}}　{{flow.signing.effective}}</b>　{{flow.signing.basis}}
+
   </p>
   <p v-else-if="flow.status==='待签核'">工程与 QE 意见尚未签齐，处置未生效。</p>
+  <p v-if="flow.effective==='特采'">可贴特采标</p>
   <details v-if="flow.history.length"><summary>本批处置履历（{{flow.history.length}}）</summary>
     <p v-for="(e,i) in flow.history" :key="i">{{beijing(e.at)}}　{{e.author}}　
       {{e.action==='take'?'接手处置 · 原经办人 '+e.from:e.action==='request'?'提交工程和 QE':'自主处置 · '+e.result}}

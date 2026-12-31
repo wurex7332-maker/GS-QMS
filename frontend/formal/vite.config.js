@@ -24,7 +24,7 @@ export default defineConfig({
              path.endsWith('/backend/src/contract.ts') || path.endsWith('/backend/src/authContract.ts') || path.endsWith('/backend/src/permission.ts') || path.endsWith('/backend/src/fileContract.ts') || path.endsWith('/backend/src/snapshotContract.ts') || path.startsWith('\0')) continue
           const component=path.split('?')[0]
           // IN-01 shares the validated contract, pure parsers and presentation only.
-          if(component.endsWith('/backend/src/flow02Contract.ts')||component.endsWith('/backend/src/flow01Contract.ts')||component.endsWith('/backend/src/initialContract.ts')||component.endsWith('/backend/src/initialReview.ts')||
+          if(component.endsWith('/backend/src/flow03Contract.ts')||component.endsWith('/backend/src/flow02Contract.ts')||component.endsWith('/backend/src/flow01Contract.ts')||component.endsWith('/backend/src/initialContract.ts')||component.endsWith('/backend/src/initialReview.ts')||
              component.endsWith('/backend/src/draftContract.ts')||component.endsWith('/backend/src/qeContract.ts')||component.endsWith('/backend/src/qeIssueContract.ts')||component.endsWith('/backend/src/inspectionContract.ts')||component.endsWith('/backend/src/paperContract.ts')||
             ['ToolPicker.vue','UnitPicker.vue','TemplateChanges.vue','iqcDialog.js','iqcDialog.css',
              'iqcReading.js','matchPoints.mjs','VisualCheck.vue','VisualPhotos.vue','ComplaintGallery.vue','iqcSampling.js'].some(file=>component.endsWith('/frontend/src/'+file)))continue

@@ -57,6 +57,17 @@ test('FLOW-02 021 to 022: existing referral, concurrent seats, replay, revocatio
   assert.deepEqual(await snapshot(),before)
   assert.equal((await owner.query('select * from iqc_sign_round')).rowCount,1)
   await assert.rejects(run.query('delete from iqc_sign_round'),{code:'42501'})
+  // Exercise current handlers only after upgrading the preserved 022 fixture.
+  const prePurchase=all.slice(0,23),purchase=all[23]
+  assert.equal(purchase.name,'024_iqc_purchase.sql')
+  await migrate(owner,target,prePurchase)
+  await assert.rejects(migrate(owner,target,[...prePurchase,{...purchase,sql:purchase.sql+'\nselect 1/0;'}]),{code:'22012'})
+  assert.equal((await owner.query("select to_regclass('iqc_purchase_event') as t")).rows[0].t,null)
+  assert.deepEqual(await snapshot(),before)
+  await migrate(owner,target,all)
+  await migrate(owner,target,all)
+  assert.deepEqual(await snapshot(),before)
+  await assert.rejects(run.query('delete from iqc_purchase_event'),{code:'42501'})
   const cmd=a=>({report,source,seat:a.profile,key:a.epoch+'.'+id(),result:a===eng?'退货':'挑选',rule:'FLOW-02/v1'})
   const invoke=(db,a,data,kind='flowSign')=>transaction(db,()=>handleFlow02(db,a,kind,data,id(),''))
   const e=cmd(eng),q=cmd(qe)
