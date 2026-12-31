@@ -6,9 +6,13 @@ import {normalize} from './inspectionScope.ts'
 import type {InitialHeader,InitialSnapshot} from './initialContract.ts'
 
 type Roles=Awaited<ReturnType<typeof grants>>
-export type RecordRow=InitialHeader & {paper:Sheet,actor:string,snapshot:InitialSnapshot,access:unknown}
+type Reader={person:string,account:string}
+type Relation=Reader & {role:string,seat:string}
+export type RecordRow=InitialHeader & {paper:Sheet,actor:string,snapshot:InitialSnapshot,access:unknown,duties:Relation[]}
 export const source=` from iqc_initial_report r left join access_object a on a.id=r.id`
-export const selectReport=`select a.facts as access,r.id,r.batch,r.actor,r.inspector,r.submitted_at as submitted,
+export const selectReport=`select a.facts as access,
+  array(select jsonb_build_object('person',l.person,'account',l.account,'seat',l.seat,'role',l.role_id)
+    from iqc_flow_link l where l.report=r.id) as duties,r.id,r.batch,r.actor,r.inspector,r.submitted_at as submitted,
   r.handoff as status,r.conclusion as decision,r.snapshot->'paper' as paper,
   r.snapshot->>'number' as number,r.snapshot->>'name' as name,r.snapshot->>'siteName' as "siteName"`
 
@@ -17,7 +21,7 @@ export const selectReport=`select a.facts as access,r.id,r.batch,r.actor,r.inspe
 export const genericRecords=`access_object a where not exists (
   select 1 from iqc_initial_report r where r.id=a.id and a.facts->>'area'='reports')`
 
-function reportFacts(person:string,r:RecordRow):Facts{
+function reportFacts({person,account}:Reader,r:RecordRow,role:Grant & {id?:string}):Facts{
   const p=r.paper
   const doc='document:'+r.id
   const external=facts.safeParse(r.access)
@@ -35,22 +39,30 @@ function reportFacts(person:string,r:RecordRow):Facts{
     for(const profile of ['iqc','leader'] as const)
       relations[profile]=[...relations[profile]??[],'own']
   }
+  for(const duty of r.duties){
+    if(duty.person!==person||duty.account!==account||duty.role!==role.id)continue
+    if(duty.seat==='take'){
+      if(!['leader','iqc'].includes(role.profile)||!role.features.some(f=>f.area==='ledger'&&
+        f.ops.includes('view')&&f.ops.includes('inspect')&&f.ops.includes('takeDraft')))continue
+    }else if(duty.seat!==role.profile||!role.features.some(f=>f.area==='reports'&&f.ops.includes('sign')))continue
+    const profile=role.profile
+    relations[profile]=[...relations[profile]??[],profile==='engineering'?'responsible':'linked']
+  }
   return {area:'reports',formal:true,keys,relations:{[person]:relations},
     fields:{decision:r.decision,measure:'read',picture:'read',defect:'read'}}
 }
 
-export async function initialPreviewRows(db:Client,person:string,roles:Grant[]){
+export async function initialPreviewRows(db:Client,person:string,account:string,roles:(Grant & {id?:string})[]){
   const rows=await db.query<RecordRow>(selectReport+source)
   const limits=new Set(roles.flatMap(r=>[...r.limit,...r.defaults??[]]).filter(k=>k.startsWith('item:')))
-  return rows.rows.map(row=>{
-    const facts=reportFacts(person,row)
+  return rows.rows.flatMap(row=>roles.filter(g=>g.features.some(f=>f.area==='reports')).map(g=>{
+    const facts=reportFacts({person,account},row,g)
     for(const key of limits)if(normalize(key.slice(5))===normalize(row.paper.code))facts.keys.push(key)
-    return {facts}
-  })
+    return {facts,onlyRole:g.id}
+  }))
 }
 
-export function readable(roles:Roles,person:string,r:RecordRow){
-  const record=reportFacts(person,r)
+export function readable(roles:Roles,reader:Reader,r:RecordRow){
   const canonical=(limits:string[])=>limits.map(k=>k.startsWith('item:')?'item:'+normalize(k.slice(5)):k)
   // Neither template access on another role nor report summary access
   // entitles the viewer to the source of a measurement in this report.
@@ -58,7 +70,7 @@ export function readable(roles:Roles,person:string,r:RecordRow){
   let visible=false,picture=false,defect=false
   for(const g of roles){
     const scoped={...g,limit:canonical(g.limit),defaults:canonical(g.defaults??[])}
-    const fields=project(person,[scoped],record,'view')
+    const fields=project(reader.person,[scoped],reportFacts(reader,r,g),'view')
     if(!fields)continue
     visible=true
     if(fields.measure)measurementRoles.push(g)

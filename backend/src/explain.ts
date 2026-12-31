@@ -3,7 +3,7 @@ import {operations,project,applicable,needsReview,type Facts,type Grant,type Op}
 import {paperRight} from './paperContract.ts'
 import {draftOnly,paperOnly} from './permission.ts'
 import {authority} from './inspectionScope.ts'
-type ObjectRow={facts:Facts}
+type ObjectRow={facts:Facts,onlyRole?:string}
 type Source=Grant & {id?:string,name:string,until:string|null}
 export function scopeNames(rows:ObjectRow[]){
   const labels=new Map<string,string>()
@@ -39,7 +39,7 @@ export function explain(person:string,active:Source[],rows:ObjectRow[],materials
     return [...groups.values()].map(list=>list.join(' 或 ')).join(' 且 ')
   }
   return active.flatMap(g=>g.features.map(({area,ops})=>{
-    const all=rows.filter(r=>r.facts.area===area)
+    const all=rows.filter(r=>r.facts.area===area&&(!r.onlyRole||r.onlyRole===g.id))
     const expired=g.until!==null&&Date.parse(g.until)<=Date.now()
     const held=needsReview(g.defaults,g.limit)
     const matching=expired||held?[]:all.filter(r=>project(person,[g],r.facts,'view'))
@@ -62,7 +62,10 @@ export function explain(person:string,active:Source[],rows:ObjectRow[],materials
     const paper=!!sites&&area==='ledger'&&!expired&&!held&&paperRight(g,'view')
     const siteAllowed=paper&&!!plants?.length&&[...(g.defaults??[]),...g.limit].every(k=>/^(item|supplier):/.test(k))
     if(paper){
-      if(siteAllowed)permitted.push('view')
+      if(siteAllowed){
+        permitted.push('view')
+        if(ops.includes('inspect')&&applicable(g,'ledger','inspect'))permitted.push('inspect')
+      }
       if(siteAllowed&&paperRight(g,'start')){
         if(authority([g]).read){
           permitted.push('paperStart')

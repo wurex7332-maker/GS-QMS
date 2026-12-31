@@ -48,7 +48,7 @@ async function queryReport(db:Client,actor:Session,action:Exclude<InitialAction,
     if(!policy.allow('view'))return {items:[]}
     const rows=await db.query<RecordRow>(selectReport+source)
     return {items:rows.rows.filter(r=>policy.allow('view',r.paper.site,r.paper)).map(r=>({
-      batch:r.batch,id:readable(active,actor.person,r)?r.id:null,status:r.status,decision:r.decision
+      batch:r.batch,id:readable(active,actor,r)?r.id:null,status:r.status,decision:r.decision
     }))}
   }
   if(action==='partLookup'||action==='partPhotos'){
@@ -61,12 +61,12 @@ async function queryReport(db:Client,actor:Session,action:Exclude<InitialAction,
   if(action==='initialList'){
     initialApi.initialList.input.parse(input)
     const rows=await db.query<RecordRow>(selectReport+source+' order by r.submitted_at desc,r.id')
-    return {items:rows.rows.filter(r=>readable(active,actor.person,r)).map(summary)}
+    return {items:rows.rows.filter(r=>readable(active,actor,r)).map(summary)}
   }
   const {id}=initialApi[action].input.parse(input)
   const context=action==='partReport'?await currentPaper(db,actor,initialApi.partReport.input.parse(input).startId,policy):null
   const r=(await db.query<RecordRow>(selectReport+',r.snapshot'+source+' where r.id=$1',[id])).rows[0]
-  const access=r&&(!context||samePart(context,r))&&readable(active,actor.person,r)
+  const access=r&&(!context||samePart(context,r))&&readable(active,actor,r)
   if(!access)deny(403)
   const {body,system,links,creator,started,due,calendar,templateVersion,rules}=r.snapshot
   const snapshot=initialSnapshot.parse({body,system,links,creator,started,due,calendar,templateVersion,rules})

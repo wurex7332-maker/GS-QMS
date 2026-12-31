@@ -124,7 +124,7 @@ function withoutTemplates<T extends {features:Role['features']}>(r:T){
 }
 async function describe(db:Client,person:string,account:string,roles:Parameters<typeof explain>[1],rows:Parameters<typeof explain>[2],extended:number){
   if(roles.some(g=>g.features.some(f=>f.area==='reports'&&f.ops.includes('view'))))
-    rows=rows.concat(await initialPreviewRows(db,person,roles))
+    rows=rows.concat(await initialPreviewRows(db,person,account,roles))
   if(!extended)return explain(person,roles.map(withoutTemplates),rows)
   const codes=roles.some(r=>r.features.some(f=>f.area==='templates'))?
     (await db.query(materialIndex)).rows.map(r=>String(r.code)):[]

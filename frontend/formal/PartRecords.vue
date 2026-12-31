@@ -210,7 +210,7 @@ onBeforeUnmount(()=>{request++})
       <ElTableColumn label="供应商" min-width="132"><template #default="{row}">{{row.paper.supplier}} <ElTag v-if="row.sameSupplier" type="success" size="small">本供应商</ElTag></template></ElTableColumn>
       <ElTableColumn label="检验员" prop="inspector" min-width="90"/>
       <ElTableColumn label="初检" prop="decision" width="80"/>
-      <ElTableColumn label="有效处置" width="108"><template #default><small>暂未接入</small></template></ElTableColumn>
+      <ElTableColumn label="有效处置" width="108"><template #default="{row}">{{row.effective||'—'}}</template></ElTableColumn>
       <ElTableColumn label="当前状态" prop="status" width="94"/>
       <ElTableColumn v-if="data.canDetails" label="历史特采签署人" min-width="150"><template #default="{row}">{{row.details?(row.waiver?.by||'—'):'权限受限'}}</template></ElTableColumn>
       <ElTableColumn label="操作" fixed="right" align="center" width="112"><template #default="{row}"><ElButton size="small" @click="view(row)">查看详情</ElButton></template></ElTableColumn>
