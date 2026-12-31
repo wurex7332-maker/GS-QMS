@@ -1,4 +1,5 @@
 import {genericRecords,initialPreviewRows} from './initialAccess.ts'
+import {measureContext,personalTasks} from './qeMeasureAccess.ts'
 import {projectPolicy,qeScopeNames} from './qePolicy.ts'
 import {readProjects} from './qeStore.ts'
 import {scopeNames,explain} from './explain.ts'
@@ -130,7 +131,8 @@ async function describe(db:Client,person:string,account:string,roles:Parameters<
   if(extended<3)return explain(person,roles.map(withoutPaper),rows,codes)
   if(extended===3)roles=roles.map(withoutDraft)
   const sites=await db.query('select r.role_id,s.name from iqc_site_role r join iqc_site s on s.code=r.site order by s.code')
-  if(!roles.some(g=>g.features.some(f=>f.area==='projects')))return explain(person,roles,rows,codes,sites.rows)
+  const hasPE=roles.some(g=>g.profile==='pe')
+  if(!hasPE&&!roles.some(g=>g.features.some(f=>f.area==='projects')))return explain(person,roles,rows,codes,sites.rows)
   const policy=await projectPolicy(db,person,account)
   const projects=await readProjects(db)
   const names=await qeScopeNames(db)
@@ -138,7 +140,20 @@ async function describe(db:Client,person:string,account:string,roles:Parameters<
   const counts=new Map<string,number>(ids.length?(await db.query(
     'select project,count(*)::int n from qe_issue where project=any($1::uuid[]) group by project',[ids]
   )).rows.map(r=>[r.project,r.n]):[])
+  const pe=hasPE?await measureContext(db,{person,account}):null
+  const assigned=new Map<typeof roles[number],Awaited<ReturnType<typeof personalTasks>>>()
+  if(pe)for(const g of roles)if(g.profile==='pe')assigned.set(g,await personalTasks(db,pe,[g],projects))
   return roles.flatMap(g=>explain(person,[g],rows,codes,sites.rows,names).map(item=>{
+    if(item.area==='improvement'&&assigned.has(g)){
+      const tasks=assigned.get(g)!
+      const ops:Op[]=tasks.length?['view']:[]
+      if(tasks.some(t=>t.add))ops.push('add')
+      if(tasks.some(t=>t.edit&&t.state.items.length))ops.push('edit')
+      const reasons=item.reasons.filter(s=>!s.endsWith('未满足办理条件')&&
+        !['暂无接入记录','无符合职责与范围的记录'].includes(s))
+      reasons.push(tasks.length?'仅本人当前指派或在用措施':'当前范围暂无本人改善事项')
+      return {...item,count:tasks.length,ops,reasons}
+    }
     if(item.area==='issues'){
       const visible=projects.filter(p=>policy.issues(g,p,'view'))
       if(!visible.length)return item

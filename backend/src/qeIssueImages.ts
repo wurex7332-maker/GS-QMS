@@ -11,7 +11,8 @@ import {transaction} from './data.ts'
 // occurrence being revised. Re-store draft pictures on formal submission:
 // a private draft's file ID never becomes a route to a public record.
 export async function saveImages(db:Client,root:string,created:string[],project:string,request:string,
-  inputs:string[],previous:string[],publishDraft:boolean){
+  inputs:string[],previous:string[],publishDraft:boolean,measure=false){
+  const table=measure?'qe_measure_image':'qe_issue_image'
   const ids:string[]=[]
   if(!inputs.length)return ids
   await lockRequest(db,['file_store'])
@@ -19,7 +20,7 @@ export async function saveImages(db:Client,root:string,created:string[],project:
   for(const src of inputs){
     let bytes:Buffer
     if(previous.includes(src)){
-      const file=(await db.query('select * from qe_issue_image where project=$1 and id=$2 and retired_at is null',[project,src])).rows[0]
+      const file=(await db.query(`select * from ${table} where project=$1 and id=$2 ${measure?'':'and retired_at is null'}`,[project,src])).rows[0]
       if(!file||previous.filter(id=>id===src).length!==1||inputs.indexOf(src)!==inputs.lastIndexOf(src))deny(409)
       bytes=await verified(dir,file)
       if(!publishDraft){ids.push(src);continue}
@@ -34,7 +35,7 @@ export async function saveImages(db:Client,root:string,created:string[],project:
     try{await file.writeFile(bytes);await file.sync()}finally{await file.close()}
     const digest=hash('sha256',bytes)
     await verified(dir,{id,digest,bytes:bytes.length})
-    await db.query('insert into qe_issue_image(id,project,request_id,digest,bytes) values($1,$2,$3,$4,$5)',
+    await db.query(`insert into ${table}(id,project,request_id,digest,bytes) values($1,$2,$3,$4,$5)`,
       [id,project,request,digest,bytes.length])
     ids.push(id)
   }
@@ -79,7 +80,7 @@ export async function recoverIssueFiles(db:Client,root:string,paths:string[]){
     for(const path of paths){
       const id=basename(path)
       if(join(dir,id)!==path)deny(409)
-      if(!(await db.query('select 1 from qe_issue_image where id=$1',[id])).rowCount)await unlink(path)
+      if(!(await db.query('select 1 from qe_issue_image where id=$1 union all select 1 from qe_measure_image where id=$1',[id])).rowCount)await unlink(path)
     }
   })
 }

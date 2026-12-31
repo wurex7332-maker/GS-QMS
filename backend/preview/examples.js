@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {qeExamples} from './qeExamples.js'
 import {owner} from './cluster.js'
 import {guard} from './paths.js'
 import {loadModule} from './build.js'
@@ -24,7 +25,7 @@ export async function examples(loc,s,config){
       return body
     }
     const actor=await post('login',{phone,password:pw})
-    try{await fn(post,()=>actor.epoch+'.'+randomUUID())}
+    try{return await fn(post,()=>actor.epoch+'.'+randomUUID())}
     finally{await post('logout')}
   }
   try{
@@ -54,5 +55,6 @@ export async function examples(loc,s,config){
         assist:[s.people.qe2],engineer:'项目工程',categories:['组装','结构检查'],models:[{name:'甲'}],
         phases:['FOT','TR','SS','量产'].map(name=>({name,target:null}))}})
     })
+    if(loc.name==='qe'&&!loc.trial)await qeExamples(s,as)
   }finally{await app.close()}
 }

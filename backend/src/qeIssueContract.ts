@@ -10,7 +10,7 @@ const draft=ref.extend({version})
 const field=ref.extend({label:title,active:z.boolean()})
 const column=z.strictObject({name:text(100).min(1),width:z.int().min(60).max(1600),visible:z.boolean()})
 const layout=z.array(column).max(120)
-export const builtins=['description','grade','phase','category','models','part','code','author','time'] as const
+export const builtins=['description','grade','phase','category','models','part','code','author','time','cause','plan','owner','due','actual','note','status','responsibility'] as const
 const input=z.strictObject({
   description:text(4000),grade:z.enum(['A','B','C']),category:text(100),
   models:z.array(id).max(200),part:text(200),code:text(200),
@@ -43,9 +43,65 @@ const read=ref.extend({version,membersVersion:version,stageVersion:version,phase
   categories:z.array(title),fields:z.array(field),fieldsVersion:n,layout,layoutVersion:n,events:z.array(event),
   drafts:z.array(draft.extend({entry:input}))})
 const post=<I extends z.ZodType,O extends z.ZodType>(input:I,output:O)=>({method:'POST',input,output} as const)
+
+// QE-03: the same issue, version and image envelope, separate write actions.
+const memo=text(4000)
+const required=memo.trim().min(1)
+const day=z.union([z.iso.date(),z.literal('')])
+const files=input.shape.images
+const refs=z.array(id)
+const owner=z.strictObject({ref:id.nullable(),name:z.string()})
+export type Owner=z.infer<typeof owner>
+const assignee=z.union([z.strictObject({ref:id}),z.strictObject({name:required.max(100)})])
+const form=z.strictObject({kind:z.enum(['临时','永久']),cause:memo,plan:required,due:day,actual:day,note:memo,
+  causeImages:files,images:files,noteImages:files})
+export const categories=['待判定','设计','模具','零件加工','供应商','组装工艺','治具设备','检验标准','其他'] as const
+const category=z.enum(categories)
+export const measureChange=z.discriminatedUnion('action',[
+  z.strictObject({action:z.literal('assign'),owner:assignee,reason:memo.optional()}),
+  z.strictObject({action:z.literal('cause'),cause:required,images:files,category:category.optional()}),
+  z.strictObject({action:z.literal('save'),target:id.optional(),form,owner:assignee.nullable().optional(),
+    category:category.optional(),reason:memo.optional(),delay:memo.optional()}),
+  z.strictObject({action:z.literal('cancel'),target:id,reason:required}),
+  z.strictObject({action:z.literal('replace'),target:id,replacement:id,reason:required})
+])
+export type MeasureChange=z.infer<typeof measureChange>
+const disposition=z.strictObject({reason:memo,replacement:id.nullable()})
+const measureItem=form.extend({causeImages:refs,images:refs,noteImages:refs,id,no:version,owner:owner.nullable(),
+  original:day,lastPlan:day,disposition:disposition.nullable()})
+export type Measure=z.infer<typeof measureItem>
+const reason=z.strictObject({id,cause:memo,images:refs,author:z.string(),ref:id.nullable()})
+const state=z.strictObject({assigned:owner.nullable(),category,items:z.array(measureItem),reasons:z.array(reason)})
+export type MeasureState=z.infer<typeof state>
+const occurrence=z.strictObject({issue:id,ordinal:n})
+const timing=z.strictObject({status:z.string(),incomplete:z.boolean(),original:day,latest:day})
+const measureEvent=occurrence.extend({version,timing,at:z.iso.datetime(),phase:z.string(),author:z.string(),
+  label:z.string(),target:id.nullable(),delay:memo,reason:memo,after:state})
+export type MeasureEvent=z.infer<typeof measureEvent>
+export const measureHistory=z.array(measureEvent)
+const role=z.enum(['qe','pe'])
+const lookup=occurrence.extend({id,role,key})
+const measureWrite=lookup.extend({projectVersion:version,expected:version,change:measureChange})
+export type MeasureWrite=z.infer<typeof measureWrite>
+const done=z.strictObject({state:z.literal('done'),requestId:id,id,version,target:id.nullable()})
+const task=occurrence.extend({id,projectVersion:version,expected:version,number:version,phase:z.string(),
+  project:z.string(),description:memo,grade:z.string(),category:z.string(),images:refs,
+  state,timing,add:z.boolean(),edit:z.boolean()})
+export const measureApi={
+  measureOutcome:post(z.strictObject({key,cancel:z.boolean().optional()}),z.strictObject({settled:z.boolean()})),
+  measureOwners:post(z.strictObject({id}),z.strictObject({items:z.array(owner.extend({label:z.string(),add:z.boolean(),edit:z.boolean()}))})),
+  measureTasks:post(z.strictObject({}),z.strictObject({items:z.array(task)})),
+  measureImage:post(occurrence.extend({id,role,file:id}),z.strictObject({data:z.string().max(1398200)})),
+  measureSave:post(measureWrite,done),
+  measureReceipt:post(lookup.extend({cancel:z.boolean()}),z.union([done,z.strictObject({state:z.enum(['void','unknown'])})]))
+}
+export type MeasureAction=keyof typeof measureApi
+
 export const issueApi={
+  ...measureApi,
   issueProjects:post(z.strictObject({}),z.strictObject({items:z.array(item)})),
   issueRead:post(ref,read),
+  issueReadV2:post(ref,read.extend({measures:measureHistory})),
   issueSimilar:post(ref.extend({description:text(4000)}),z.strictObject({items:z.array(z.strictObject({
     project:id,name:title,spec:title,issue:id,number:version,ordinal:n,version,description:text(4000),phase:title,code:text(200)
   }))})),

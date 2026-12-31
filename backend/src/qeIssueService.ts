@@ -1,3 +1,4 @@
+import {handleMeasure,historyOf} from './qeMeasureService.ts'
 import {hash,randomUUID} from 'node:crypto'
 import type {Client} from 'pg'
 import {grants} from './access.ts'
@@ -5,7 +6,7 @@ import type {Session} from './authContract.ts'
 import {deny} from './authRoutes.ts'
 import {lockRequest} from './operations.ts'
 import type {Project} from './qeContract.ts'
-import {issueApi,type IssueAction,type IssueChange,type Field,type Entry} from './qeIssueContract.ts'
+import {issueApi,measureApi,type MeasureAction,type IssueAction,type IssueChange,type Field,type Entry} from './qeIssueContract.ts'
 import {saveImages,previewImage} from './qeIssueImages.ts'
 import {columns,checkLayout,validateEntry,similarity} from './qeIssueRules.ts'
 import {projectPolicy} from './qePolicy.ts'
@@ -51,8 +52,9 @@ async function readLedger(db:Client,actor:Session,p:Project,fields:Field[],field
 
 export async function handleIssue(db:Client,actor:Session,kind:IssueAction,input:unknown,
   requestId:string,root:string,paths:string[]){
+  if(Object.hasOwn(measureApi,kind))return handleMeasure(db,actor,kind as MeasureAction,input,requestId,root,paths)
   const {person,account}=actor
-  const cmd=issueApi[kind].input.parse(input)
+  const cmd=issueApi[kind as Exclude<IssueAction,MeasureAction>].input.parse(input)
   const policy=await projectPolicy(db,person,account)
   const roles=await grants(db,actor)
   const allowed=(p:Project,op:Right)=>roles.some(g=>policy.issues(g,p,op))
@@ -97,8 +99,9 @@ export async function handleIssue(db:Client,actor:Session,kind:IssueAction,input
   if(!('key' in cmd)){
     const add=allowed(p,'add')
     const result=await readLedger(db,actor,p,fields,fieldsVersion,add)
+    const response=kind==='issueReadV2'?{...result,measures:await historyOf(db,p)}:result
     if(!allowed(p,'view')||add&&!allowed(p,'add'))deny(403)
-    return result
+    return response
   }
   const write=kind==='issueSave'?issueApi.issueSave.input.parse(input):issueApi.issueReceipt.input.parse(input)
   if(!write.key.startsWith(actor.epoch+'.'))deny(409)
