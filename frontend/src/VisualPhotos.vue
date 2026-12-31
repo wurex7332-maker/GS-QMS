@@ -1,5 +1,5 @@
 <script setup>
-import {ref,computed,onUnmounted} from 'vue'
+import {inject,ref,computed,onUnmounted} from 'vue'
 import {ElButton,ElInput,ElImage,ElMessage} from 'element-plus'
 import {ArrowLeft,ArrowRight,Upload} from '@element-plus/icons-vue'
 import {ElMessageBox} from './iqcDialog'
@@ -73,7 +73,11 @@ async function remove(){
 function drop(event){
  if(writable.value)update([...event.dataTransfer.files])
 }
-function move(delta){index.value=(index.value+delta+photos.value.length)%photos.value.length}
+const reading=inject('iqcReading',null)
+async function select(i){
+ if(!reading||await reading.authorize())index.value=i
+}
+function move(delta){select((index.value+delta+photos.value.length)%photos.value.length)}
 </script>
 <template>
 <div class="evidence" @paste="paste" @dragover.prevent @drop.prevent="drop" tabindex="0">
@@ -86,14 +90,14 @@ function move(delta){index.value=(index.value+delta+photos.value.length)%photos.
  <div class="photo-body">
   <div v-if="current">
    <div class="main-image">
-    <ElImage :src="current.src" :preview-src-list="sources" :initial-index="index" @switch="index=$event" fit="contain" preview-teleported alt="放大外观不良图片"/>
+    <component :is="reading?.image||ElImage" :src="current.src" :preview-src-list="sources" :initial-index="index" @switch="index=$event" fit="contain" preview-teleported alt="放大外观不良图片"/>
     <template v-if="photos.length>1">
      <ElButton class="prev" circle aria-label="上一张" :icon="ArrowLeft" @click="move(-1)"/>
      <ElButton class="next" circle aria-label="下一张" :icon="ArrowRight" @click="move(1)"/>
     </template>
    </div>
    <div class="thumbs"><b>{{index+1}} / {{photos.length}}</b>
-    <ElButton v-for="(photo,i) in photos" :key="i" :aria-label="'查看图片 '+(i+1)" :type="index===i?'primary':'default'" @click="index=i"><img :src="photo.src" alt=""/></ElButton>
+    <ElButton v-for="(photo,i) in photos" :key="i" :aria-label="'查看图片 '+(i+1)" :type="index===i?'primary':'default'" @click="select(i)"><img :src="photo.src" alt=""/></ElButton>
    </div>
   </div>
   <div v-else class="empty">暂无图片</div>

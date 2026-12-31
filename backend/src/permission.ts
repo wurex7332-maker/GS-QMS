@@ -180,6 +180,8 @@ export function matchesScope(limit:string[],keys:string[]){
   return [...matched.values()].every(Boolean)
 }
 
+export const reportDetailFields=(profile:Grant['profile'])=>!['plan','warehouse'].includes(profile)
+
 // Facts and responsibility edges are supplied by the owning service, never by the request.
 export function project(person:string,grants:Grant[],f:Facts,operation:Op){
   const out:z.infer<typeof fields>={}
@@ -205,7 +207,7 @@ export function project(person:string,grants:Grant[],f:Facts,operation:Op){
     if(!['view','print','export','download','measure'].includes(operation) && !rel.includes(operation)) continue
     if(operation==='sign' && f.signed?.includes(person)) continue
     if(operation==='close' && !rel.includes('project')) continue
-    const detail=!['plan','warehouse'].includes(profile)
+    const detail=reportDetailFields(profile)
     const measurements=!outside||technical||(['production','purchase'].includes(profile)&&feature.ops.includes('measure'))
     if(operation==='measure'&&!measurements) continue
     allowed=true

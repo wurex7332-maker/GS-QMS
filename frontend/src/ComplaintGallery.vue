@@ -1,20 +1,25 @@
 <script setup>
-import {ref,watch} from 'vue'
+import {inject,ref,watch} from 'vue'
 import {ElButton,ElImage} from 'element-plus'
 import {ArrowLeft,ArrowRight} from '@element-plus/icons-vue'
 const props=defineProps({images:Array,edit:Boolean,busy:Boolean})
 defineEmits(['replace','remove'])
-const index=ref(0)
+const reading=inject('iqcReading',null)
+const index=ref(0),mainImage=ref()
+async function select(i){
+  if(!reading||await reading.authorize())index.value=i
+}
+defineExpose({preview:()=>mainImage.value?.showPreview()})
 watch(()=>props.images.length,(n,prev)=>index.value=Math.max(0,n>prev?n-1:Math.min(index.value,n-1)))
 </script>
 <template>
  <div class="gallery">
   <div class="photo">
-   <ElImage v-if="images.length" :src="images[index]" :preview-src-list="images" :initial-index="index" @switch="index=$event" fit="contain" preview-teleported alt="点击放大投诉图片"/>
+   <component :is="reading?.image||ElImage" ref="mainImage" v-if="images.length" :src="images[index]" :preview-src-list="images" :initial-index="index" @switch="index=$event" fit="contain" preview-teleported alt="点击放大投诉图片"/>
    <span v-else>暂无图片</span>
    <template v-if="images.length>1">
-    <ElButton circle class="prev" :icon="ArrowLeft" aria-label="上一张" @click="index=(index+images.length-1)%images.length"/>
-    <ElButton circle class="next" :icon="ArrowRight" aria-label="下一张" @click="index=(index+1)%images.length"/>
+    <ElButton circle class="prev" :icon="ArrowLeft" aria-label="上一张" @click="select((index+images.length-1)%images.length)"/>
+    <ElButton circle class="next" :icon="ArrowRight" aria-label="下一张" @click="select((index+1)%images.length)"/>
    </template>
   </div>
   <div class="bar" v-if="images.length">
@@ -25,7 +30,7 @@ watch(()=>props.images.length,(n,prev)=>index.value=Math.max(0,n>prev?n-1:Math.m
     </template>
   </div>
   <div class="bar" v-if="images.length>1">
-   <ElButton v-for="(image,i) in images" :key="i" :type="index===i?'primary':'default'" :aria-label="'图片 '+(i+1)" class="thumb" @click="index=i"><img :src="image" alt=""/></ElButton>
+   <ElButton v-for="(image,i) in images" :key="i" :type="index===i?'primary':'default'" :aria-label="'图片 '+(i+1)" class="thumb" @click="select(i)"><img :src="image" alt=""/></ElButton>
   </div>
  </div>
 </template>

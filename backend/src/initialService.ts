@@ -10,17 +10,13 @@ import type {DraftAction,DraftPoint} from './draftContract.ts'
 import {needsMatch,type ActivePoint,type Revision} from './inspectionContract.ts'
 import {batches,handleDraft,images,recoverDraftFiles,revision,validate,type Batch} from './draftService.ts'
 import {importGrants,visiblePoint} from './inspection.ts'
+import {currentPaper,historyRoles,readingList,readingPhotos,samePart,summary} from './partReading.ts'
 import {initialReview} from './initialReview.ts'
-import {initialApi,initialSnapshot,type InitialAction,type InitialHeader} from './initialContract.ts'
+import {initialApi,initialSnapshot,type InitialAction} from './initialContract.ts'
 
 type Roles=Awaited<ReturnType<typeof grants>>
 type Site={code:string,name:string,role_id:string}
 type Started=Batch & {started:Date,due:Date,calendar:number,author:string,siteName:string}
-const summary=(r:RecordRow):InitialHeader=>{
-  const {template:_,supplierId:__,...paper}=r.paper
-  return {id:r.id,batch:r.batch,number:r.number,paper,inspector:r.inspector,
-    submitted:new Date(r.submitted).toISOString(),decision:r.decision,status:r.status,name:r.name,siteName:r.siteName}
-}
 
 export function recoverInitialFiles(db:Client,root:string,created:string[]){
   return recoverDraftFiles(db,root,created,true)
@@ -55,15 +51,22 @@ async function queryReport(db:Client,actor:Session,action:Exclude<InitialAction,
       batch:r.batch,id:readable(active,actor.person,r)?r.id:null,status:r.status,decision:r.decision
     }))}
   }
-  if(!active.some(g=>g.features.some(f=>f.area==='reports'&&f.ops.includes('view'))))deny(403)
+  if(action==='partLookup'||action==='partPhotos'){
+    const {startId}=initialApi[action].input.parse(input)
+    const paper=await currentPaper(db,actor,startId,policy)
+    return action==='partPhotos'?readingPhotos(db,root,actor,active,paper,initialApi.partPhotos.input.parse(input)):
+      readingList(db,actor,active,paper)
+  }
+  if(!historyRoles(active).length)deny(403)
   if(action==='initialList'){
     initialApi.initialList.input.parse(input)
     const rows=await db.query<RecordRow>(selectReport+source+' order by r.submitted_at desc,r.id')
     return {items:rows.rows.filter(r=>readable(active,actor.person,r)).map(summary)}
   }
-  const {id}=initialApi.initialRead.input.parse(input)
+  const {id}=initialApi[action].input.parse(input)
+  const context=action==='partReport'?await currentPaper(db,actor,initialApi.partReport.input.parse(input).startId,policy):null
   const r=(await db.query<RecordRow>(selectReport+',r.snapshot'+source+' where r.id=$1',[id])).rows[0]
-  const access=r&&readable(active,actor.person,r)
+  const access=r&&(!context||samePart(context,r))&&readable(active,actor.person,r)
   if(!access)deny(403)
   const {body,system,links,creator,started,due,calendar,templateVersion,rules}=r.snapshot
   const snapshot=initialSnapshot.parse({body,system,links,creator,started,due,calendar,templateVersion,rules})

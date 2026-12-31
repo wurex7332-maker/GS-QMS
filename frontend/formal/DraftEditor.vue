@@ -184,6 +184,7 @@ function sync(){
     <ElButton v-if="latestAvailable" type="warning" plain @click="compare" :disabled="!!upgrade">查看新版差异 · {{version(latest.version)}}</ElButton>
 
   </div>
+  <slot/>
   <div class="measurements">
    <StandardPoints ref="selected" :form="batch" :base="base" :locked="locked" measure @append="rows=>rows.forEach(add)" @revise="revise" @remove="remove">
      <template #actions>
