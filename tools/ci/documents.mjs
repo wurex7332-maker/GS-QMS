@@ -87,7 +87,8 @@ function checkLinks(db,bad){
   }
 }
 function checkConsistency(db,bad){
-  const totals=new Set()
+  // Compare totals for the same reporting date, preserving earlier milestones.
+  const totals=new Map()
   for(const [path,{body}] of db.docs){
     let width=0
     for(const line of body.split('\n')){
@@ -102,20 +103,27 @@ function checkConsistency(db,bad){
       for(const [,label,sha] of line.matchAll(/\[`?(?:main@|主线 )?([a-f0-9]{7,40})`?\]\(https:\/\/github\.com\/wurex7332-maker\/GS-QMS\/commit\/([a-f0-9]+)\)/g)){
         if(!sha.startsWith(label))bad(path,'commit',line)
       }
+      const period=line.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0]??'undated'
+      const totalForPeriod=value=>{
+        if(!totals.has(period))totals.set(period,new Set())
+        totals.get(period).add(value)
+      }
       for(const [,done,total,left] of line.matchAll(/(\d+)\/(\d+)\s*[，,]\s*另有 (\d+) 片未合入/g)){
         if(Number(done)+Number(left)!==Number(total))bad(path,'remaining slices',line)
-        totals.add(done+'/'+total)
+        totalForPeriod(done+'/'+total)
       }
       const counts=line.match(/已合入 (\d+) 个，另有 (\d+) 个未合入/)
       if(counts){
         const sum=Number(counts[1])+Number(counts[2])
         const declared=line.match(/(\d+) 个切片/)
         if(declared&&Number(declared[1])!==sum)bad(path,'total slices',line)
-        totals.add(counts[1]+'/'+sum)
+        totalForPeriod(counts[1]+'/'+sum)
       }
     }
   }
-  if(totals.size>1)bad('docs','slice totals',[...totals].join(','))
+  for(const [period,counts] of totals){
+    if(counts.size>1)bad('docs','slice totals',[period,...counts].join(','))
+  }
 }
 // Existing unrelated Markdown debt is not a reason to fail a new documentation PR.
 function errors(id,check){

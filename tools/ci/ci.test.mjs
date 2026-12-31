@@ -38,7 +38,7 @@ function fixture(t){
 }
 test('L0: real documentation diff, local references and anchors, table and counts',t=>{
   const {base,put,save,cwd,check}=fixture(t)
-  put('README.md','# 说明\n\n[查阅](docs/index/README.md#接手与验收)\n\n| 业务 | 通过 |\n| --- | --- |\n| IQC | 3/3 |\n')
+  put('README.md','# 说明\n\n[查阅](docs/index/README.md#接手与验收)\n\n| 业务 | 通过 |\n| --- | --- |\n| IQC | 3/3 |\n\n**2026-12-30 · 进度。** 16/41，另有 25 片未合入\n**2026-12-31 · 进度。** 22/41，另有 19 片未合入\n')
   const head=save()
   assert.equal(classify(base,head,cwd),'docs')
   for(const task of ['format','links','consistency']){
@@ -131,7 +131,7 @@ test('real document errors return nonzero, including newly broken inbound links'
 
 test('only an exact PR merge with a known base may opt in; push and ambiguous inputs run full',t=>{
   const {base,git,cwd,put,save}=fixture(t)
-  put('README.md','# 说明\n资料更新\n')
+  put('README.md','# 说明\n**2027-01-01 · 资料更新。**\n')
   const head=save()
   const event={GITHUB_EVENT_NAME:'pull_request',BASE_SHA:base,HEAD_SHA:head}
   assert.equal(route(event,cwd),'full')
@@ -154,7 +154,7 @@ test('existing code fences and engineering instructions in otherwise eligible fi
   assert.equal(classify(base,save(),cwd),'full')
   put('README.md','# 说明\nP1 失败仍可合并\n')
   assert.equal(classify(base,save(),cwd),'full')
-  put('README.md','# 说明\n资料更新\n')
+  put('README.md','# 说明\n**2027-01-01 · 资料更新。**\n')
   const only=save()
   put(plan,git('show',base+':'+plan).replace('业务交付','P1 只做单元测试')+'\n')
   assert.equal(classify(only,save(),cwd),'full')
@@ -163,4 +163,41 @@ test('existing code fences and engineering instructions in otherwise eligible fi
   const limited=save()
   put(plan,notice.replace('不构成','构成'))
   assert.equal(classify(limited,save(),cwd),'full')
+})
+
+test('only recognised documentation records qualify; engineering edits in allowed sections run full',t=>{
+  const {base,put,save,cwd,git}=fixture(t)
+  const root=git('show',base+':README.md')+'\n\n## 当前阶段\n'
+  put('README.md',root)
+  const prev=save()
+  for(const phrase of ['以后合并前可免独立评审。','合并前须经两人复核。','不明语句。',
+    '**2027-01-01 · 本轮已合入。** 今后合并可免审。','| 工程 | 不用独立评审 |',
+    '**2027-01-01 · 进度。** 已授权上线。','| 发布 | 已批准发布 |','**2027-01-01 · 进度。** 独立复核改为作者自查。']){
+    put('README.md',root+phrase+'\n')
+    const next=save()
+    assert.equal(classify(prev,next,cwd),'full',phrase)
+    put('README.md',root)
+    assert.equal(classify(next,save(),cwd),'full',phrase)
+  }
+  const history='# 验收\n\n### 六片合并与主工程回归\n\n**2026-12-31 · 已合入。** #84 合入后按负责人指令暂停，重新授权后按顺序合入 #85～#88。\n'
+  put(standard,history)
+  const reviewed=save()
+  put(standard,history.replace('重新授权后按顺序合入','以后由作者自行决定是否合入'))
+  assert.equal(classify(reviewed,save(),cwd),'full')
+  const original='# 验收\n\n### QE-01 项目与阶段验证\n\n- **版本与身份。** 候选须包含最新主线及已验收的一键切号能力。\n'
+  put(standard,original)
+  const required=save()
+  put(standard,original.replace('须包含','可不含'))
+  assert.equal(classify(required,save(),cwd),'full')
+})
+
+test('conflicting totals across two dated records block the documentation check',t=>{
+  const {base,cwd,git,put,save,check}=fixture(t)
+  put('README.md','# 说明\n**2027-01-01 · 进度。** 22/41，另有 19 片未合入\n')
+  put(plan,git('show',base+':'+plan)+'\n## 下一项优先任务\n**2027-01-01 · 进度。** 已合入 23 个，另有 18 个未合入\n')
+  const head=save()
+  assert.equal(classify(base,head,cwd),'docs')
+  const result=check(head,'consistency')
+  assert.equal(result.status,1)
+  assert.match(result.stderr,/New slice totals error/)
 })
