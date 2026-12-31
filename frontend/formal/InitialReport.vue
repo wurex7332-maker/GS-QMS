@@ -1,6 +1,7 @@
 <script setup>
 import {computed} from 'vue'
 import {ElTable,ElTableColumn,ElTag} from 'element-plus'
+import LabelHistory from './LabelHistory.vue'
 import PurchaseTrace from './PurchaseTrace.vue'
 import Flow01Trace from './Flow01Trace.vue'
 import VisualCheck from '../src/VisualCheck.vue'
@@ -27,6 +28,7 @@ const isBad=v=>['超差','异常'].includes(v)
     <b>初检结论</b><strong :class="{bad:report.decision==='不合格'}">{{report.decision}}</strong>
     <ElTag :type="report.status==='待处置'?'warning':'primary'">{{report.status}}</ElTag>
     <span v-if="report.flow?.effective">生效处置　{{report.flow.effective}}</span>
+    <span v-if="report.labeling?.label">{{report.status==='待贴标'?'应贴':'已贴'}} · {{report.labeling.label}}</span>
     <span>检验员　{{report.inspector}}</span><span>提交时间　{{beijing(report.submitted)}}</span>
   </div>
   <div class="facts">
@@ -77,6 +79,7 @@ const isBad=v=>['超差','异常'].includes(v)
     </div>
     <small v-if="report.body.points.some(p=>p.readingMode==='通止组合')">{{gaugeLegend}}</small>
   </template>
+  <LabelHistory :state="report.labeling"/>
   <PurchaseTrace :info="report.flow?.purchase"/>
 </section>
 </template>

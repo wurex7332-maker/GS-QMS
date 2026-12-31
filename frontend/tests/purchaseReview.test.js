@@ -7,6 +7,7 @@ test('FLOW-03 manager exception after self disposition is readable without a sig
   const request=async action=>{
     if(action==='initialRead')return {id:'r',decision:'不合格'}
     if(action==='flowStatus')return {history:[{action:'self',result:'退货'}],status:'待贴标',effective:null}
+    if(action==='labelTrace')return {stage:'待贴标',outcome:'特采'}
     if(action==='purchaseTrace')return {effective:'特采',signing:false,reviewed:true}
     throw Error(action)
   }

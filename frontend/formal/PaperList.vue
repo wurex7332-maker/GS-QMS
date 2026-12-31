@@ -1,5 +1,6 @@
 <script setup>
-import {computed,ref,onMounted,onUnmounted,nextTick} from 'vue'
+import {labelKey} from './labelClient'
+import {computed,ref,inject,watch,onMounted,onUnmounted,nextTick} from 'vue'
 import {ElConfigProvider,ElButton,ElInput,ElSelect,ElOption,ElTable,ElTableColumn,ElTag,ElRadioGroup,ElRadioButton,ElDatePicker} from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn.mjs'
 import {Search,Document,Tickets} from '@element-plus/icons-vue'
@@ -15,18 +16,28 @@ restoreSite(f,home.value,showSite.value)
 const hasSites=computed(()=>!!sites.value.length)
 const all=computed(()=>paperRows(home.value))
 const mine=computed(()=>all.value.filter(r=>r.mine))
-const due=computed(()=>mine.value.filter(r=>r.initial?.flow?.labelDue))
+const due=computed(()=>mine.value.filter(r=>r.initial?.flow?.labelDue&&r.status==='待贴标'))
 const shared=computed(()=>all.value.filter(r=>r.shared))
 const scope=computed(()=>f.scope==='mine'?mine.value:f.scope==='shared'?shared.value:all.value)
 const options=values=>Array.from(new Set(values.filter(Boolean)))
 const matches=computed(()=>filterRows(all.value,f))
 const statuses=computed(()=>['全部','未检','检验中','草稿','来源待核实','已建批',
-  ...['待贴标','待处置','待签核'].filter(s=>all.value.some(r=>r.status===s))])
+  ...['待贴标','待复检','待人工核对','待处置','待签核'].filter(s=>s===f.status||all.value.some(r=>r.status===s))])
 const rowsFor=s=>s==='全部'?matches.value:matches.value.filter(r=>r.status===s)
 const rows=computed(()=>rowsFor(f.status))
 const extra=computed(()=>props.other.filter(r=>(f.scope!=='mine'||r.op)&&
   [r.progress,r.result,areas[r.area],operations[r.op]].some(v=>v?.toLowerCase().includes(f.otherSearch?.trim().toLowerCase()||''))))
 const table=ref()
+const labels=inject(labelKey)
+const checked=ref([])
+const picking=computed(()=>f.status==='待贴标')
+const canMark=r=>!!r.initial?.labeling?.target&&r.status==='待贴标'
+const showLabels=computed(()=>rows.value.some(canMark))
+watch([()=>f.scope,()=>f.status,()=>f.site,()=>f.dates,()=>f.person,()=>f.search,()=>f.supplier,
+  ()=>f.legacy,()=>props.data],()=>{
+  checked.value=[]
+  table.value?.clearSelection()
+},{deep:true,flush:'sync'})
 const tick=ref(Date.parse(home.value?.now))
 let timer,frame
 const {top,left}=f
@@ -97,10 +108,16 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
     </ElSelect>
     <ElButton size="small" @click="reset()">重置筛选</ElButton>
    </div>
-   <ElTable :data="rows" ref="table" row-key="key" :max-height="compact?414:620" :default-sort="f.sort.prop?f.sort:undefined"
+   <div class="tools" v-if="picking">
+     <small>{{checked.length?'已选 '+checked.length+' 批，按各批应贴标签确认。':'仅勾选本人已实际贴标的批次。'}}</small>
+     <ElButton type="success" size="small" :disabled="!checked.length||labels.locked||labels.stale"
+       @click="labels.mark(rows,checked)">批量确认已贴标</ElButton>
+   </div>
+   <ElTable :data="rows" ref="table" @selection-change="items=>checked=items" row-key="key" :max-height="compact?414:620" :default-sort="f.sort.prop?f.sort:undefined"
      @sort-change="({prop,order})=>f.sort=order?{prop,order}:{}" @scroll="({scrollLeft,scrollTop})=>{f.top=scrollTop;f.left=scrollLeft}"
      :row-class-name="({row})=>row.key===f.selected?'current-row':''"
      :empty-text="f.search.trim()?'当前范围没有匹配记录，请核对筛选条件或在开始来料检验中核对收货单号':'当前范围无匹配纸单，可切换工作范围或重置筛选'">
+    <ElTableColumn v-if="picking" type="selection" width="46" fixed :selectable="canMark"/>
     <ElTableColumn prop="paper.number" label="收货单号" min-width="134" sortable fixed/>
     <ElTableColumn v-if="showSite" prop="site.name" label="收货厂区" min-width="122" sortable/>
     <ElTableColumn prop="paper.lot" label="来料批次" min-width="118" sortable/>
@@ -110,6 +127,7 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
     <ElTableColumn prop="paper.quantity" label="数量" width="86" align="right" sortable/>
     <ElTableColumn prop="status" label="检验状态" min-width="119" sortable><template #default="{row}">
       <ElTag size="small" :type="color(row)">{{row.status}}</ElTag>
+      <b v-if="row.status==='待贴标'&&row.initial?.labeling?.label"> {{row.initial.labeling.label}}</b>
       <small v-if="row.initial">{{row.initial.decision}}{{row.initial.flow?.effective?' · '+row.initial.flow.effective:''}}</small>
       <small v-else-if="row.draft?.saved">{{row.draft.filled}} / {{row.draft.total}} 格</small>
     </template></ElTableColumn>
@@ -123,10 +141,12 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
     <ElTableColumn v-if="!compact" prop="started" label="进入初检" min-width="158" sortable><template #default="{row}">{{row.started?stamp(row.started):'—'}}</template></ElTableColumn>
     <ElTableColumn v-if="!compact" prop="saved" label="首次保存" min-width="158" sortable><template #default="{row}">{{row.saved?stamp(row.saved):'—'}}</template></ElTableColumn>
     <ElTableColumn v-if="!compact" label="草稿保存时间" min-width="158"><template #default="{row}">{{row.draft?.saved?stamp(row.draft.saved):'—'}}</template></ElTableColumn>
-    <ElTableColumn label="操作" :width="all.some(r=>r.draft?.canTransfer)?180:112" fixed="right" align="center"><template #default="{row}">
+    <ElTableColumn label="操作" :width="showLabels?204:all.some(r=>r.draft?.canTransfer)?180:112" fixed="right" align="center"><template #default="{row}">
       <div class="buttons">
-      <small v-if="!row.action">无查阅权限</small>
-      <ElButton v-else size="small" :type="row.action.startsWith('查看')?'default':'primary'" @click="open(row)">{{row.action}}</ElButton>
+      <ElButton v-if="canMark(row)" type="success" size="small" :disabled="labels.locked||labels.stale"
+        @click="labels.mark(rows,[row])">确认已贴标</ElButton>
+      <small v-if="!row.action&&!canMark(row)">无查阅权限</small>
+      <ElButton v-if="row.action" :disabled="labels.locked" size="small" :type="row.action.startsWith('查看')?'default':'primary'" @click="open(row)">{{row.action}}</ElButton>
       <ElButton v-if="row.draft?.canTransfer" size="small" @click="f.selected=row.key;emit('open','transfer',row)">转交</ElButton>
       </div>
     </template></ElTableColumn>

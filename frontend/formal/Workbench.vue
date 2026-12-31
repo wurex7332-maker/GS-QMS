@@ -1,4 +1,6 @@
 <script setup>
+import {useLabels} from './useLabels'
+import LabelNotice from './LabelNotice.vue'
 import {actionLabels} from './actionLabels.js'
 import {condition as roleCondition} from './roleScope.js'
 import {computed,nextTick,reactive,onMounted,onUnmounted,ref,shallowRef} from 'vue'
@@ -32,6 +34,7 @@ const assigned=computed(()=>data.value?.tasks.filter(t=>['ledger','reports'].inc
 const other=computed(()=>incomingRows(assigned.value,lists.value.ledger??[]))
 const personal=computed(()=>paperRows(data.value?.paper).filter(r=>r.mine).length)
 function openPaper(mode,item){
+  if(labeling.locked)return
   position[view.value]=window.scrollY
   paperView.value={mode,item,home:data.value.paper,source:view.value}
 }
@@ -185,10 +188,11 @@ import Layout from '../src/AppFrameLayout.vue'
 import logo from '../public/gs.svg?inline'
 import {areas,operations,profiles} from '../../backend/src/permission'
 const props=defineProps(['actor','call','busy','error','locked','canLeave','adminMode','pendingAccount'])
+const labeling=useLabels(props,()=>load())
 const emit=defineEmits(['logout','adminTab'])
 const adminPages=[{id:'accounts',title:'组织人员',icon:User},{id:'roles',title:'角色管理',icon:Key},{id:'history',title:'授权记录',icon:Clock}]
 async function navigate(id){
-  if(signatures.value?.opened||purchases.value?.opened)return
+  if(labeling.busy||signatures.value?.opened||purchases.value?.opened)return
   if(paperView.value){
     if(!paperPage.value||!await paperDialog.value?.canLeave())return
     paperView.value=null
@@ -206,7 +210,7 @@ async function navigate(id){
   await load('admin')
 }
 async function exit(){
-  if(signatures.value?.locked||purchases.value?.locked)return
+  if(labeling.locked||signatures.value?.locked||purchases.value?.locked)return
   if(decisionPage.value&&!await decisionPage.value.canLeave())return
   if(personalPage.value&&!await personalPage.value.canLeave())return
   if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
@@ -291,6 +295,7 @@ function operationsText(r){
   return actionLabels(r.ops,r.area,r.profile).join('、')||(r.ops.includes('view')?'仅查看':'暂无')
 }
 function condition(r){
+  if(r.area==='ledger'&&r.ops.includes('inspect'))return [roleCondition(r.profile),'贴标限当前经办且结果有效的批次',...r.reasons].filter(Boolean).join(' · ')
   if(r.area==='templates')return r.reasons.join(' · ')||[
     r.ops.includes('maintain')?'复制须在同一角色内覆盖源料号和目标料号':'',
     r.ops.includes('raise')?'来源有歧义时可提交':'',
@@ -328,7 +333,7 @@ async function drill(id){
   }finally{if(n===serial)loading.value=false}
 }
 async function load(next=view.value,open=false,keepPage=0,locate,requested){
-  if(signatures.value?.opened||purchases.value?.opened)return
+  if(labeling.busy||signatures.value?.opened||purchases.value?.opened)return
   if(decisionPage.value&&!await decisionPage.value.canLeave())return
   if(personalPage.value&&!await personalPage.value.canLeave())return
   if(editor.value?.opened)return
@@ -418,6 +423,7 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
     else if(!d.qe)projectNotice.value=''
     directory.value=roster;access.value=rights;lists.value=homeRows
     if(next!=='reports')initialHistory.detail=null
+    labeling.clear()
     data.value=d;view.value=next;snapshot.value=result;rows.value=result?.rows??[];show.value=open
     if(!paperPage.value&&next in position)nextTick(()=>{if(n===serial)window.scrollTo(0,position[next])})
     const expires=Math.min(result?Date.parse(result.expires):Infinity,...d.rights.filter(r=>r.until).map(r=>Date.parse(r.until)))
@@ -434,7 +440,7 @@ function visibleProjects(){
   if(!document.hidden&&data.value?.qe)void refreshScope(true)
 }
 function focused(){
-  if(signatures.value?.opened||purchases.value?.opened)return
+  if(labeling.busy||signatures.value?.opened||purchases.value?.opened)return
   if(decisionPage.value)return
   if(personalPage.value)return
   if(ledgerPage.value||editor.value?.opened||editor.value?.busy)return visibleProjects()
@@ -466,7 +472,7 @@ onUnmounted(()=>{
         <span class="auth-avatar">{{actor.name[0]}}</span><b>{{actor.name}}</b>
         <span>{{actor.duty==='primary'?'主管理员':'备用管理员'}}</span>
         <ElButton :disabled="locked||busy||pendingAccount" @click="load('home')">返回工作台</ElButton>
-        <ElButton :disabled="busy||signatures?.locked||purchases?.locked" text :icon="SwitchButton" @click="exit">退出登录</ElButton>
+        <ElButton :disabled="busy||labeling.locked||signatures?.locked||purchases?.locked" text :icon="SwitchButton" @click="exit">退出登录</ElButton>
       </div>
     </div>
     <header v-else-if="!paperPage" class="desk-bar" :class="qe&&!iqc?'qdesk-heading qhead':'desk-titlebar'">
@@ -485,8 +491,9 @@ onUnmounted(()=>{
       <ElButton size="small" v-if="actor.duty" :disabled="locked||busy" @click="navigate('accounts')">账号管理</ElButton>
       <ElButton v-if="view!=='issues'||!ledgerPage" size="small" :loading="loading" @click="load()">刷新工作台</ElButton>
       <ElButton size="small" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
-      <ElButton size="small" :disabled="busy||signatures?.locked||purchases?.locked" @click="exit">退出登录</ElButton>
+      <ElButton size="small" :disabled="busy||labeling.locked||signatures?.locked||purchases?.locked" @click="exit">退出登录</ElButton>
     </header>
+    <LabelNotice v-if="!paperPage"/>
     <PurchaseWorkspace ref="purchases" :actor="actor" :call="call" @refresh="load()"/>
     <Flow02Workspace ref="signatures" :actor="actor" :call="call" @refresh="load('home')"/>
     <MeasureReceipts :actor="actor" :call="call" :editing="personalPage?.editing||ledgerPage?.editing||decisionPage?.editing"/>

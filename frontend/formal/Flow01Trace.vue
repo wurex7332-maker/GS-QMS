@@ -31,7 +31,7 @@ const seatNames={engineering:'工程',qe:'QE'}
 
   </p>
   <p v-else-if="flow.status==='待签核'">工程与 QE 意见尚未签齐，处置未生效。</p>
-  <p v-if="flow.effective==='特采'">可贴特采标</p>
+  <p v-if="flow.effective==='特采'&&report.status==='待贴标'">可贴特采标</p>
   <details v-if="flow.history.length"><summary>本批处置履历（{{flow.history.length}}）</summary>
     <p v-for="(e,i) in flow.history" :key="i">{{beijing(e.at)}}　{{e.author}}　
       {{e.action==='take'?'接手处置 · 原经办人 '+e.from:e.action==='request'?'提交工程和 QE':'自主处置 · '+e.result}}

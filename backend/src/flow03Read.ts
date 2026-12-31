@@ -4,6 +4,7 @@ import type {Session} from './authContract.ts'
 import {project,type Grant,type Facts} from './permission.ts'
 import {deny} from './authRoutes.ts'
 import {reportFacts,readable,mayReadOpinions,selectReport,source,type RecordRow} from './initialAccess.ts'
+import {labelRead} from './flow04Read.ts'
 import {reportDetail} from './initialService.ts'
 import {history} from './flow01Read.ts'
 import {trace} from './flow02Projection.ts'
@@ -13,16 +14,16 @@ import {purchasePlan,purchaseGrant,purchaseRole} from './flow03Rules.ts'
 
 export type PurchaseRow=RecordRow & {
   stage:Item['stage'],effective:Item['effective'],origin:string|null,ended:boolean,reviewed:string|null,
-  sequence:number,last:string|null,applicant:string|null,pending:boolean,signatures:number,
+  labelVersion:number,sequence:number,last:string|null,applicant:string|null,pending:boolean,signatures:number,
   lastRule:string|null,active:string|null,flowVersion:number,signing:boolean,compatible:boolean
 }
-const rows=selectReport+`,p.progress stage,p.effective,p.origin,p.ended,p.reviewed,
+const rows=selectReport+`,p.progress stage,p.effective,p.origin,p.ended,p.reviewed,l.version as "labelVersion",
   coalesce(h.version,0) as sequence,h.request_id as last,h.actor applicant,h.rule as "lastRule",
   coalesce(h.action='apply',false) pending,coalesce(f.version,0) as "flowVersion",
   coalesce(f.action='request',false) signing,
   (select count(*)::int from iqc_sign_vote v where v.source=f.request_id) signatures,
   (select rule from iqc_purchase_rule where valid_from<=clock_timestamp() order by valid_from desc limit 1) active`+
-  source+` join iqc_purchase_progress p on p.report=r.id
+  source+` join iqc_purchase_progress p on p.report=r.id join iqc_label_state l on l.report=r.id
   left join lateral (select * from iqc_flow_event where report=r.id order by version desc limit 1) f on true
   left join lateral (select * from iqc_purchase_event where report=r.id order by version desc limit 1) h on true
   where r.conclusion='不合格'`
@@ -41,7 +42,7 @@ export async function purchaseRow(db:Client,report:string){
 export function offer(r:PurchaseRow,purpose:Purpose,actor:Session,role:Roles[number]):Item{
   // An applicant's own review is not an approved path, even via another account.
   const conflict=!r.compatible||purpose==='review'&&r.applicant===actor.person
-  const expected=hash('sha256',JSON.stringify([r.id,r.flowVersion,r.signatures,r.origin,r.sequence,r.last,
+  const expected=hash('sha256',JSON.stringify([r.id,r.labelVersion,r.flowVersion,r.signatures,r.origin,r.sequence,r.last,
     r.active,actor.person,actor.account,role.id,role.version,purpose]))
   return {report:r.id,number:r.number,paper:r.paper.number,site:r.siteName,code:r.paper.code,
     name:r.name,supplier:r.paper.supplier,purpose,stage:r.stage,effective:r.effective,pending:r.pending,
@@ -93,7 +94,7 @@ export async function purchaseHistory(db:Client,actor:Session,roles:Roles,r:Purc
     signing:r.signing,pending:r.pending,ended:r.ended,effective:r.effective,reviewed:!!r.reviewed}
 }
 
-export async function purchaseDetail(db:Client,actor:Session,roles:Roles,input:unknown,root:string){
+export async function purchaseDetail(db:Client,actor:Session,roles:Roles,input:unknown,root:string,includeLabels=false){
   const {report,purpose,expected}=purchaseApi.purchaseRead.input.parse(input)
   const r=await purchaseRow(db,report)
   const role=purchaseGrant(roles,actor,r,purpose)
@@ -105,6 +106,7 @@ export async function purchaseDetail(db:Client,actor:Session,roles:Roles,input:u
   const timeline=await purchaseHistory(db,actor,only,r)
   const original=await history(db,actor,only,report)
   const signing=r.signing?await trace(db,actor,only,report):null
+  const labeling=includeLabels?await labelRead({db,actor,roles:only,sites:[]},'labelTrace',{report}):null
   if(!live(role))deny(403)
-  return {report:detail,item,trace:timeline,flow:{...original,effective:r.effective==='特采'?null:r.effective},signing}
+  return {...labeling?{labeling}:{},report:detail,item,trace:timeline,flow:{...original,effective:r.effective==='特采'?null:r.effective},signing}
 }

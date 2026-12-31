@@ -1,4 +1,6 @@
 import {draftApi,type DraftAction} from './draftContract.ts'
+import {labelApi,type LabelAction} from './flow04Contract.ts'
+import {handleLabels} from './flow04Service.ts'
 import {purchaseApi,type PurchaseAction} from './flow03Contract.ts'
 import {handlePurchase} from './flow03Service.ts'
 import {flow02Api,type Flow02Action} from './flow02Contract.ts'
@@ -188,7 +190,7 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
     async function apply(){
       if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
       // Serialize short administrative changes to avoid opposite-order peer locks.
-      if(cmd || kind in purchaseApi || kind in flow02Api || kind in flowApi || kind in initialApi || kind in issueApi || kind in draftApi || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
+      if(cmd || kind in labelApi || kind in purchaseApi || kind in flow02Api || kind in flowApi || kind in initialApi || kind in issueApi || kind in draftApi || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
       // Login replaces the cookie's previous session. Wait for that session's
       // admitted work; queued requests must read it again after this lock.
       if(ctx.cookie) await lockRequest(db,['auth_session',digest(ctx.cookie)])
@@ -200,6 +202,11 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return result
       }
       const actor=await current(db,ctx,epoch,kind)
+      if(kind in labelApi){
+        const data=await handleLabels(db,actor,kind as LabelAction,input,ctx.id,root)
+        await current(db,ctx,epoch,kind)
+        return {data}
+      }
       if(kind in purchaseApi){
         const data=await handlePurchase(db,actor,kind as PurchaseAction,input,ctx.id,root)
         await current(db,ctx,epoch,kind)

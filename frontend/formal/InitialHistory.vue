@@ -81,7 +81,7 @@ onUnmounted(()=>{seq++})
     <ElInput v-model="query" :prefix-icon="Search" aria-label="搜索历史报告" placeholder="单号、批次、报告号、料号或品名" clearable/>
     <ElSelect v-model="supplier" filterable clearable placeholder="全部供应商"><ElOption v-for="s in unique(rows.map(r=>r.paper.supplier))" :key="s" :value="s"/></ElSelect>
     <ElSelect v-model="inspector" clearable placeholder="全部检验员"><ElOption v-for="s in unique(rows.map(r=>r.inspector))" :key="s" :value="s"/></ElSelect>
-    <ElSelect v-model="status" :persistent="false" clearable placeholder="全部进度"><ElOption v-for="s in ['待贴标','待处置','待签核']" :key="s" :value="s"/></ElSelect>
+    <ElSelect v-model="status" :persistent="false" clearable placeholder="全部进度"><ElOption v-for="s in ['待贴标','待处置','待签核','待复检','已完成','待人工核对']" :key="s" :value="s"/></ElSelect>
     <small>{{busy?'读取中…':'共 '+filtered.length+' 份初检报告'}}</small>
    </div>
    <ElTable v-if="!busy||rows.length" ref="table" row-key="id" :row-class-name="({row})=>row.id===selected?'selected':''"

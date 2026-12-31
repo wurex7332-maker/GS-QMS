@@ -38,13 +38,14 @@ async function close(){
 }
 function display(data){
   const {report,item,flow,signing,trace}=data
-  return {...report,status:item.stage,flow:{...flow,signing,purchase:trace,effective:item.effective}}
+  return {...report,status:report.labeling?.stage??item.stage,flow:{...flow,signing,purchase:trace,effective:item.effective}}
 }
 async function read(row){
   const n=++seq
   if(document.hidden)return
   const {purpose,report,expected}=row
-  const data=await props.call('purchaseRead',{purpose,report,expected})
+  const data=await props.call('purchaseReadV2',{purpose,report,expected})
+  data.report.labeling=data.labeling
   if(seq===n&&opened.value&&!document.hidden)documentView.value=data
 }
 async function open(row){

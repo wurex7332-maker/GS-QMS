@@ -37,7 +37,7 @@ export async function setupPurchase(t){
     await act(b,ref.report,'apply','生产急用 '+number)
     return ref
   }
-  async function self(number){
+  async function self(number,result='退货'){
     const {record}=await call(a,'templateReadV2',{code:'IN-100'})
     const body=emptyDraft(record)
     body.decision='不合格'
@@ -45,7 +45,7 @@ export async function setupPurchase(t){
     Object.assign(body.visual,{actual:'30',defects:'0',decision:'合格'})
     const ref=await call(a,'flowApply',{key:key(),initial:{
       startId:await x.start(a,number,'虚构试用','IN-100'),expected:0,body},
-      intent:{kind:'self',result:'退货',note:'原始判定'}})
+      intent:{kind:'self',result,note:'原始判定'}})
     await relate(ref.report)
     return ref.report
   }

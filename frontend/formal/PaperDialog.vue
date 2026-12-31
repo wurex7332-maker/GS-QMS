@@ -1,5 +1,7 @@
 <script setup>
-import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
+import {labelKey} from './labelClient'
+import LabelNotice from './LabelNotice.vue'
+import {computed,inject,ref,watch,onMounted,onUnmounted} from 'vue'
 import {ElButton,ElInput,ElSelect,ElOption,ElAutocomplete,ElForm,ElFormItem,ElDatePicker,ElTag,ElMessage} from 'element-plus'
 import {ElDialog,ElMessageBox,mayDiscard} from '../src/iqcDialog'
 import {paperApi,sheet,deadline,plan,calendarIssue} from '../../backend/src/paperContract'
@@ -22,6 +24,7 @@ import {version} from './standards'
 import {ArrowLeft} from '@element-plus/icons-vue'
 import {receiving,beijing as dateTime} from './paperRows'
 
+const labels=inject(labelKey),markNote=ref('')
 const props=defineProps(['view','actor','call'])
 const emit=defineEmits(['close','page'])
 const {home,item}=props.view
@@ -51,7 +54,7 @@ async function submitInitial(){
     return send('initialSubmit',initial)
   })
 }
-let reportRead=0
+let reportRead=0,submittedToken=''
 async function openSubmitted(result,refresh=false){
   const serial=++reportRead
   receipt.value=result
@@ -74,7 +77,13 @@ async function openSubmitted(result,refresh=false){
     const id=receipt.value.id
     if(!id){problem.value='暂无本报告查阅权限';return}
     const report=await readWithFlow(props.call,'initialRead',{id})
-    if(serial===reportRead)submitted.value=report
+    if(serial!==reportRead)return
+    if(markNote.value&&submittedToken&&report.labeling?.target?.expected!==submittedToken){
+      changed('贴标依据已变化，请保留原备注并重新核对。')
+      return
+    }
+    submittedToken=report.labeling?.target?.expected
+    submitted.value=report
   }catch(e){if(serial===reportRead)problem.value=e.status===403?'暂无本报告查阅权限':'报告读取失败，原提交结果不变。请重新读取。'}
 }
 async function applyFlow(take=false){
@@ -119,7 +128,7 @@ const editing=computed(()=>['new','known'].includes(mode.value))
 const canStart=computed(()=>mode.value==='known'?current.value?.canStart:site.value?.start)
 const waiting=computed(()=>['active','known'].includes(mode.value)&&current.value?.waiting)
 watch(()=>props.view.home,latest=>{
-  if(busy.value||pending.value)return
+  if(busy.value||pending.value||labels.busy)return
   if(receipt.value){
     const row=latest.batches.find(r=>r.id===receipt.value.batch)?.initial
     if(!row||row.flow?.version!==receipt.value.flow?.version||
@@ -192,8 +201,15 @@ function draftData(){
   delete visual.recommended
   return {...form.value,visual}
 }
-const snapshot=()=>JSON.stringify([paper.value,calendar.value,note.value,receiver.value,draftData(),upgrade.value,disposition.userInput.value])
+const snapshot=()=>JSON.stringify([markNote.value,paper.value,calendar.value,note.value,receiver.value,draftData(),upgrade.value,disposition.userInput.value])
 let baseline=snapshot(),seq=0
+watch(()=>labels.succeeded,()=>{
+  if(receipt.value){
+    markNote.value=''
+    submitted.value=null
+    baseline=snapshot()
+  }
+},{flush:'sync'})
 const standards=ref(),sourceError=ref('')
 let reading=0
 const reload=ref(0)
@@ -301,10 +317,10 @@ function saveDraft(){
     ...(upgrade.value?{upgrade:upgrade.value}:{})}))
 }
 async function leave(target){
-  if(busy.value||editingPhotos.value||loading.value||pending.value)return
+  if(labels.busy||busy.value||editingPhotos.value||loading.value||pending.value)return
   if(await mayDiscard(baseline!==snapshot(),'本次检验输入'))emit('close',target)
 }
-defineExpose({busy,canLeave:async()=>!busy.value&&!editingPhotos.value&&!loading.value&&!pending.value&&await mayDiscard(baseline!==snapshot(),'本次检验输入'),
+defineExpose({busy,canLeave:async()=>!labels.busy&&!busy.value&&!editingPhotos.value&&!loading.value&&!pending.value&&await mayDiscard(baseline!==snapshot(),'本次检验输入'),
   protect:()=>{
     if(receipt.value){
       reportRead++
@@ -330,8 +346,22 @@ function warn(text,invalid=''){
 function guard(e){
   if(busy.value||editingPhotos.value||baseline!==snapshot()){e.preventDefault();e.returnValue=true}
 }
-onMounted(()=>{window.addEventListener('beforeunload',guard);loadTargets()})
-onUnmounted(()=>{seq++;window.removeEventListener('beforeunload',guard)})
+function checkReport(){
+  if(!receipt.value)return
+  reportRead++
+  submitted.value=null
+  if(!document.hidden&&!busy.value&&!labels.busy&&!stale.value)openSubmitted(receipt.value,true)
+}
+onMounted(()=>{
+  window.addEventListener('beforeunload',guard)
+  document.addEventListener('visibilitychange',checkReport)
+  loadTargets()
+})
+onUnmounted(()=>{
+  seq++;reportRead++
+  window.removeEventListener('beforeunload',guard)
+  document.removeEventListener('visibilitychange',checkReport)
+})
 async function close(){
   if(busy.value)return
   if(await mayDiscard(baseline!==snapshot(),'纸单或日历信息'))emit('close')
@@ -638,7 +668,14 @@ function saveCalendar(){
     <div v-if="problem" class="notice bad" role="alert">{{problem}}
       <ElButton v-if="receipt.id&&!stale&&!pending" @click="openSubmitted(receipt,true)">重新读取</ElButton>
     </div>
+    <LabelNotice/>
     <InitialReport v-if="submitted" :report="submitted"/>
+    <div v-if="submitted?.labeling?.target&&!stale" class="report-info label-form">
+      <b>应贴标签 · {{submitted.labeling.label}}</b>
+      <ElInput v-model="markNote" aria-label="贴标备注" maxlength="2000" placeholder="贴标备注（选填）" :disabled="labels.locked"/>
+      <ElButton type="success" :disabled="labels.locked||labels.stale||busy" @click="labels.mark([],[],{target:submitted.labeling.target,note:markNote})">确认已贴标</ElButton>
+    </div>
+    <p v-if="stale&&markNote">未提交的贴标备注　{{markNote}}</p>
     <div v-if="stale&&disposition.userInput.value" class="report-info">
       <b>本次未提交的输入 · 仅供核对</b>
       <p v-if="flowPlan.result">本次处置　{{flowPlan.result}}</p>
@@ -820,6 +857,8 @@ function saveCalendar(){
  </ElConfigProvider>
 </template>
 <style scoped>
+.label-form{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.label-form .el-input{flex:1 1 180px}
 .inspection{box-sizing:border-box;min-height:100vh;margin:auto;max-width:1700px;background:#f1f5fa;padding:18px clamp(14px,2.5vw,40px) 30px;color:#173553;font:14px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;overflow-wrap:anywhere}
 .back-row,.report-title,.basis,.timing,.notice{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .inspection .el-button{margin:0}
