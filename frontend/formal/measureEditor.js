@@ -2,6 +2,7 @@ import {reactive,onUnmounted,nextTick} from 'vue'
 import {ElMessage} from 'element-plus'
 import {measureRequest,settleOwn} from './measurePending'
 import {mayDiscard} from '../src/iqcDialog'
+import {attachDecisions} from './decisionEditor'
 import {live} from './measureRows'
 
 const copy=v=>JSON.parse(JSON.stringify(v))
@@ -37,11 +38,11 @@ export function useMeasures(props,role,reload,recheck){
   const request=(r,target=m.target)=>measureRequest(actor,role,r,target)
   const loc=r=>({id:r.id,issue:r.issue,ordinal:r.ordinal,role})
   const m=reactive({draft:null,row:null,modal:false,inline:false,owners:[],busy:false,processing:0,error:'',locked:false,waiting:false,
-    get editing(){return !!(m.modal||m.draft||m.busy||m.processing||m.waiting)},
-    get dirty(){return !!m.draft&&JSON.stringify(m.draft)!==m.initial},
-    get blocked(){return !!(m.busy||m.processing||m.waiting||m.locked)},
+    get editing(){return !!(m.review||m.modal||m.draft||m.busy||m.processing||m.waiting)},
+    get dirty(){return m.review?JSON.stringify(m.review)!==m.reviewInitial:!!m.draft&&JSON.stringify(m.draft)!==m.initial},
+    get blocked(){return !!(m.checkPending||m.busy||m.processing||m.waiting||m.locked)},
     processingImage(on){m.processing+=on?1:-1;m.processing=Math.max(0,m.processing)},
-    async allowed(){return !m.busy&&!m.processing&&await mayDiscard(m.dirty,'措施输入')},
+    async allowed(){return !m.busy&&!m.processing&&await mayDiscard(m.dirty,m.review?'验证输入':'措施输入')},
     async close(){
       if(!await m.allowed())return
       reset()
@@ -65,7 +66,7 @@ export function useMeasures(props,role,reload,recheck){
   })
   function reset(){
     token++
-    Object.assign(m,{row:null,draft:null,owners:[],initial:'',error:'',processing:0,busy:false,locked:false,waiting:false,inline:false,modal:false,target:'new'})
+    Object.assign(m,{review:null,reviewInitial:'',checkPending:false,row:null,draft:null,owners:[],initial:'',error:'',processing:0,busy:false,locked:false,waiting:false,inline:false,modal:false,target:'new'})
   }
   async function open(row,mode='',item=null,inline=false){
     if(m.busy||m.processing)return
@@ -86,7 +87,7 @@ export function useMeasures(props,role,reload,recheck){
     }
   }
   function edit(mode,old){
-    if(!m.row||m.draft||m.blocked)return
+    if(!m.row||m.draft||m.review||m.blocked)return
     m.target=old?.id||'new'
     if(request(m.row).read()){m.waiting=true;return verify()}
     const state=m.row.state
@@ -170,6 +171,7 @@ export function useMeasures(props,role,reload,recheck){
       }else m.error=e.status===422?'请核对日期、延期原因、负责人和措施内容，实际完成不能晚于公司今天。':e.message
     }finally{if(n===token)m.busy=false}
   }
+  if(!pe)attachDecisions(m,props,reload,recheck,()=>alive)
   onUnmounted(()=>{alive=false;token++})
   return m
 }

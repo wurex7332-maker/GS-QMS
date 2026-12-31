@@ -47,7 +47,13 @@ import ProjectEditor from './ProjectEditor.vue'
 import IssueLedger from './IssueLedger.vue'
 import PersonalImprovements from './PersonalImprovements.vue'
 import MeasureReceipts from './MeasureReceipts.vue'
+import DecisionQueue from './DecisionQueue.vue'
+const decisionPage=ref(),verifyState=reactive({tab:'当前待验证'})
 const ledgerPage=ref(),personalPage=ref()
+function openQueue(tab,issue){
+  Object.assign(verifyState,{tab,open:issue,selected:issue,top:0,q:'',id:'',grade:'',owner:'',lead:'',verifier:'',phase:''})
+  return load('verify')
+}
 const issueState=reactive({project:'',source:'home',books:{},locate:null})
 async function openIssues(id,issue,grade){
   if(view.value==='projects'||view.value==='home')issueState.source=view.value
@@ -96,7 +102,9 @@ function refreshScope(fresh=false){
       const notice=changeNotice(state.qe,result)
       editor.value?.reconcile(result)
       if(notice)projectNotice.value=notice
-      data.value={...state,qe:result,issues:items}
+      const queue=state.queue?await props.call('verifyQueue'):undefined
+      if(generation!==scopeGeneration||request!==serial||state!==data.value)return
+      data.value={...state,qe:result,issues:items,queue}
       if(view.value==='issues')await recheckLedger()
       if(deferredRefresh.value&&!editor.value?.opened)resumeProjects()
       return result
@@ -148,6 +156,7 @@ function resumeProjects(){
   if(deferredRefresh.value){deferredRefresh.value=false;load()}
 }
 function expireView(result){
+  if(decisionPage.value?.editing){clearIssueSnapshot();decisionPage.value.check();return}
   if(personalPage.value?.editing){personalPage.value.check();return}
   // Detach the expired query, not the open editor. Writes still use the original
   // revision, and the server always checks the current grant in the transaction.
@@ -191,6 +200,7 @@ async function navigate(id){
   await load('admin')
 }
 async function exit(){
+  if(decisionPage.value&&!await decisionPage.value.canLeave())return
   if(personalPage.value&&!await personalPage.value.canLeave())return
   if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
   if(await props.canLeave())emit('logout')
@@ -310,6 +320,7 @@ async function drill(id){
   }finally{if(n===serial)loading.value=false}
 }
 async function load(next=view.value,open=false,keepPage=0,locate,requested){
+  if(decisionPage.value&&!await decisionPage.value.canLeave())return
   if(personalPage.value&&!await personalPage.value.canLeave())return
   if(editor.value?.opened)return
   if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
@@ -380,6 +391,7 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
       d.locate=locate
       if(n!==serial)return
     }
+    if(next==='home'&&d.menu.includes('verify')&&d.qe)d.queue=await props.call('verifyQueue')
     const homeRows=next==='home'||ledger?await readHome(d,ledger):{}
     if(n!==serial)return
     const result=next==='home'||next==='admin'||next==='improvement'||ledger?null:
@@ -407,6 +419,7 @@ function visibleProjects(){
   if(!document.hidden&&data.value?.qe)void refreshScope(true)
 }
 function focused(){
+  if(decisionPage.value)return
   if(personalPage.value)return
   if(ledgerPage.value||editor.value?.opened||editor.value?.busy)return visibleProjects()
   if(view.value==='projects'&&!show.value&&!showDetail.value&&!loading.value)return load('projects')
@@ -458,7 +471,7 @@ onUnmounted(()=>{
       <ElButton size="small" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
       <ElButton size="small" :disabled="busy" @click="exit">退出登录</ElButton>
     </header>
-    <MeasureReceipts :actor="actor" :call="call" :editing="personalPage?.editing||ledgerPage?.editing"/>
+    <MeasureReceipts :actor="actor" :call="call" :editing="personalPage?.editing||ledgerPage?.editing||decisionPage?.editing"/>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
     <div v-if="view==='admin' && actor.duty" :inert="loading"><slot/></div>
     <div v-else-if="!paperPage" v-show="!deferredRefresh" class="formal-desk" :style="{visibility:checkingScope?'hidden':undefined}">
@@ -466,6 +479,7 @@ onUnmounted(()=>{
       <ProjectEditor v-if="data?.qe" ref="editor" :rechecking="checkingScope" :actor="actor" :drafts="drafts" :call="call" :info="data.qe"
         @refresh="reloadProjects" @closed="resumeProjects" @recheck="refreshScope(true)"/>
       <p v-if="error" role="alert">{{error}}</p>
+      <DecisionQueue v-if="data&&view==='verify'&&data.menu.includes('verify')" ref="decisionPage" :actor="actor" :call="call" :state="verifyState"/>
       <PersonalImprovements v-if="data&&(view==='improvement'||view==='home'&&personalHome)"
         ref="personalPage" :actor="actor" :call="call"/>
       <template v-if="data && view==='home'">
@@ -482,7 +496,7 @@ onUnmounted(()=>{
           <PaperList compact :data="data" :filters="filters.home" :other="other" :selected="selected"
             @open="openPaper" @go="openArea" @inspect="inspect"/>
         </IncomingHome>
-        <ProjectHome v-if="qe" :scroll="projectScroll.home" :actor="actor" @project="openProject" :data="data" :lists="lists" :empty-reason="emptyReason" :selected="selected" @open="load" @inspect="inspect" @issues="openIssues"/>
+        <ProjectHome v-if="qe" @queue="openQueue" :scroll="projectScroll.home" :actor="actor" @project="openProject" :data="data" :lists="lists" :empty-reason="emptyReason" :selected="selected" @open="load" @inspect="inspect" @issues="openIssues"/>
         <section v-if="sourceAreas.length||!data.menu.length" class="desk">
           <div class="links">
             <ElButton v-for="a in sourceAreas" :key="a" @click="load(a)">{{areas[a]}}</ElButton>
@@ -509,7 +523,7 @@ onUnmounted(()=>{
       <ProjectHome v-if="view==='projects'" full :data="data" :lists="{}" :actor="actor" :scroll="projectScroll.projects"
         :empty-reason="emptyReason" :selected="selected" @project="openProject"/>
       <InitialHistory ref="historyPage" v-if="view==='reports'" :call="call" :state="initialHistory"/>
-      <section v-if="snapshot&&!(view==='reports'&&(initialHistory.detail||!snapshot.total))&&(!['projects','issues'].includes(view)||snapshot.total||view==='issues'&&!data.issues?.length)" :inert="ledgerPage?.editing" class="desk">
+      <section v-if="snapshot&&(view!=='verify'||snapshot.total)&&!(view==='reports'&&(initialHistory.detail||!snapshot.total))&&(!['projects','issues'].includes(view)||snapshot.total||view==='issues'&&!data.issues?.length)" :inert="ledgerPage?.editing||decisionPage?.editing" class="desk">
       <div class="summary">
         <ElTag v-if="view==='reports'" type="info">其他授权记录 · 只读</ElTag>
         <span>数据截至 {{new Date(snapshot.cutoff).toLocaleString()}} · 共 {{snapshot.total}} 条</span>

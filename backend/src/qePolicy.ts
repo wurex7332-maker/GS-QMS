@@ -69,7 +69,15 @@ export async function projectPolicy(db:Client,person:string,account:string){
     if(action==='manage')return allows(g,p,'edit')
     return action==='view'||(g.profile==='qe'&&ops.includes(action)&&applicable(g,'issues',action))
   }
-  return {allows,issues,candidates,create,names,eligible,qualified:[...qualified.keys()]}
+  function decision(g:Source,p:Subject,op:'view'|'verify'|'close'){
+    if(!issues(g,p,'view'))return false
+    const ops=g.features.find(f=>f.area==='verify')?.ops
+    if(!ops?.includes('view'))return false
+    if(op==='view')return true
+    if(g.profile!=='qe'||!ops.includes('close')||!applicable(g,'verify','close'))return false
+    return person===p.lead||p.assist.includes(person)
+  }
+  return {allows,issues,decision,candidates,create,names,eligible,qualified:[...qualified.keys()]}
 }
 
 export async function qeScopeNames(db:Client){

@@ -1,4 +1,5 @@
 import {genericRecords,initialPreviewRows} from './initialAccess.ts'
+import {queueCounts} from './qeDecisionView.ts'
 import {measureContext,personalTasks} from './qeMeasureAccess.ts'
 import {projectPolicy,qeScopeNames} from './qePolicy.ts'
 import {readProjects} from './qeStore.ts'
@@ -140,6 +141,7 @@ async function describe(db:Client,person:string,account:string,roles:Parameters<
   const counts=new Map<string,number>(ids.length?(await db.query(
     'select project,count(*)::int n from qe_issue where project=any($1::uuid[]) group by project',[ids]
   )).rows.map(r=>[r.project,r.n]):[])
+  const checks=await queueCounts(db,projects.filter(p=>roles.some(g=>policy.decision(g,p,'view'))))
   const pe=hasPE?await measureContext(db,{person,account}):null
   const assigned=new Map<typeof roles[number],Awaited<ReturnType<typeof personalTasks>>>()
   if(pe)for(const g of roles)if(g.profile==='pe')assigned.set(g,await personalTasks(db,pe,[g],projects))
@@ -153,6 +155,18 @@ async function describe(db:Client,person:string,account:string,roles:Parameters<
         !['暂无接入记录','无符合职责与范围的记录'].includes(s))
       reasons.push(tasks.length?'仅本人当前指派或在用措施':'当前范围暂无本人改善事项')
       return {...item,count:tasks.length,ops,reasons}
+    }
+    if(item.area==='verify'){
+      const visible=projects.filter(p=>policy.decision(g,p,'view'))
+      if(!visible.length)return item
+      const ops=new Set<Op>(item.ops)
+      ops.add('view')
+      if(visible.some(p=>policy.decision(g,p,'verify')&&policy.decision(g,p,'close')))ops.add('close')
+      const reasons=item.reasons.filter(s=>!['暂无接入记录','无符合职责与范围的记录'].includes(s)&&
+        !(ops.has('close')&&s==='结案未满足办理条件'))
+      if(ops.has('close'))reasons.push('仅项目主负责或协助 QE 办理，结案另核本次在用措施')
+      const count=visible.reduce((n,p)=>n+(checks.get(p.id)??0),item.count)
+      return {...item,count,ops:[...ops],reasons}
     }
     if(item.area==='issues'){
       const visible=projects.filter(p=>policy.issues(g,p,'view'))

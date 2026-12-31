@@ -2,16 +2,19 @@
 import {computed} from 'vue'
 import {ElTag,ElButton,ElTable,ElTableColumn,ElDropdown,ElDropdownMenu,ElDropdownItem,ElInput,ElSelect,ElOption,ElAlert} from 'element-plus'
 import {Plus,EditPen} from '@element-plus/icons-vue'
+import DecisionPanel from './DecisionPanel.vue'
 import {ElDialog} from '../src/iqcDialog'
 import {live,sequence,measureTone,statusOf,photoKeys} from './measureRows'
 import Field from './MeasureField.vue'
 import Buttons from './MeasureButtons.vue'
 import History from './MeasureHistory.vue'
 import Pics from './MeasurePictures.vue'
-const props=defineProps(['editor','project','actor','loadImage'])
+const props=defineProps(['editor','project','actor','loadImage','returnLabel'])
 const m=props.editor
 const r=computed(()=>m.row),d=computed(()=>m.draft)
-const controls=computed(()=>r.value?.edit&&props.project?.edit&&!r.value.old&&!m.locked)
+const reviewable=computed(()=>!r.value.old&&r.value.decision?.read&&!r.value.decision.closed)
+const canCheck=computed(()=>reviewable.value&&r.value.decision.canVerify&&!m.locked)
+const controls=computed(()=>!m.review&&r.value?.edit&&props.project?.edit&&!r.value.old&&!m.locked)
 const current=computed(()=>live(r.value.state))
 const targets=computed(()=>current.value.filter(x=>x.id!==d.value?.old?.id))
 const draftRow=computed(()=>d.value?.mode==='save'?d.value:null)
@@ -37,6 +40,11 @@ function cell(a){if(controls.value&&!a.disposition&&!d.value)m.edit('save',a)}
         <b>{{r.serial}}　{{r.entry.description}}</b><ElTag size="small">{{r.phase}}</ElTag>
         <small>{{project?.name}} · {{project?.spec}}　/　{{r.entry.category}}　/　{{r.entry.grade}} 级　{{r.entry.part}} {{r.entry.code}}</small>
         <small class="right">登记人　{{r.author}}</small>
+      </div>
+      <div v-if="reviewable&&!only" class="decision-summary flex">
+        <b>{{r.decision.status}}</b>
+        <span>{{r.decision.block||'全部在用措施均已验证有效，可核对后确认结案。'}}</span>
+        <small class="right">有效控制 {{r.decision.steps.filter(x=>x.status==='有效控制').length}} / {{current.length}} 条在用措施</small>
       </div>
       <div v-if="only" :inert="m.blocked">
         <div class="flex bar"><ElTag>{{only.kind}}</ElTag><b>措施 {{sequence(only)}}　{{only.plan}}</b>
@@ -81,14 +89,18 @@ function cell(a){if(controls.value&&!a.disposition&&!d.value)m.edit('save',a)}
         <div v-if="d?.mode==='cause'" class="edit">
           <Field :editor="m" field="cause" label="原因分析"/><small>只记录原因，不生成措施。</small>
         </div>
-        <ElTable :data="rows" max-height="340" row-key="id" border empty-text="暂无措施" scrollbar-always-on
+        <ElTable :data="rows" :max-height="m.review?480:340" row-key="id"
+          :expand-row-keys="m.review?.target?[m.review.target]:[]" border empty-text="暂无措施" scrollbar-always-on
           :row-class-name="({row})=>writing(row)?'writing':row.disposition?'retired':''">
+          <ElTableColumn type="expand" width="1" class-name="hide-expand">
+            <template #default="{row}"><DecisionPanel :editor="m" :item="row"/></template>
+          </ElTableColumn>
           <ElTableColumn label="序号" width="60" align="center"><template #default="{row}">{{sequence(row)}}</template></ElTableColumn>
           <ElTableColumn v-for="[key,label,width] in fields" :key="key" :label="label" :min-width="width">
             <template #default="{row}">
               <div v-if="writing(row)"><Field :editor="m" :field="key" :label="label.replace(' *','')" size="small"/></div>
               <template v-else>
-                <button class="cellbtn" :disabled="!controls||!!d||!!row.disposition" @click="cell(row)">
+                <button class="cellbtn" :data-step="key==='plan'?row.id:undefined" :disabled="!controls||!!d||!!row.disposition" @click="cell(row)">
                   {{key==='owner'?format(row):row[key]||(key==='due'?'待补计划':'—')}}
                   <small v-if="key==='owner'&&row.owner&&!row.owner.ref">手填 · QE 代录</small>
                 </button>
@@ -99,8 +111,12 @@ function cell(a){if(controls.value&&!a.disposition&&!d.value)m.edit('save',a)}
           <ElTableColumn label="状态" width="92"><template #default="{row}">
             <ElTag v-if="row.id!=='new'" size="small" :type="measureTone(statusOf(row))">{{statusOf(row)}}</ElTag>
           </template></ElTableColumn>
-          <ElTableColumn label="操作" width="88" align="center" fixed="right">
+          <ElTableColumn label="操作" width="172" align="center" fixed="right">
             <template #default="{row}">
+              <ElButton v-if="row.step&&(row.step.check||canCheck&&row.step.status==='待验证')" :disabled="!!d||!!m.review||m.blocked"
+                :data-step="row.id" type="primary" plain size="small" :aria-label="'措施 '+sequence(row)+' 验证'"
+                @click="m.start(row.id)">{{m.review?.target===row.id?'验证中':row.step.check?'查看验证':'验证'}}</ElButton>
+              <small v-else-if="row.step?.stale">需重验</small>
               <small v-if="writing(row)">编辑中</small>
               <small v-else-if="row.disposition">{{row.disposition.reason}}</small>
               <ElDropdown v-else-if="controls" trigger="click" @command="v=>m.edit(v,row)" :disabled="!!d||m.blocked">
@@ -112,7 +128,7 @@ function cell(a){if(controls.value&&!a.disposition&&!d.value)m.edit('save',a)}
                   <ElDropdownItem command="cancel">取消措施</ElDropdownItem>
                 </ElDropdownMenu></template>
               </ElDropdown>
-              <small v-else>只读</small>
+              <small v-else-if="!row.step?.check&&!m.review">只读</small>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -126,7 +142,20 @@ function cell(a){if(controls.value&&!a.disposition&&!d.value)m.edit('save',a)}
           <small>确认后原措施仅供追溯，原责任人失去该条办理权。{{current.length===1?'取消最后一条措施后回到待分析。':''}}</small>
         </div>
       </template>
-      <Buttons v-if="!only" :editor="m"/>
+      <Buttons v-if="!only&&!m.review" :editor="m"/>
+      <div v-if="m.review?.action==='close'" class="edit">
+        <b>整项结案核对</b>
+        <div v-for="e in r.decision.events.filter(v=>r.decision.steps.some(s=>s.check===v.id))" :key="e.id">
+          措施 {{sequence(current.find(a=>a.id===e.target))}}　{{e.body.result}}　{{e.body.evidence}}　实际签核 {{e.author}}
+        </div>
+        <small>本次结案人　{{actor.name}}。确认后保留本轮全部依据，问题转为只读。</small>
+        <ElAlert v-if="m.error" :closable="false" type="warning" :title="m.error"/>
+        <div class="flex"><ElButton class="right" :disabled="m.busy" @click="m.cancelDecision">返回核对</ElButton>
+          <ElButton v-if="m.checkPending" type="primary" @click="m.recover">核对验证回执</ElButton>
+          <ElButton v-else type="success" :disabled="m.blocked||!canCheck||!r.decision.canClose||!!r.decision.block"
+            @click="m.submitDecision({action:'close'})">确认本次结案</ElButton>
+        </div>
+      </div>
       <small v-if="controls&&!d">点击已有措施编辑。在「更多」中改派、调期、取消或标记替代。取消和替代须填写原因。</small>
       <div v-if="r.timing&&current.length" class="flex bar">
         <b>本次在用措施</b><span>原预计 {{r.timing.original||'—'}}</span>
@@ -141,12 +170,20 @@ function cell(a){if(controls.value&&!a.disposition&&!d.value)m.edit('save',a)}
     </div>
     <template #footer>
       <Buttons v-if="only" :editor="m"><small>当前账号　{{actor.name}}</small></Buttons>
-      <div v-else class="flex"><ElButton :disabled="m.busy||!!m.processing" @click="m.close">返回台账</ElButton>
-        <small class="right">当前账号　{{actor.name}}</small></div>
+      <div v-else class="flex"><ElButton :disabled="m.busy||!!m.processing" @click="m.close">{{returnLabel||'返回台账'}}</ElButton>
+        <small class="right">当前账号　{{actor.name}}</small>
+        <template v-if="canCheck&&!m.review&&!d">
+          <ElButton v-if="r.decision.block&&r.decision.steps.some(s=>s.status!=='有效控制')" type="warning" plain
+            @click="m.locate">定位待处理措施</ElButton>
+          <ElButton v-else-if="r.decision.canClose&&!r.decision.block" type="success" @click="m.beginClose">确认结案</ElButton>
+        </template></div>
     </template>
   </ElDialog>
 </template>
 <style scoped>
+.decision-summary{padding:10px 12px;background:#eff6fe;margin-top:12px;border-radius:5px}
+:deep(.hide-expand .el-table__expand-icon){visibility:hidden}
+:deep(.el-table__expanded-cell){padding:0!important}
 .qm-box{max-height:calc(84vh - 109px);overflow:auto;color:#193757;overflow-wrap:anywhere}
 .flex{display:flex;align-items:center;gap:12px;flex-wrap:wrap;text-align:left}
 .flex .el-button{margin:0}.flex .right{margin-left:auto}

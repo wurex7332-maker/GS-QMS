@@ -58,7 +58,7 @@ test('QE-02 workbench, inline draft, uncertain save, repeats, search, settings a
   await a.locator('.qi-writing input[type=file]').setInputFiles([1,2,3].map(i=>({name:'sample'+i+'.png',mimeType:'image/png',
     buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')})))
   await expect(a.locator('.qi-writing img')).toHaveCount(3)
-  await a.route('**/issueReadV2',route=>route.abort(),{times:1})
+  await a.route('**/issueReadV3',route=>route.abort(),{times:1})
   await a.route('**/issueSave',async route=>{await route.fetch();await route.abort()},{times:1})
   await click(a,'保存并继续')
   await expect(edit).toHaveValue('')
@@ -87,8 +87,17 @@ test('QE-02 workbench, inline draft, uncertain save, repeats, search, settings a
   await expect(b.locator('.qi-settings')).toBeVisible()
   await click(b,'应用栏位')
   await expect(b.getByRole('dialog')).toHaveCount(0)
-  await b.getByPlaceholder(/填写最新进展/).fill('跨阶段进展')
+  // The settings dialog closes before the updated column layout is read back.
+  await expect(b.locator('.qledger th').filter({hasText:'等级'})).toHaveCount(0)
+  await expect(b.locator('.qdesk.qi')).toHaveAttribute('aria-busy','false')
+  const follow=b.getByPlaceholder(/填写最新进展/)
+  await follow.fill('跨阶段进展')
+  await expect(follow).toHaveValue('跨阶段进展')
+  const progress=b.waitForResponse(r=>r.url().endsWith('/issueSave')&&r.request().postDataJSON()?.change?.action==='progress')
   await click(b,'记录进展')
+  const response=await progress
+  assert.equal(response.status(),200)
+  assert.equal((await response.json()).state,'done')
   await expect(b.locator('.traces')).toContainText('跨阶段进展')
   for(const [no,index] of [['1',1],['1.1',2]]){
     await click(b,no+' 再次发生')

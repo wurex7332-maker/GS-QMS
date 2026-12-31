@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {flowExamples} from './flowExamples.js'
+import {verificationExamples} from './verificationExamples.js'
 import {qeExamples} from './qeExamples.js'
 import {owner} from './cluster.js'
 import {guard} from './paths.js'
@@ -57,6 +58,9 @@ export async function examples(loc,s,config){
         assist:[s.people.qe2],engineer:'项目工程',categories:['组装','结构检查'],models:[{name:'甲'}],
         phases:['FOT','TR','SS','量产'].map(name=>({name,target:null}))}})
     })
-    if(loc.name==='qe'&&!loc.trial)await qeExamples(s,as)
+    if(loc.name==='qe'&&!loc.trial){
+      await qeExamples(s,as)
+      await verificationExamples(s,as)
+    }
   }finally{await app.close()}
 }

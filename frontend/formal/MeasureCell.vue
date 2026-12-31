@@ -22,6 +22,7 @@ const text=computed(()=>{
 </script>
 <template>
   <ElTag v-if="key==='status'" :type="measureTone(statusOf(item))" size="small">{{statusOf(item)}}</ElTag>
+  <span v-else-if="key==='verifier'">{{text}}</span>
   <div v-else-if="writing">
     <Field :editor="m" :field="key" :label="key==='plan'?'改善措施':column.label" size="small"/>
   </div>

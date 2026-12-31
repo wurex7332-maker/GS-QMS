@@ -1,9 +1,10 @@
 <script setup>
-import {computed} from 'vue'
+import {computed,ref} from 'vue'
 import {changes,sequence} from './measureRows'
 import {timestamp} from './issueRows'
 import Pics from './MeasurePictures.vue'
 const props=defineProps(['editor','target','loadImage'])
+const expanded=ref({})
 const events=computed(()=>{
   const {row}=props.editor
   const list=changes(row.changes??[])
@@ -15,7 +16,7 @@ const events=computed(()=>{
     <div v-if="events.length" class="labels">
       <span>操作时间</span><span>操作</span><span>操作人 · 阶段</span><span>负责人</span><span>预计完成</span>
     </div>
-    <details v-for="e in events" :key="e.version">
+    <details v-for="e in events" :key="e.version" @toggle="expanded[e.version]=$event.target.open">
       <summary>
         <time>{{timestamp(e.at)}}</time>
         <b>{{e.m?'措施 '+sequence(e.m)+' · ':''}}{{e.label||'普通跟进'}}</b>
@@ -24,7 +25,7 @@ const events=computed(()=>{
         <span v-else>{{e.owner}}</span>
         <span v-if="!e.entry">{{e.date}}</span>
       </summary>
-      <Pics v-if="e.entry" :editor="editor" :row="editor.row" :source="e.entry" :load="loadImage" label="进展图"/>
+      <template v-if="expanded[e.version]"><Pics v-if="e.entry" :editor="editor" :row="editor.row" :source="e.entry" :load="e.decision?editor.verifyImage:loadImage" label="进展图"/>
       <div v-else class="qm-log">
         <div v-if="e.cause">{{e.cause.cause}}<Pics :editor="editor" :row="editor.row" :source="e.cause" label="原因图"/></div>
         <template v-for="(m,n) in [e.old,e.m]" :key="n">
@@ -40,6 +41,7 @@ const events=computed(()=>{
         <div v-if="e.delay">延期原因　{{e.delay}}</div><div v-if="e.reason">处理说明　{{e.reason}}</div>
         <div>责任类别　{{e.after.category}}</div>
       </div>
+      </template>
     </details>
     <small v-if="!events.length">暂无变更</small>
   </div>

@@ -1,11 +1,12 @@
 export const measureColumns=[
   ['cause','原因分析',140],['plan','对策',165],['owner','负责人',102],['due','预计完成',121],
-  ['actual','实际完成日期',131],['note','完成备注',122],['status','措施状态',94],['responsibility','责任类别',114]
+  ['actual','实际完成日期',131],['note','完成备注',122],['verifier','验证人',104],['status','措施状态',100],['responsibility','责任类别',114]
 ]
 export const isMeasure=k=>measureColumns.some(([key])=>key===k)
 export const sequence=m=>String(m.no).padStart(2,'0')
 export const live=s=>(s?.items??[]).filter(x=>!x.disposition)
 export function statusOf(m){
+  if(m?.step)return m.step.status
   if(!m)return '待分析'
   if(m.disposition)return m.disposition.replacement?'已替代':'已取消'
   return m.owner&&m.actual?'待验证':'改善中'
@@ -16,7 +17,7 @@ export function stageOf(s){
 }
 export const measureTone=s=>({'待分析':'warning','待验证':'success','改善中':'primary'})[s]??'info'
 export const photoKeys={cause:'causeImages',plan:'images',note:'noteImages'}
-export function annotate(rows,events=[]){
+export function annotate(rows,events=[],decisions=[]){
   const bySerial=new Map(rows.map(r=>[r.issue+':'+r.ordinal,r]))
   const categories=new Map()
   for(const e of events){
@@ -26,6 +27,16 @@ export function annotate(rows,events=[]){
     row.measureState=e.after
     row.timing=e.timing
     ;(row.changes??=[]).push(e)
+  }
+  for(const d of decisions){
+    const r=bySerial.get(d.issue+':'+d.ordinal)
+    if(!r)continue
+    r.decision=d
+    r.version=d.version
+    if(r.measureState){
+      const checks=new Map(d.steps.map(s=>[s.target,s]))
+      r.measureState={...r.measureState,items:r.measureState.items.map(a=>({...a,step:checks.get(a.id)}))}
+    }
   }
   for(const r of rows){
     r.measureState??={items:[],assigned:null,reasons:[],category:categories.get(r.issue)??'待判定'}
@@ -42,6 +53,7 @@ export function linesOf(r){
 }
 export function valueOf(r,k){
   const m=r.measure,s=r.measureState
+  if(k==='verifier')return r.decision?.events.find(e=>e.id===m?.step?.check)?.body.verifier??''
   if(k==='responsibility')return s?.category??'待判定'
   if(k==='owner')return (m?.owner??s?.assigned)?.name??''
   if(k==='status')return statusOf(m)
