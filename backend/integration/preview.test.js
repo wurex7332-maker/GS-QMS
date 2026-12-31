@@ -11,6 +11,8 @@ import {disposableVault,load,persist} from '../preview/vault.js'
 import {openInstance,dispose,verify} from '../preview/instance.js'
 import {seats} from '../preview/template.js'
 import {existsSync} from 'node:fs'
+import {cleanup} from '../preview/cleanup.js'
+import {checked} from './previewFailure.js'
 
 const picture=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 async function draft(p){
@@ -46,7 +48,9 @@ async function records(i,q){
   assert.equal((await query(i,'select * from qe_issue_image')).length,0)
 }
 
-test('ENV-01 dual HTTPS previews and disposable concurrent browser isolation',{timeout:360000},async t=>{
+test('ENV-01 dual HTTPS previews and disposable concurrent browser isolation',{timeout:360000},
+  t=>checked('dual',()=>dual(t)))
+async function dual(t){
   const token='test-'+randomUUID(),vault=disposableVault()
   const handles=new Map()
   async function start(name,template=seats){
@@ -55,13 +59,13 @@ test('ENV-01 dual HTTPS previews and disposable concurrent browser isolation',{t
     return x
   }
   let browser
-  t.after(async()=>{
-    await browser?.close()
-    for(const x of handles.values()){
-      if(x.s.pid)await x.close()
-      dispose(x.loc,vault,x.s.instance)
-    }
-  })
+  t.after(()=>checked('cleanup',()=>cleanup([
+    ()=>browser?.close(),
+    ...Array.from(handles.values()).flatMap(x=>[
+      ()=>{if(x.s.pid)return x.close()},
+      ()=>dispose(x.loc,vault,x.s.instance)
+    ])
+  ])))
   let i=await start('iqc'),q=await start('qe')
   assert.equal(new Set([i.s.port,i.s.pgPort,q.s.port,q.s.pgPort]).size,4)
   assert.notEqual(i.s.db,q.s.db)
@@ -154,7 +158,7 @@ test('ENV-01 dual HTTPS previews and disposable concurrent browser isolation',{t
   await expect(picker(reopened)).toHaveCount(0)
   console.log('ENV-01 04/08 重开和逐端重启后业务、凭据隔离，单端撤销，旧浏览器凭据不能跨库复用')
   await ctx.close()
-})
+}
 
 async function isolatedTask(i,q,peer,editor){
   const env={...process.env}

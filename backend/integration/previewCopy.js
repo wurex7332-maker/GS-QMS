@@ -12,6 +12,7 @@ import {owner} from '../preview/cluster.js'
 import {seats} from '../preview/template.js'
 import {provision} from '../preview/bootstrap.js'
 import {existsSync,writeFileSync} from 'node:fs'
+import {diagnostic,usingTrial} from './previewFailure.js'
 
 async function isolatedTask(){
   const vault=disposableVault()
@@ -19,18 +20,18 @@ async function isolatedTask(){
   const x=await openInstance(loc,vault,'start',seats.slice(0,-1))
   const expected=x.s.instance
   let proof
-  try{
+  await usingTrial(async()=>{
     proof={version:x.s.rev.source,db:sha(x.s.db),login:sha(x.s.logins.iqc.pw)}
     // This context and this DB are disposable. The two pilot tabs remain open.
     const browser=await chromium.launch({channel:process.env.QE_BROWSER||(windows?'msedge':'chrome')})
-    try{
+    await usingTrial(async()=>{
       const p=await browser.newPage({ignoreHTTPSErrors:true})
       p.setDefaultTimeout(15000)
       await pair(p,x)
       await login(p,x,'iqc',true)
       await expect(button(p,'开始来料检验')).toBeVisible()
       assert.equal((await query(x,'select * from iqc_paper_start')).length,0)
-    }finally{await browser.close()}
+    },()=>browser.close())
     const {people}=x.s
     await query(x,'update auth_account set enabled=false where person=$1',[people.iqc2])
     for(const [id,patch] of [[people.qe2,{members:[]}],[people.engineering,{expired:true}],[people.pe,{features:[]}]]){
@@ -50,12 +51,18 @@ async function isolatedTask(){
     assert.throws(()=>dispose(loc,vault,randomUUID()))
     const config=join(loc.pg,'postgresql.auto.conf')
     const originalConfig=read(config)
-    try{
+    await usingTrial(async()=>{
       writeFileSync(config,"data_directory = 'invalid-preview-sentinel'\n")
       await assert.rejects(openInstance(loc,vault),/数据库与实例不匹配/)
       assert.ok(!existsSync(join(loc.pg,'postmaster.pid')))
-    }finally{writeFileSync(config,originalConfig)}
+    },()=>writeFileSync(config,originalConfig))
     const before=load(loc,vault)
+    // Fail the real post-start owner check before a handle can be returned.
+    persist(loc,vault,{...before,instance:randomUUID()})
+    await usingTrial(async()=>{
+      await assert.rejects(openInstance(loc,vault,'plan'),/试用实例归属校验失败/)
+      assert.ok(!existsSync(join(loc.pg,'postmaster.pid')))
+    },()=>persist(loc,vault,before))
     const plan=await openInstance(loc,vault,'plan')
     assert.deepEqual(plan.missing,['purchase'])
     assert.deepEqual(plan.retained.sort(),['engineering','iqc2','qe2'])
@@ -81,9 +88,9 @@ async function isolatedTask(){
     const busy=createServer()
     busy.listen(port,'127.0.0.1')
     await once(busy,'listening')
-    try{
+    await usingTrial(async()=>{
       const running=await openInstance(loc,vault)
-      try{
+      await usingTrial(async()=>{
         assert.ok(running.changed&&running.s.port!==port&&busy.listening)
         const roles=await query(running,'select body from role_template order by id')
         assert.equal(roles.length,original.length+1)
@@ -92,18 +99,15 @@ async function isolatedTask(){
         await assert.rejects(owner(loc,{...running.s,db:'qms_test_'+randomUUID().replaceAll('-','')},()=>true))
         await assert.rejects(verify({...loc,dir:location('qe',loc.trial).dir},running.s))
         assert.equal((await query(running,'select * from qe_project')).length,1)
-      }finally{await running.close()}
-    }finally{busy.close()}
+      },()=>running.close())
+    },()=>busy.close())
     const restored=load(loc,vault)
     assert.throws(()=>persist(loc,vault,{...restored,pgPort:49270}))
-  }finally{
-    if(x.s.pid)await x.close()
-    dispose(loc,vault,expected)
-  }
+  },()=>{if(x.s.pid)return x.close()},()=>dispose(loc,vault,expected))
   assert.ok(!existsSync(loc.dir))
   await new Promise((done,fail)=>process.send(proof,e=>e?fail(e):done()))
 }
 isolatedTask().catch(e=>{
-  console.error('isolated trial failed',e.name,e.code||'',e.stack?.split('\n').filter(s=>s.includes('previewCopy.js:')).map(s=>s.split(':').slice(-2).join(':')))
+  console.error('isolated trial failed',diagnostic(e))
   process.exitCode=1
 }).finally(()=>process.disconnect())
