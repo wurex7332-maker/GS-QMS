@@ -1,6 +1,7 @@
 <script setup>
 import {computed} from 'vue'
 import {ElTable,ElTableColumn,ElTag} from 'element-plus'
+import PurchaseTrace from './PurchaseTrace.vue'
 import Flow01Trace from './Flow01Trace.vue'
 import VisualCheck from '../src/VisualCheck.vue'
 import VisualPhotos from '../src/VisualPhotos.vue'
@@ -76,6 +77,7 @@ const isBad=v=>['超差','异常'].includes(v)
     </div>
     <small v-if="report.body.points.some(p=>p.readingMode==='通止组合')">{{gaugeLegend}}</small>
   </template>
+  <PurchaseTrace :info="report.flow?.purchase"/>
 </section>
 </template>
 <style scoped>

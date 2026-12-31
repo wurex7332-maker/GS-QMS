@@ -15,6 +15,7 @@ restoreSite(f,home.value,showSite.value)
 const hasSites=computed(()=>!!sites.value.length)
 const all=computed(()=>paperRows(home.value))
 const mine=computed(()=>all.value.filter(r=>r.mine))
+const due=computed(()=>mine.value.filter(r=>r.initial?.flow?.labelDue))
 const shared=computed(()=>all.value.filter(r=>r.shared))
 const scope=computed(()=>f.scope==='mine'?mine.value:f.scope==='shared'?shared.value:all.value)
 const options=values=>Array.from(new Set(values.filter(Boolean)))
@@ -61,8 +62,8 @@ const color=row=>row.status==='来源待核实'?'warning':row.mode==='known'?'in
 <template>
 <ElConfigProvider :locale="zhCn">
  <section class="panel recent receipts" :class="{ledger:!compact}" aria-label="来料清单">
-  <div v-if="compact&&mine.some(r=>r.initial?.flow?.labelDue)" class="label-notice" role="status">
-    工程和 QE 已签齐，您有 {{mine.filter(r=>r.initial?.flow?.labelDue).length}} 批待贴标。
+  <div v-if="compact&&due.length" class="label-notice" role="status">
+    {{due.some(r=>r.initial.flow.reviewed)?'处置结果已生效':'工程和 QE 已签齐'}}，您有 {{due.length}} 批待贴标。
   </div>
   <div class="tools">
     <h2>{{compact?'来料待办':'未完成来料'}}</h2>

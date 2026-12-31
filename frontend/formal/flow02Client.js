@@ -59,7 +59,7 @@ export function signForm(task,rule,form){
 export function signLookup(call,task){
   const ref=reference(task)
   return async(operation,data)=>{
-    if(operation==='flowStatus'||operation==='flowSignTrace')return call(operation,{report:data.report})
+    if(operation==='purchaseTrace'||operation==='flowStatus'||operation==='flowSignTrace')return call(operation,{report:data.report})
     if(data.startId!==ref.source)throw Error('签署单据已变化')
     switch(operation){
       case 'partLookup':return call('flowSignLookup',ref)
