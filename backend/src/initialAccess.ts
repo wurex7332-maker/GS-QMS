@@ -2,6 +2,9 @@ import type {Client} from 'pg'
 import type {grants} from './access.ts'
 import {facts,project,type Facts,type Grant} from './permission.ts'
 import type {Sheet} from './paperContract.ts'
+import {currentRule} from './flow02Rules.ts'
+import {signingGrant} from './flow01Rules.ts'
+import {assignedSeats} from './flow01Duty.ts'
 import {normalize} from './inspectionScope.ts'
 import type {InitialHeader,InitialSnapshot} from './initialContract.ts'
 
@@ -52,24 +55,59 @@ function reportFacts({person,account}:Reader,r:RecordRow,role:Grant & {id?:strin
     fields:{decision:r.decision,measure:'read',picture:'read',defect:'read'}}
 }
 
-export async function initialPreviewRows(db:Client,person:string,account:string,roles:(Grant & {id?:string})[]){
+export async function initialPreviewRows(db:Client,person:string,account:string,roles:(Grant & {id?:string,until:string|null})[]){
   const rows=await db.query<RecordRow>(selectReport+source)
+  const seats=roles.some(g=>g.features.some(f=>f.area==='reports'&&f.ops.includes('sign')))?
+    await assignedSeats(db,{person,account}):[]
+  const pending=new Map(seats.filter(currentRule).map(s=>[[s.report,s.role,s.profile].join(':'),s]))
   const limits=new Set(roles.flatMap(r=>[...r.limit,...r.defaults??[]]).filter(k=>k.startsWith('item:')))
   return rows.rows.flatMap(row=>roles.filter(g=>g.features.some(f=>f.area==='reports')).map(g=>{
     const facts=reportFacts({person,account},row,g)
+    // Only this account's still-open, named seat is a direct signing duty.
+    // No external relationship or linked history can create that operation.
+    const relations=facts.relations[person]
+    const own=(relations[g.profile]??[]).filter(op=>op!=='sign')
+    const seat=pending.get([row.id,g.id,g.profile].join(':'))
+    if(seat&&signingGrant(g,seat,seat)){
+      own.push('sign',g.profile==='engineering'?'responsible':'own')
+    }
+    relations[g.profile]=own
     for(const key of limits)if(normalize(key.slice(5))===normalize(row.paper.code))facts.keys.push(key)
     return {facts,onlyRole:g.id}
   }))
 }
 
+// Linked report access alone never confers internal opinion access.
+// Reuse D1 field projection per role, adding only verified direct duties.
+export function mayReadOpinions(reader:Reader,roles:Roles,r:RecordRow){
+  return roles.some(g=>{
+    const facts=reportFacts(reader,r,g)
+    const relation=facts.relations[reader.person][g.profile]??[]
+    const pinned=r.duties.some(d=>d.role===g.id&&d.person===reader.person&&d.account===reader.account&&
+      (d.seat===g.profile&&g.features.some(f=>f.area==='reports'&&f.ops.includes('sign'))||
+        d.seat==='take'&&['iqc','leader'].includes(g.profile)&&
+        g.features.some(f=>f.area==='ledger'&&f.ops.includes('inspect')&&f.ops.includes('takeDraft'))))
+    const local=pinned||relation.includes('own')||g.profile==='manager'||
+      (g.profile==='leader'||g.profile==='supervisor')&&relation.includes('team')||
+      g.profile==='supervisor'&&relation.includes('project')
+    if(local)facts.relations[reader.person][g.profile]=[...relation,'opinion',...(pinned?['own']:[])]
+    facts.fields.opinion='read'
+    return !!project(reader.person,[canonicalRole(g)],facts,'view')?.opinion
+  })
+}
+
+function canonicalRole(g:Roles[number]){
+  const keys=(limits:string[])=>limits.map(k=>k.startsWith('item:')?'item:'+normalize(k.slice(5)):k)
+  return {...g,limit:keys(g.limit),defaults:keys(g.defaults??[])}
+}
+
 export function readable(roles:Roles,reader:Reader,r:RecordRow){
-  const canonical=(limits:string[])=>limits.map(k=>k.startsWith('item:')?'item:'+normalize(k.slice(5)):k)
   // Neither template access on another role nor report summary access
   // entitles the viewer to the source of a measurement in this report.
   const measurementRoles:Roles=[]
   let visible=false,picture=false,defect=false
   for(const g of roles){
-    const scoped={...g,limit:canonical(g.limit),defaults:canonical(g.defaults??[])}
+    const scoped=canonicalRole(g)
     const fields=project(reader.person,[scoped],reportFacts(reader,r,g),'view')
     if(!fields)continue
     visible=true

@@ -4,6 +4,7 @@ import {grants} from './access.ts'
 import type {Session} from './authContract.ts'
 import {deny} from './authRoutes.ts'
 import {normalize} from './inspectionScope.ts'
+import {currentRule} from './flow02Rules.ts'
 import {resolveSeats,signingGrant,type CaseState,type SigningScope,type Nomination,type Roles,type Signer} from './flow01Rules.ts'
 
 type Pinned=Nomination & {name:string,expires:Date|null}
@@ -55,18 +56,29 @@ export async function takeoverDuty(db:Client,actor:Session,state:CaseState,roles
 
 // A task is pinned to the exact request, account, binding, role and actual
 // person. Recheck that original duty; a new mapping never moves a prior task.
-export async function pendingSeats(db:Client,actor:Session){
-  const active=await grants(db,actor)
-  const rows=await db.query<Pinned & CaseState & {source:string}>(`select d.*,t.report,t.source,r.batch,
+export async function assignedSeats(db:Client,actor:Pick<Session,'person'|'account'>){
+  const rows=await db.query<Pinned & CaseState & {source:string,rule:string,active:string}>(`select d.*,t.report,t.source,r.batch,s.rule,
+    (select rule from iqc_sign_rule where valid_from<=clock_timestamp() order by valid_from desc limit 1) as active,
     r.snapshot->'paper' paper from (${eligible}) d
     join iqc_flow_task t on t.duty=d.assignment join iqc_initial_report r on r.id=t.report
     join iqc_flow_duty original on original.id=t.duty
+    join iqc_sign_round s on s.source=t.source and s.report=t.report
     where t.person=$1 and t.account=$2 and original.site=r.snapshot->'paper'->>'site'
       and original.code_key=lower(btrim(r.snapshot->'paper'->>'code'))
       and (original.vendor is null or original.vendor::text=r.snapshot->'paper'->>'supplierId')
+      and not exists(select 1 from iqc_sign_vote v where v.source=t.source and v.seat=t.seat)
+      and not exists(select 1 from iqc_flow_duty other where other.id<>t.duty
+        and other.site=original.site and other.code_key=original.code_key and other.seat=t.seat
+        and (other.vendor is null or other.vendor::text=r.snapshot->'paper'->>'supplierId')
+        and other.active and other.valid_from<=clock_timestamp()
+        and (other.valid_until is null or other.valid_until>clock_timestamp()))
     order by t.source,t.seat`,[actor.person,actor.account])
-  return rows.rows.filter(row=>active.some(g=>signingGrant(g,row,row))&&
-    (!row.expires||row.expires.getTime()>Date.now())).map(row=>({
-      report:row.report,batch:row.batch,source:row.source,seat:row.profile
+  return rows.rows.filter(row=>!row.expires||row.expires.getTime()>Date.now())
+}
+
+export async function pendingSeats(db:Client,actor:Session,active:Roles){
+  const rows=await assignedSeats(db,actor)
+  return rows.filter(row=>active.some(g=>signingGrant(g,row,row))).map(row=>({
+      report:row.report,batch:row.batch,source:row.source,seat:row.profile,paused:!currentRule(row)
     }))
 }

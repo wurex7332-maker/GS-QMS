@@ -10,12 +10,14 @@ import 'element-plus/theme-chalk/el-icon.css'
 import {newFilters,paperRows,attachDrafts} from './paperRows'
 import InitialHistory from './InitialHistory.vue'
 import {readQueue} from './flow01Client'
+import Flow02Workspace from './Flow02Workspace.vue'
 import Flow01Tasks from './Flow01Tasks.vue'
 import PaperList from './PaperList.vue'
 import {homeFor,incomingRows} from './home.js'
 import PaperDialog from './PaperDialog.vue'
 import IncomingHome from './IncomingHome.vue'
 import InspectionManager from './InspectionManager.vue'
+const signatures=ref()
 const templatesOpen=ref(false)
 const paperView=shallowRef(),paperPage=ref(false),paperDialog=ref()
 const filters=reactive({home:newFilters(),ledger:newFilters()})
@@ -183,6 +185,7 @@ const props=defineProps(['actor','call','busy','error','locked','canLeave','admi
 const emit=defineEmits(['logout','adminTab'])
 const adminPages=[{id:'accounts',title:'组织人员',icon:User},{id:'roles',title:'角色管理',icon:Key},{id:'history',title:'授权记录',icon:Clock}]
 async function navigate(id){
+  if(signatures.value?.opened)return
   if(paperView.value){
     if(!paperPage.value||!await paperDialog.value?.canLeave())return
     paperView.value=null
@@ -200,6 +203,7 @@ async function navigate(id){
   await load('admin')
 }
 async function exit(){
+  if(signatures.value?.locked)return
   if(decisionPage.value&&!await decisionPage.value.canLeave())return
   if(personalPage.value&&!await personalPage.value.canLeave())return
   if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
@@ -281,7 +285,7 @@ async function inspect(row){
   finally{if(n===serial)loading.value=false}
 }
 function operationsText(r){
-  return actionLabels(r.ops,r.area).join('、')||(r.ops.includes('view')?'仅查看':'暂无')
+  return actionLabels(r.ops,r.area,r.profile).join('、')||(r.ops.includes('view')?'仅查看':'暂无')
 }
 function condition(r){
   if(r.area==='templates')return r.reasons.join(' · ')||[
@@ -320,6 +324,7 @@ async function drill(id){
   }finally{if(n===serial)loading.value=false}
 }
 async function load(next=view.value,open=false,keepPage=0,locate,requested){
+  if(signatures.value?.opened)return
   if(decisionPage.value&&!await decisionPage.value.canLeave())return
   if(personalPage.value&&!await personalPage.value.canLeave())return
   if(editor.value?.opened)return
@@ -348,7 +353,9 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
     }
     if(!d.templates?.read)templatesOpen.value=false
     if(next==='home'&&d.rights.some(r=>r.area==='reports'&&r.ops.includes('sign'))){
-      d.signing=(await props.call('flowTasks',{})).items
+      const due=await props.call('flowTasksV2',{})
+      d.signing=due.items
+      d.signRuleConflict=due.ruleConflict
       if(n!==serial)return
     }
     const ledger=next==='ledger'&&['iqc','combined'].includes(homeFor(d.rights))
@@ -419,6 +426,7 @@ function visibleProjects(){
   if(!document.hidden&&data.value?.qe)void refreshScope(true)
 }
 function focused(){
+  if(signatures.value?.opened)return
   if(decisionPage.value)return
   if(personalPage.value)return
   if(ledgerPage.value||editor.value?.opened||editor.value?.busy)return visibleProjects()
@@ -450,7 +458,7 @@ onUnmounted(()=>{
         <span class="auth-avatar">{{actor.name[0]}}</span><b>{{actor.name}}</b>
         <span>{{actor.duty==='primary'?'主管理员':'备用管理员'}}</span>
         <ElButton :disabled="locked||busy||pendingAccount" @click="load('home')">返回工作台</ElButton>
-        <ElButton :disabled="busy" text :icon="SwitchButton" @click="exit">退出登录</ElButton>
+        <ElButton :disabled="busy||signatures?.locked" text :icon="SwitchButton" @click="exit">退出登录</ElButton>
       </div>
     </div>
     <header v-else-if="!paperPage" class="desk-bar" :class="qe&&!iqc?'qdesk-heading qhead':'desk-titlebar'">
@@ -469,8 +477,9 @@ onUnmounted(()=>{
       <ElButton size="small" v-if="actor.duty" :disabled="locked||busy" @click="navigate('accounts')">账号管理</ElButton>
       <ElButton v-if="view!=='issues'||!ledgerPage" size="small" :loading="loading" @click="load()">刷新工作台</ElButton>
       <ElButton size="small" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
-      <ElButton size="small" :disabled="busy" @click="exit">退出登录</ElButton>
+      <ElButton size="small" :disabled="busy||signatures?.locked" @click="exit">退出登录</ElButton>
     </header>
+    <Flow02Workspace ref="signatures" :actor="actor" :call="call" @refresh="load('home')"/>
     <MeasureReceipts :actor="actor" :call="call" :editing="personalPage?.editing||ledgerPage?.editing||decisionPage?.editing"/>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
     <div v-if="view==='admin' && actor.duty" :inert="loading"><slot/></div>
@@ -490,7 +499,8 @@ onUnmounted(()=>{
               <ElTag type="info">已停用　{{accounts.filter(r=>!r.enabled).length}}</ElTag></div>
           </div></div>
         </div>
-        <Flow01Tasks v-if="data.signing?.length" :items="data.signing" :call="call"/>
+        <ElAlert v-if="data.signRuleConflict" type="warning" :closable="false" title="有待签核单据的适用规则已变化，原意见已保留，请先核对规则。"/>
+        <Flow01Tasks v-if="data.signing?.length" :items="data.signing" :locked="signatures?.locked" @inspect="signatures.inspect"/>
         <IncomingHome v-if="iqc" :data="data" :lead="lead" :mine="personal+assigned.length"
           @open="openArea" @templates="templatesOpen=true" @paper="openPaper" @mine="Object.assign(filters.home,newFilters(),{otherSearch:''})">
           <PaperList compact :data="data" :filters="filters.home" :other="other" :selected="selected"

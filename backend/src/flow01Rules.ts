@@ -12,7 +12,7 @@ export type CaseState={report:string,batch:string,handler:string,version:number,
 export type Nomination={assignment:string,profile:Seat,person:string,account:string,binding:string,role:string}
 export type Signer=Nomination & {name:string,grant:Roles[number]}
 
-export function live(g:Roles[number]){
+export function live(g:Pick<Roles[number],'until'>){
   return !g.until||Date.parse(g.until)>Date.now()
 }
 
@@ -28,7 +28,8 @@ export function eligibleOperator(roles:Roles,sites:Sites,paper:Sheet,action:Disp
 }
 
 export type SigningScope=Pick<CaseState,'paper'> & Partial<Pick<CaseState,'report'|'batch'>>
-export function signingGrant(g:Roles[number],seat:Nomination,state:SigningScope){
+type SigningRole=Pick<Roles[number],'profile'|'features'|'limit'|'until'> & Partial<Pick<Roles[number],'id'|'defaults'>>
+export function signingGrant(g:SigningRole,seat:Nomination,state:SigningScope){
   const ops=g.features.find(f=>f.area==='reports')?.ops
   if(g.id!==seat.role||g.profile!==seat.profile||!live(g)||!ops?.includes('view')||
      !ops.includes('sign')||!applicable(g,'reports','sign'))return false

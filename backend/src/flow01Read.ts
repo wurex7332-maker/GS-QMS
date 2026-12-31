@@ -6,19 +6,18 @@ import {handleInitial} from './initialService.ts'
 import {isDeepStrictEqual} from 'node:util'
 import {currentPaper,samePart} from './partReading.ts'
 import {policyFor} from './paperService.ts'
-import {readable,selectReport,source,type RecordRow} from './initialAccess.ts'
+import {mayReadOpinions,readable,selectReport,source,type RecordRow} from './initialAccess.ts'
 import {flowApi,type FlowAction} from './flow01Contract.ts'
 import {eligibleOperator,live,type Roles,type Sites} from './flow01Rules.ts'
 import {designated,pendingSeats,rosterKey,takeoverDuty} from './flow01Duty.ts'
 import {handleFlow01,lockedReport} from './flow01Service.ts'
 
 type Row=RecordRow & {report:string,handler:string,version:number,by:string,
-  settled:boolean,effective:string|null,progress:string}
+  settled:boolean,effective:string|null,progress:string,signed:boolean}
 const reports=selectReport+`,r.id as report,coalesce(last.actor,r.actor) as handler,
   coalesce(last.version,0) as version,coalesce(last.author,r.inspector) as by,
-  coalesce(last.action in ('self','request'),false) as settled,last.result as effective,
-  case last.action when 'self' then '待贴标' when 'request' then '待签核' else r.handoff end as progress`+
-  source+` left join lateral (select * from iqc_flow_event where report=r.id order by version desc limit 1) last on true`
+  coalesce(last.action in ('self','request'),false) as settled,p.effective,p.progress,p.signed`+
+  source+` join iqc_sign_progress p on p.report=r.id left join lateral (select * from iqc_flow_event where report=r.id order by version desc limit 1) last on true`
 
 async function history(db:Client,actor:Session,roles:Roles,report:string){
   const {rows:[row]}=await db.query<Row>(reports+' where r.id=$1',[report])
@@ -28,12 +27,12 @@ async function history(db:Client,actor:Session,roles:Roles,report:string){
     coalesce(prev.author,r.inspector) as "from",e.result,e.note from iqc_flow_event e
     join iqc_initial_report r on r.id=e.report left join iqc_flow_event prev
     on prev.report=e.report and prev.version=e.version-1 where e.report=$1 order by e.version`,[report])).rows:[]
-  const assigned=access.defect?(await db.query('select seat,name from iqc_flow_task where report=$1 order by seat',[report])).rows:[]
+  const assigned=mayReadOpinions(actor,roles,row)?(await db.query('select seat,name from iqc_flow_task where report=$1 order by seat',[report])).rows:[]
   return {status:row.progress,effective:row.effective,version:row.version,by:access.defect?row.by:'',
     history:history.map(e=>({...e,at:e.at.toISOString()})),assigned}
 }
 
-async function queue(db:Client,actor:Session,roles:Roles,sites:Sites){
+export async function queue(db:Client,actor:Session,roles:Roles,sites:Sites,withSignatures=false){
   const policy=policyFor(roles,sites)
   const {rows}=await db.query<Row>(reports+" where r.conclusion='不合格'")
   const items=[]
@@ -50,9 +49,25 @@ async function queue(db:Client,actor:Session,roles:Roles,sites:Sites){
       }catch(e){if((e as {authStatus?:number}).authStatus!==403)throw e}
     }
     items.push({batch:r.batch,version:r.version,by:r.by,mine,canAct,canTake,status:r.progress,
+      ...withSignatures?{labelDue:mine&&r.signed}:{},
       effective:r.effective,report:canAct||canTake||readable(roles,actor,r)?r.id:null})
   }
   return {items}
+}
+
+export async function signatureTasks(db:Client,actor:Session,roles:Roles){
+  const seats=await pendingSeats(db,actor,roles)
+  if(!seats.length)return {items:[],ruleConflict:false}
+  const {rows}=await db.query<Row>(reports+' where r.id=any($1::uuid[])',[seats.map(s=>s.report)])
+  const byReport=new Map(rows.map(r=>[r.id,r]))
+  let ruleConflict=false
+  const items=seats.flatMap(({paused,...s})=>{
+    const r=byReport.get(s.report)
+    if(!r||r.progress!=='待签核'||!readable(roles,actor,r))return []
+    if(paused){ruleConflict=true;return []}
+    return [{...s,number:r.number,paper:r.paper.number,site:r.siteName,code:r.paper.code}]
+  })
+  return {items,ruleConflict}
 }
 
 async function options(db:Client,actor:Session,roles:Roles,sites:Sites,input:unknown){
@@ -97,16 +112,7 @@ export async function handleFlow(db:Client,actor:Session,kind:FlowAction,input:u
   const roles=await grants(db,actor)
   async function get(){
     if(kind==='flowStatus')return history(db,actor,roles,flowApi.flowStatus.input.parse(input).report)
-    if(kind==='flowTasks'){
-      const seats=await pendingSeats(db,actor)
-      if(!seats.length)return {items:[]}
-      const {rows}=await db.query<Row>(reports+' where r.id=any($1::uuid[])',[seats.map(s=>s.report)])
-      return {items:seats.flatMap(s=>{
-        const r=rows.find(r=>r.id===s.report)
-        return r&&r.progress==='待签核'&&readable(roles,actor,r)?
-          [{...s,number:r.number,paper:r.paper.number,site:r.siteName,code:r.paper.code}]:[]
-      })}
-    }
+    if(kind==='flowTasks')return {items:(await signatureTasks(db,actor,roles)).items}
     const sites=(await db.query<Sites[number]>('select s.code,s.name,r.role_id from iqc_site s join iqc_site_role r on r.site=s.code')).rows
     if(kind==='flowSummary'){
       const {startId}=flowApi.flowSummary.input.parse(input)
@@ -119,6 +125,10 @@ export async function handleFlow(db:Client,actor:Session,kind:FlowAction,input:u
     return queue(db,actor,roles,sites)
   }
   const result=await get()
+  // The original closed enum has no 特采. Only V2 can represent this value.
+  if('items' in result){
+    for(const item of result.items)if('effective' in item&&item.effective==='特采')item.effective=null
+  }else if('effective' in result&&result.effective==='特采')result.effective=null
   if(roles.some(g=>!live(g)))deny(403)
   return result
 }

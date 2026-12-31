@@ -7,6 +7,7 @@ import {lockRequest} from './operations.ts'
 import {handleInitial} from './initialService.ts'
 import {flowDone,flowInput,flowReceiptInput,type FlowDone,type FlowInput} from './flow01Contract.ts'
 import {eligibleOperator,live,planAction,type CaseState,type Roles,type Sites} from './flow01Rules.ts'
+import {ruleId} from './flow02Contract.ts'
 import {designated,rosterKey,takeoverDuty} from './flow01Duty.ts'
 
 type Context={db:Client,actor:Session,active:Roles,sites:Sites,requestId:string}
@@ -78,6 +79,12 @@ async function apply(ctx:Context,cmd:FlowInput,root:string,created:string[]){
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     [report,plan.version,intent.kind,state.handler,plan.handler,actor.account,actor.name,role.id,
       role.version,take?.assignment??null,plan.effective,note,requestId])
+  if(intent.kind==='request'){
+    const round=await db.query(`insert into iqc_sign_round(source,report,rule)
+      select $1,$2,rule from (select rule from iqc_sign_rule where valid_from<=clock_timestamp()
+        order by valid_from desc limit 1) current_rule where rule=$3`,[requestId,report,ruleId])
+    if(round.rowCount!==1)deny(409)
+  }
   for(const s of seats){
     await db.query(`insert into iqc_flow_task
       (report,source,seat,duty,person,account,binding,name,role_id,role_version)

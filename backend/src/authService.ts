@@ -1,4 +1,6 @@
 import {draftApi,type DraftAction} from './draftContract.ts'
+import {flow02Api,type Flow02Action} from './flow02Contract.ts'
+import {handleFlow02} from './flow02Service.ts'
 import {flowApi,type FlowAction} from './flow01Contract.ts'
 import {handleFlow} from './flow01Read.ts'
 import {initialApi,type InitialAction} from './initialContract.ts'
@@ -184,7 +186,7 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
     async function apply(){
       if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
       // Serialize short administrative changes to avoid opposite-order peer locks.
-      if(cmd || kind in flowApi || kind in initialApi || kind in issueApi || kind in draftApi || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
+      if(cmd || kind in flow02Api || kind in flowApi || kind in initialApi || kind in issueApi || kind in draftApi || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
       // Login replaces the cookie's previous session. Wait for that session's
       // admitted work; queued requests must read it again after this lock.
       if(ctx.cookie) await lockRequest(db,['auth_session',digest(ctx.cookie)])
@@ -196,6 +198,11 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return result
       }
       const actor=await current(db,ctx,epoch,kind)
+      if(kind in flow02Api){
+        const data=await handleFlow02(db,actor,kind as Flow02Action,input,ctx.id,root)
+        await current(db,ctx,epoch,kind)
+        return {data}
+      }
       if(kind in flowApi){
         const data=await handleFlow(db,actor,kind as FlowAction,input,ctx.id,root,draftFiles)
         await current(db,ctx,epoch,kind)

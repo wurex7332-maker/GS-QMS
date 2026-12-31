@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {signExamples} from './signExamples.js'
 import {flowExamples} from './flowExamples.js'
 import {verificationExamples} from './verificationExamples.js'
 import {qeExamples} from './qeExamples.js'
@@ -52,6 +53,8 @@ export async function examples(loc,s,config){
         await as('iqc',(post,key)=>installReadings(use,loc.files,post,key,'ENV-100'))
       }
       await flowExamples(s,as,use)
+      const {emptyDraft}=await loadModule(loc,'dist/draftContract')
+      await as('iqc',(post,key)=>signExamples(use,post,key,emptyDraft))
     }
     if(!done.project)await as('qe',async(post,key)=>{
       await post('qeCreate',{key:key(),project:{name:'试用线轮',group:'试用一组',spec:'05',lead:s.people.qe,

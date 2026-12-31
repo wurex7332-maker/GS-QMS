@@ -20,7 +20,7 @@ const summary=computed(()=>{
       g.hasRecords=true
       if(row.count)g.reads.push(areas[row.area]+'可查 '+row.count+' 条')
     }
-    const actions=actionLabels(row.ops,row.area)
+    const actions=actionLabels(row.ops,row.area,row.profile)
     if(actions.length)g.actions.push(areas[row.area]+'（'+actions.join('、')+'）')
     if(row.reasons.length)g.reasons.push(areas[row.area]+' · '+row.reasons.join('、'))
   }
