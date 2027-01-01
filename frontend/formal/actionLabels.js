@@ -7,6 +7,7 @@ const availability={
   print:'仅快照数据',export:'仅快照数据'
 }
 export function actionLabels(ops,area,profile){
+  if(area==='purchase')return ops.filter(k=>k==='add'||k==='edit').map(k=>k==='add'?'采购特别申请':'品质经理复核')
   if(area==='verify')return ops.includes('close')?['验证与结案（须核对当前项目职责及有效依据）']:[]
   if(area==='improvement')return ops.filter(k=>k==='add'||k==='edit').map(k=>k==='add'?'填写本人措施':'编辑本人措施')
   if(area==='projects')return ops.filter(k=>k==='add'||k==='edit').map(k=>k==='add'?'建立项目':'维护项目及阶段')

@@ -44,7 +44,8 @@ test('项目筛选、复发明细和两种判定对应同一轮，按调整后�
   assert.deepEqual(fractions(summary(ps,{basis:'adjusted',filters:{group:'工程一组',engineer:'韩冰'}}).repeat),[2,2])
   assert.equal(summary(ps,{filters:{grade:'A'}}).overdue.length,2)
 })
-test('最晚在用日期，剔除已取消、被替代措施且不因关联两个型号重复计数',()=>{
+test('最晚在用日期，剔除已取消、被替代措施且不因关联两个型号重复计数',t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-22T12:00:00')})
   const {p,i,add,change,stamp}=setup()
   for(const d of [16,20,30,28])change(plan('2026-12-'+d))
   change(plan('2026-12-26'),1)

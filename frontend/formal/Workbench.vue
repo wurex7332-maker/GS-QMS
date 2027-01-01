@@ -1,4 +1,6 @@
 <script setup>
+import {useLabels} from './useLabels'
+import LabelNotice from './LabelNotice.vue'
 import {actionLabels} from './actionLabels.js'
 import {condition as roleCondition} from './roleScope.js'
 import {computed,nextTick,reactive,onMounted,onUnmounted,ref,shallowRef} from 'vue'
@@ -10,6 +12,8 @@ import 'element-plus/theme-chalk/el-icon.css'
 import {newFilters,paperRows,attachDrafts} from './paperRows'
 import InitialHistory from './InitialHistory.vue'
 import {readQueue} from './flow01Client'
+import PurchaseWorkspace from './PurchaseWorkspace.vue'
+import PurchaseList from './PurchaseList.vue'
 import Flow02Workspace from './Flow02Workspace.vue'
 import Flow01Tasks from './Flow01Tasks.vue'
 import PaperList from './PaperList.vue'
@@ -17,7 +21,7 @@ import {homeFor,incomingRows} from './home.js'
 import PaperDialog from './PaperDialog.vue'
 import IncomingHome from './IncomingHome.vue'
 import InspectionManager from './InspectionManager.vue'
-const signatures=ref()
+const signatures=ref(),purchases=ref()
 const templatesOpen=ref(false)
 const paperView=shallowRef(),paperPage=ref(false),paperDialog=ref()
 const filters=reactive({home:newFilters(),ledger:newFilters()})
@@ -30,6 +34,7 @@ const assigned=computed(()=>data.value?.tasks.filter(t=>['ledger','reports'].inc
 const other=computed(()=>incomingRows(assigned.value,lists.value.ledger??[]))
 const personal=computed(()=>paperRows(data.value?.paper).filter(r=>r.mine).length)
 function openPaper(mode,item){
+  if(labeling.locked)return
   position[view.value]=window.scrollY
   paperView.value={mode,item,home:data.value.paper,source:view.value}
 }
@@ -158,6 +163,7 @@ function resumeProjects(){
   if(deferredRefresh.value){deferredRefresh.value=false;load()}
 }
 function expireView(result){
+  if(purchases.value?.opened){invalidate('授权期限已到，请重新核对。');return}
   if(decisionPage.value?.editing){clearIssueSnapshot();decisionPage.value.check();return}
   if(personalPage.value?.editing){personalPage.value.check();return}
   // Detach the expired query, not the open editor. Writes still use the original
@@ -182,10 +188,11 @@ import Layout from '../src/AppFrameLayout.vue'
 import logo from '../public/gs.svg?inline'
 import {areas,operations,profiles} from '../../backend/src/permission'
 const props=defineProps(['actor','call','busy','error','locked','canLeave','adminMode','pendingAccount'])
+const labeling=useLabels(props,()=>load())
 const emit=defineEmits(['logout','adminTab'])
 const adminPages=[{id:'accounts',title:'组织人员',icon:User},{id:'roles',title:'角色管理',icon:Key},{id:'history',title:'授权记录',icon:Clock}]
 async function navigate(id){
-  if(signatures.value?.opened)return
+  if(labeling.busy||signatures.value?.opened||purchases.value?.opened)return
   if(paperView.value){
     if(!paperPage.value||!await paperDialog.value?.canLeave())return
     paperView.value=null
@@ -203,7 +210,7 @@ async function navigate(id){
   await load('admin')
 }
 async function exit(){
-  if(signatures.value?.locked)return
+  if(labeling.locked||signatures.value?.locked||purchases.value?.locked)return
   if(decisionPage.value&&!await decisionPage.value.canLeave())return
   if(personalPage.value&&!await personalPage.value.canLeave())return
   if(ledgerPage.value&&!await ledgerPage.value.canLeave())return
@@ -288,6 +295,7 @@ function operationsText(r){
   return actionLabels(r.ops,r.area,r.profile).join('、')||(r.ops.includes('view')?'仅查看':'暂无')
 }
 function condition(r){
+  if(r.area==='ledger'&&r.ops.includes('inspect'))return [roleCondition(r.profile),'贴标限当前经办且结果有效的批次',...r.reasons].filter(Boolean).join(' · ')
   if(r.area==='templates')return r.reasons.join(' · ')||[
     r.ops.includes('maintain')?'复制须在同一角色内覆盖源料号和目标料号':'',
     r.ops.includes('raise')?'来源有歧义时可提交':'',
@@ -298,6 +306,7 @@ function condition(r){
 const snapshot=shallowRef(),detail=shallowRef(),showDetail=ref(false)
 let serial=0,timer
 function invalidate(message){
+  purchases.value?.invalidate()
   serial++;clearTimeout(timer)
   problem.value=message;view.value='home';loading.value=false
   lists.value={};access.value=directory.value=undefined
@@ -324,7 +333,7 @@ async function drill(id){
   }finally{if(n===serial)loading.value=false}
 }
 async function load(next=view.value,open=false,keepPage=0,locate,requested){
-  if(signatures.value?.opened)return
+  if(labeling.busy||signatures.value?.opened||purchases.value?.opened)return
   if(decisionPage.value&&!await decisionPage.value.canLeave())return
   if(personalPage.value&&!await personalPage.value.canLeave())return
   if(editor.value?.opened)return
@@ -356,6 +365,10 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
       const due=await props.call('flowTasksV2',{})
       d.signing=due.items
       d.signRuleConflict=due.ruleConflict
+      if(n!==serial)return
+    }
+    if((next==='home'||next==='purchase')&&d.menu.includes('purchase')){
+      d.purchaseRows=(await props.call('purchaseQueue',{})).items
       if(n!==serial)return
     }
     const ledger=next==='ledger'&&['iqc','combined'].includes(homeFor(d.rights))
@@ -410,6 +423,7 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
     else if(!d.qe)projectNotice.value=''
     directory.value=roster;access.value=rights;lists.value=homeRows
     if(next!=='reports')initialHistory.detail=null
+    labeling.clear()
     data.value=d;view.value=next;snapshot.value=result;rows.value=result?.rows??[];show.value=open
     if(!paperPage.value&&next in position)nextTick(()=>{if(n===serial)window.scrollTo(0,position[next])})
     const expires=Math.min(result?Date.parse(result.expires):Infinity,...d.rights.filter(r=>r.until).map(r=>Date.parse(r.until)))
@@ -426,7 +440,7 @@ function visibleProjects(){
   if(!document.hidden&&data.value?.qe)void refreshScope(true)
 }
 function focused(){
-  if(signatures.value?.opened)return
+  if(labeling.busy||signatures.value?.opened||purchases.value?.opened)return
   if(decisionPage.value)return
   if(personalPage.value)return
   if(ledgerPage.value||editor.value?.opened||editor.value?.busy)return visibleProjects()
@@ -458,7 +472,7 @@ onUnmounted(()=>{
         <span class="auth-avatar">{{actor.name[0]}}</span><b>{{actor.name}}</b>
         <span>{{actor.duty==='primary'?'主管理员':'备用管理员'}}</span>
         <ElButton :disabled="locked||busy||pendingAccount" @click="load('home')">返回工作台</ElButton>
-        <ElButton :disabled="busy||signatures?.locked" text :icon="SwitchButton" @click="exit">退出登录</ElButton>
+        <ElButton :disabled="busy||labeling.locked||signatures?.locked||purchases?.locked" text :icon="SwitchButton" @click="exit">退出登录</ElButton>
       </div>
     </div>
     <header v-else-if="!paperPage" class="desk-bar" :class="qe&&!iqc?'qdesk-heading qhead':'desk-titlebar'">
@@ -468,7 +482,7 @@ onUnmounted(()=>{
         <small>GS QMS　/　{{(qe&&!iqc)||personalHome||view==='improvement'?'新产品质量':iqc&&!qe?'来料检验':'品质管理'}}</small>
         <h1 :aria-label="view==='home'&&!heading.includes('我的工作台')?'我的工作台 · '+heading:heading">{{heading}}</h1>
       </div>
-      <small v-if="view==='home'&&data&&(qe||iqc)">我的待办 {{data.tasks.length+personal+(data.signing?.length||0)}} 项</small>
+      <small v-if="view==='home'&&data&&(qe||iqc)">我的待办 {{data.tasks.length+personal+(data.signing?.length||0)+(data.purchaseRows?.filter(i=>i.purpose==='review').length||0)}} 项</small>
       <div v-if="view==='issues'" id="qe-issue-head"></div>
       <span class="identity">{{actor.name}}　{{actor.duty==='primary'?'主管理员':actor.duty?'备用管理员':''}}</span>
       <ElButton size="small" v-if="view!=='home'&&view!=='issues'" @click="load('home')">{{onLedger?'返回 IQC 工作台':'返回工作台'}}</ElButton>
@@ -477,8 +491,10 @@ onUnmounted(()=>{
       <ElButton size="small" v-if="actor.duty" :disabled="locked||busy" @click="navigate('accounts')">账号管理</ElButton>
       <ElButton v-if="view!=='issues'||!ledgerPage" size="small" :loading="loading" @click="load()">刷新工作台</ElButton>
       <ElButton size="small" :disabled="loading" @click="load(view,true)">我的权限</ElButton>
-      <ElButton size="small" :disabled="busy||signatures?.locked" @click="exit">退出登录</ElButton>
+      <ElButton size="small" :disabled="busy||labeling.locked||signatures?.locked||purchases?.locked" @click="exit">退出登录</ElButton>
     </header>
+    <LabelNotice v-if="!paperPage"/>
+    <PurchaseWorkspace ref="purchases" :actor="actor" :call="call" @refresh="load()"/>
     <Flow02Workspace ref="signatures" :actor="actor" :call="call" @refresh="load('home')"/>
     <MeasureReceipts :actor="actor" :call="call" :editing="personalPage?.editing||ledgerPage?.editing||decisionPage?.editing"/>
     <p v-if="problem" class="error" role="alert">{{problem}}</p>
@@ -491,6 +507,9 @@ onUnmounted(()=>{
       <DecisionQueue v-if="data&&view==='verify'&&data.menu.includes('verify')" ref="decisionPage" :actor="actor" :call="call" :state="verifyState"/>
       <PersonalImprovements v-if="data&&(view==='improvement'||view==='home'&&personalHome)"
         ref="personalPage" :actor="actor" :call="call"/>
+      <PurchaseList v-if="!purchases?.opened&&data?.purchaseRows&&(view==='purchase'||view==='home'&&data.purchaseRows.some(i=>i.purpose==='review'))"
+        :items="view==='home'?data.purchaseRows.filter(i=>i.purpose==='review'):data.purchaseRows" :locked="purchases?.locked"
+        @open="purchases.open"/>
       <template v-if="data && view==='home'">
         <div class="auth-shell permission-host" v-if="actor.duty&&directory">
           <div class="auth-body"><div class="auth-box">
@@ -514,14 +533,14 @@ onUnmounted(()=>{
             <span v-if="!actor.duty&&!data.menu.length">当前账号没有账号管理权限。</span>
           </div>
           <template v-if="otherTasks.length||(!iqc&&!qe&&data.menu.length)">
-            <h2>{{iqc||qe?'其他待办':'我的待办'}} · {{otherTasks.length}}</h2>
+            <h2>{{iqc||qe||data.purchaseRows?.length?'其他待办':'我的待办'}} · {{otherTasks.length}}</h2>
             <ElTable v-if="otherTasks.length" :data="otherTasks" max-height="45vh">
               <ElTableColumn label="业务" width="180"><template #default="{row}">{{areas[row.area]}}</template></ElTableColumn>
               <ElTableColumn prop="progress" label="进度"/>
               <ElTableColumn label="待办事项"><template #default="{row}">{{operations[row.op]}}</template></ElTableColumn>
               <ElTableColumn label="入口" width="130"><template #default="{row}"><ElButton size="small" @click="inspect(row)">查看明细</ElButton></template></ElTableColumn>
             </ElTable>
-            <ElEmpty v-else-if="data.menu.length&&!data.signing?.length" description="暂无已指派事项" :image-size="76"/>
+            <ElEmpty v-else-if="data.menu.length&&!data.signing?.length&&!data.purchaseRows?.some(i=>i.purpose==='review')" description="暂无已指派事项" :image-size="76"/>
           </template>
         </section>
       </template>
@@ -533,7 +552,7 @@ onUnmounted(()=>{
       <ProjectHome v-if="view==='projects'" full :data="data" :lists="{}" :actor="actor" :scroll="projectScroll.projects"
         :empty-reason="emptyReason" :selected="selected" @project="openProject"/>
       <InitialHistory ref="historyPage" v-if="view==='reports'" :call="call" :state="initialHistory"/>
-      <section v-if="snapshot&&(view!=='verify'||snapshot.total)&&!(view==='reports'&&(initialHistory.detail||!snapshot.total))&&(!['projects','issues'].includes(view)||snapshot.total||view==='issues'&&!data.issues?.length)" :inert="ledgerPage?.editing||decisionPage?.editing" class="desk">
+      <section v-if="snapshot&&(view!=='purchase'||snapshot.total)&&(view!=='verify'||snapshot.total)&&!(view==='reports'&&(initialHistory.detail||!snapshot.total))&&(!['projects','issues'].includes(view)||snapshot.total||view==='issues'&&!data.issues?.length)" :inert="ledgerPage?.editing||decisionPage?.editing" class="desk">
       <div class="summary">
         <ElTag v-if="view==='reports'" type="info">其他授权记录 · 只读</ElTag>
         <span>数据截至 {{new Date(snapshot.cutoff).toLocaleString()}} · 共 {{snapshot.total}} 条</span>

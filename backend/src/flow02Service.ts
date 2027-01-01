@@ -13,7 +13,7 @@ import {currentRule,checkReplay,planSignature,requireSigner,type Duty,type Vote}
 import {signProjection} from './flow02Projection.ts'
 import {signReading} from './flow02Reading.ts'
 
-type Round=RecordRow & {rule:string,active:string}
+type Round=RecordRow & {rule:string,active:string,ended:boolean}
 type Saved=Vote & {requestId:string,author:string,note:string,at:Date,effective:Vote['result']|null,basis:string|null}
 type Prior=Task & {requestId:string|null,digest:string,effective:Saved['effective']}
 const other=(seat:Task['seat'])=>seat==='qe'?'engineering':'qe'
@@ -23,6 +23,7 @@ const other=(seat:Task['seat'])=>seat==='qe'?'engineering':'qe'
 async function authorize(db:Client,actor:Session,task:Task,roles:Roles){
   await lockRequest(db,['iqc-flow',task.report])
   const {rows:[r]}=await db.query<Round>(selectReport+`,s.rule,
+    exists(select 1 from iqc_purchase_event h where h.report=r.id and h.action='early') ended,
     (select rule from iqc_sign_rule where valid_from<=clock_timestamp() order by valid_from desc limit 1) active`+
     source+' join iqc_sign_round s on s.report=r.id where r.id=$1 and s.source=$2',[task.report,task.source])
   if(!r||r.decision!=='不合格')deny(403)
@@ -52,7 +53,7 @@ async function opinions(db:Client,source:string){
 
 async function append(db:Client,actor:Session,cmd:SignInput,roles:Roles,requestId:string){
   const {r,pin,grant,valid}=await authorize(db,actor,cmd,roles)
-  if(!currentRule(r))deny(409)
+  if(r.ended||!currentRule(r))deny(409)
   const prior=await opinions(db,cmd.source)
   const next=planSignature(pin,cmd,prior,r.rule)
   await db.query(`insert into iqc_sign_vote(source,seat,rule,person,account,author,role_version,
@@ -120,7 +121,7 @@ export async function handleFlow02(db:Client,actor:Session,action:Flow02Action,i
   const roles=await grants(db,actor)
   const {r,valid}=await authorize(db,actor,task,roles)
   const votes=await opinions(db,task.source)
-  if(votes.some(v=>v.seat===task.seat)||!currentRule(r))deny(409)
+  if(r.ended||votes.some(v=>v.seat===task.seat)||!currentRule(r))deny(409)
   const value=action==='flowSignStatus'?{
     rule:r.rule,opinions:votes.map(({seat,result,note,author,at})=>({seat,result,note,author,at:at.toISOString()})),
     waiting:signingSeats.filter(s=>!votes.some(v=>v.seat===s)),effective:null,basis:null
