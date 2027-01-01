@@ -9,8 +9,8 @@ import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
 import {decisionFixture} from './qeDecisionFixture.js'
 import {signIn} from './workbenchSession.js'
 
-const header=['编号','问题点说明','阶段','原因分析','改善措施','对策类型','负责人','实际完成日期','验证人','完成备注']
-const keys=Object.fromEntries(['no','title','phase','cause','plan','method','owner','actual','verifier','note'].map((k,i)=>[i,k]))
+const header=['编号','问题点说明','阶段','原因分析','改善措施','对策类型','负责人','实际完成日期','验证人','完成备注','等级']
+const keys=Object.fromEntries(['no','title','phase','cause','plan','method','owner','actual','verifier','note','grade'].map((k,i)=>[i,k]))
 async function sheet(id,rows,images=[]){
   const book=new ExcelJS.Workbook()
   const w=book.addWorksheet('试制')
@@ -26,7 +26,7 @@ async function sheet(id,rows,images=[]){
     mapping:{sheet:0,header:1,start:2,combine:false,keys,links:{},choices:{}}}
 }
 const action=(src,{accepted,digest,expires},key)=>({...src,accepted,digest,expires,key})
-const main=['5','手柄异常','FOT / TR','干涉','修模','','虚构工程师','2026/01/01','原表签名','已调整']
+const main=['5','手柄异常','FOT / TR','干涉','修模','','虚构工程师','2026/01/01','原表签名','已调整','A']
 const preview='issueImportPreview',confirm='issueImport'
 test('QE-07 grouped admission, phase mapping, source evidence, transfer rollback and lost replies',async t=>{
   const x=await decisionFixture(t)
@@ -86,6 +86,9 @@ test('QE-07 grouped admission, phase mapping, source evidence, transfer rollback
   assert.equal(record.actual,'2026/01/01')
   assert.equal(record.verifier,'原表签名')
   assert.equal(record.verification,'TR')
+  assert.equal(found[2].entry.grade,'A')
+  const projects=await post('issueProjects',{},b)
+  assert.equal(projects.items.find(p=>p.id===id).high,1)
   const proof={id,issue:record.issue,ordinal:0,file:record.proof[0]}
   assert.match((await post('issueImportProof',proof,b)).data,/^data:image\/png;base64,/)
   await post('issueImportProof',{...proof,issue},b,403)

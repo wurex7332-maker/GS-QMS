@@ -20,6 +20,10 @@ const protectedKeys:Record<string,RegExp>={
   actual:/^(实际完成日期|实际完成|实际完成时间|实际完成日|完成情况|实际完成情况|原表实际完成|实际完成原文|完成原文)$/
 }
 const norm=(s='')=>s.normalize('NFKC').replace(/\s+/g,'').toLowerCase()
+function headerName(label:string){
+  return norm(label).replace(/:/g,'').replace(/[＊*:：]+$/,'').replace(/\(.*?\)/g,'')
+    .replace(/\/?(附图|图示|图片)$/,'').replace(/[＊*:：]+$/,'')
+}
 type Mapping=Source['mapping']
 type Line=Sheet['rows'][number]
 
@@ -34,7 +38,7 @@ function columns(sheet:Sheet,m:Mapping,fields:Field[]){
     const many=free.has(key)||key.startsWith('extra:')
     if(key&&(!allowed.has(key)||seen.has(key)&&key!=='method'&&!pictures.has(key)&&!(many&&m.combine)))deny(422)
     seen.add(key)
-    return [{n,end:header.ends[n]??n,key,label:norm(label),many}]
+    return [{n,end:header.ends[n]??n,key,label:headerName(label),many}]
   })
   if(!seen.has('title')||Object.keys(m.keys).some(n=>!cols.some(c=>String(c.n)===n)))deny(422)
   return cols
@@ -48,7 +52,7 @@ function unpack(line:Line,cols:ReturnType<typeof columns>){
     const parts=line.values.slice(n,end+1).filter((v):v is string=>!!v)
     if(parts.length&&editHeader.test(c.label))edit=true
     // Dropping a recognized old-number column must not turn details into independent issues.
-    if(parts.length&&Object.entries(protectedKeys).some(([k,re])=>k!==key&&re.test(c.label.replace(/[＊*:：]$/,''))))deny(422)
+    if(parts.length&&Object.entries(protectedKeys).some(([k,re])=>k!==key&&re.test(c.label)))deny(422)
     if(!key||pictures.has(key))continue
     if(key==='title'&&line.values.slice(n,end+1).some((v,i)=>v&&!line.inherited[n+i]))ownTitle=true
     if((key==='no'||key==='title')&&line.inherited[n])inherited=line.inherited[n]
@@ -104,7 +108,7 @@ function stages(p:Project,value:string,verify:string,choice:Mapping['choices'][s
   return {first,second}
 }
 
-type Group={type:string,root:number,position:number,keys:Set<string>,problems:Set<string>}
+type Group={type:string,grade:string,root:number,position:number,keys:Set<string>,problems:Set<string>}
 export type Candidate=ReturnType<typeof resolveRows>['rows'][number]
 export function resolveRows(sheet:Sheet,m:Mapping,p:Project,fields:Field[],day:string,titles:string[]){
   const cols=columns(sheet,m,fields)
@@ -126,7 +130,7 @@ export function resolveRows(sheet:Sheet,m:Mapping,p:Project,fields:Field[],day:s
     const child=!!(inherited||match?.[2])
     editing||=edit||child
     const groupKey=match?JSON.stringify([type,match[1]]):origins.get(inherited)??JSON.stringify([type,'@'+line.line])
-    const group:Group=groups.get(groupKey)??{type,root:0,position:-1,keys:new Set(),problems:new Set()}
+    const group:Group=groups.get(groupKey)??{type,grade:'B',root:0,position:-1,keys:new Set(),problems:new Set()}
     groups.set(groupKey,group)
     const {problems,keys}=group
     const choice=m.choices[line.line],kind=child?choice?.kind:'create'
@@ -154,7 +158,8 @@ export function resolveRows(sheet:Sheet,m:Mapping,p:Project,fields:Field[],day:s
       if(position<group.position)problems.add('跟进阶段倒序')
       group.position=position
     }
-    const grade=(raw.grade||'B').replace(/\s*级$/,'').toUpperCase()
+    const grade=(raw.grade||group.grade).replace(/\s*级$/,'').toUpperCase()
+    if(!child)group.grade=grade
     if(!['A','B','C'].includes(grade))errors.push('等级无效')
     if(!p.categories.includes(type))errors.push('类别不属于本项目')
     if(raw.resp&&!categories.some(c=>c===raw.resp))errors.push('责任类别无效')

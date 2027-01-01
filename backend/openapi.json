@@ -18900,6 +18900,9 @@
                           "no": {
                             "type": "string"
                           },
+                          "grade": {
+                            "type": "string"
+                          },
                           "description": {
                             "type": "string"
                           },
@@ -18943,6 +18946,7 @@
                         "required": [
                           "line",
                           "no",
+                          "grade",
                           "description",
                           "method",
                           "kind",

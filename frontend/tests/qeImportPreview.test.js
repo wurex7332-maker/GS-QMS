@@ -194,3 +194,8 @@ test('QE-07 recognizes standalone legacy source labels and preserves conflicting
   const row={line:1,values:['原表 NO','原验证人','原表实际完成','实际完成原文','原表验证人','对策类型','措施类型'],ends:{},bad:[]}
   assert.deepEqual(matchHeader(row,fields).map(m=>m.key),['no','verifier','actual','actual','verifier','method','method'])
 })
+
+test('QE-07 annotated legacy identity, phase and category still map to the protected keys',()=>{
+  const row={values:['ＮＯ（旧编号）*','阶段（发现/验证）','问题类别（旧表）','原验证阶段：'],ends:{}}
+  assert.deepEqual(matchHeader(row,fields).map(x=>x.key),['no','phase','type','verification'])
+})

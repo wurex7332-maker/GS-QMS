@@ -35,7 +35,7 @@ export function selection(source:Source,sheet:Sheet,p:Project,fields:Field[],day
     return {index,line,field,error}
   })
   const accepted=rows.filter(r=>!r.errors.length)
-  const report=rows.map(r=>({line:r.line,no:r.raw.no||'',description:r.raw.title||r.raw.plan||r.raw.cause||'',
+  const report=rows.map(r=>({line:r.line,no:r.raw.no||'',grade:r.grade,description:r.raw.title||r.raw.plan||r.raw.cause||'',
     method:r.method,kind:r.kind,parent:r.parent,stage:r.first?.name||'',verification:r.second?.name||'',errors:r.errors,warnings:r.warnings}))
   return {report,accepted,pictures,needsEdit,day}
 }

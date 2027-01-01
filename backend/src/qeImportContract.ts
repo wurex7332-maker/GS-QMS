@@ -14,7 +14,7 @@ const selection=z.strictObject({
 const source=z.strictObject({id,fileHash:hash,extension:z.enum(['xls','xlsx','xlsb','xlsm']),
   data:z.string().min(4).max(69905068),mapping:selection,version:z.int().positive(),fieldsVersion:z.int().nonnegative()})
 const text=z.string()
-const report=z.strictObject({line,no:text,description:text,method:text,kind:text,parent:line.nullable(),stage:text,verification:text,
+const report=z.strictObject({line,no:text,grade:text,description:text,method:text,kind:text,parent:line.nullable(),stage:text,verification:text,
   errors:z.array(text),warnings:z.array(text)})
 const picture=z.strictObject({index:z.int(),line,field:text,error:text})
 const plan=z.strictObject({rows:z.array(report),pictures:z.array(picture),accepted:z.array(line),digest:hash,expires:z.int()})

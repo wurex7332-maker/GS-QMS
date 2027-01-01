@@ -202,6 +202,7 @@ onBeforeUnmount(()=>{interaction++;session.clear()})
             <ElTableColumn label="原表行" prop="line" width="68"/>
             <ElTableColumn label="原表 NO" prop="raw.no" width="86"/>
             <ElTableColumn label="问题点说明" prop="raw.title" min-width="165"/>
+            <ElTableColumn v-if="call" label="等级" width="60"><template #default="{row}">{{reviewed?row.grade:row.raw.grade||'—'}}</template></ElTableColumn>
             <ElTableColumn v-if="call" label="记录性质" width="135"><template #default="{row}">
               <ElSelect v-if="detail(row)" size="small" :aria-label="'明细性质 '+row.line" :model-value="options.choices[row.line]?.kind"
                 @change="v=>pick(row.line,'kind',v)" placeholder="请核对">

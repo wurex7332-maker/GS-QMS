@@ -56,3 +56,22 @@ test('QE-07 grouping, invalid dates, duplicate details, sheet identity and expir
   assert.deepEqual(plan().accepted.map(r=>r.line),[5])
   assert.equal(importApi.issueImport.input.safeParse({...source,digest:d}).success,false)
 })
+
+test('QE-07 blank repeat grade inherits root, independent of interleaved groups and explicit overrides',()=>{
+  const {source,sheet,plan}=fixture([['5','首条'],['6','未指定'],['5.1','再次'],['5.2','另一个等级']],{4:{kind:'repeat'},5:{kind:'repeat'}})
+  sheet.rows[0].values=[...labels,'等级']
+  source.mapping.keys[9]='grade'
+  sheet.rows[1].values[9]='A 级'
+  sheet.rows[4].values[9]='C'
+  assert.deepEqual(plan().accepted.map(r=>r.grade),['A','B','A','C'])
+})
+test('QE-07 protected source headers cannot be discarded by punctuation or annotations',()=>{
+  const {source,sheet,plan}=fixture([['2','首条','组装','FOT','TR'],['2.1','明细']],{3:{kind:'progress'}})
+  sheet.rows[0].values=['ＮＯ（旧编号）*','问题描述','问题类别（旧表）','阶段（发现/验证）','原验证阶段：',...labels.slice(5)]
+  assert.equal(plan().accepted.length,2)
+  for(const n of [0,2,3,4]){
+    source.mapping.keys[n]=''
+    assert.throws(plan,{authStatus:422})
+    source.mapping.keys[n]=keys[n]
+  }
+})
