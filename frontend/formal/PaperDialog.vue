@@ -84,6 +84,7 @@ async function openSubmitted(result,refresh=false){
     }
     submittedToken=report.labeling?.target?.expected
     submitted.value=report
+    if(!refresh&&report.decision==='合格'&&report.labeling?.target)window.scrollTo(0,0)
   }catch(e){if(serial===reportRead)problem.value=e.status===403?'暂无本报告查阅权限':'报告读取失败，原提交结果不变。请重新读取。'}
 }
 async function applyFlow(take=false){
@@ -660,7 +661,7 @@ function saveCalendar(){
   </div>
   <div class="report-title">
     <h1>{{submitted?.name||base?.name||standards?.name||paper.code}} · IQC 检验报告</h1>
-    <ElTag v-if="receipt" type="info">初检 · {{queued?.canAct?'待处置':'只读'}}</ElTag>
+    <ElTag v-if="receipt" type="info">初检 · {{queued?.canAct?'待处置':submitted?.labeling?.target?'待贴标':submitted?.status==='已完成'?'已完成':'只读'}}</ElTag>
     <ElTag v-else :type="current.saved?'info':'primary'">{{current.draft?.saved?'初检 · 草稿':current.saved?'初检 · 已建批':'初检 · 录入中'}}</ElTag>
   </div>
   <template v-if="receipt">
@@ -669,12 +670,15 @@ function saveCalendar(){
       <ElButton v-if="receipt.id&&!stale&&!pending" @click="openSubmitted(receipt,true)">重新读取</ElButton>
     </div>
     <LabelNotice/>
-    <InitialReport v-if="submitted" :report="submitted"/>
-    <div v-if="submitted?.labeling?.target&&!stale" class="report-info label-form">
-      <b>应贴标签 · {{submitted.labeling.label}}</b>
-      <ElInput v-model="markNote" aria-label="贴标备注" maxlength="2000" placeholder="贴标备注（选填）" :disabled="labels.locked"/>
-      <ElButton type="success" :disabled="labels.locked||labels.stale||busy" @click="labels.mark([],[],{target:submitted.labeling.target,note:markNote})">确认已贴标</ElButton>
-    </div>
+    <InitialReport v-if="submitted" :report="submitted">
+      <template #label>
+        <div v-if="submitted?.labeling?.target&&!stale" class="report-info label-form">
+          <b>应贴标签 · {{submitted.labeling.label}}</b>
+          <ElInput v-model="markNote" aria-label="贴标备注" maxlength="2000" placeholder="贴标备注（选填）" :disabled="labels.locked"/>
+          <ElButton type="success" :disabled="labels.locked||labels.stale||busy" @click="labels.mark([],[],{target:submitted.labeling.target,note:markNote})">确认已贴标</ElButton>
+        </div>
+      </template>
+    </InitialReport>
     <p v-if="stale&&markNote">未提交的贴标备注　{{markNote}}</p>
     <div v-if="stale&&disposition.userInput.value" class="report-info">
       <b>本次未提交的输入 · 仅供核对</b>
