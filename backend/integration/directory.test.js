@@ -80,6 +80,89 @@ test('AUTH-01 组织分组与指定账号角色随停用和复启更新',async t
   await expect(list.locator('.el-table__row')).toHaveCount(6)
 })
 
+const rosterUrl='**/api/v1/auth/accounts'
+const personsUrl='**/api/v1/directory/persons'
+
+// Keep interception stable for this dedicated page. Dropping the last route
+// while the next read starts can race with the browser's network events.
+async function directoryRoutes(p){
+  const state={}
+  await p.route(rosterUrl,route=>{
+    if(state.hold){
+      state.hold=false
+      state.held=route
+      return
+    }
+    if(state.failRoster){
+      state.failRoster=false
+      return route.abort()
+    }
+    if(state.failedRead&&!state.freshRoster)state.freshRoster=route.request()
+    return route.continue()
+  })
+  await p.route(personsUrl,route=>{
+    if(!state.confirmed||state.failedRead)return route.continue()
+    state.failedRead=route.request()
+    return route.abort()
+  })
+  return state
+}
+
+// Hold a real, already computed roster until the UI proves it cannot import
+// against that stale response. No bypass of the normal button or server.
+async function holdRoster(routes,trigger,check){
+  routes.hold=true
+  try{
+    await trigger()
+    await expect.poll(()=>Boolean(routes.held)).toBe(true)
+    const response=await routes.held.fetch()
+    assert.equal(response.status(),200)
+    await check()
+    await routes.held.fulfill({response})
+  }catch(error){
+    // Preserve the original assertion or transport failure during teardown.
+    if(routes.held)await routes.held.abort().catch(()=>{})
+    throw error
+  }finally{
+    routes.hold=false
+    routes.held=undefined
+  }
+}
+
+// Both People and DirectoryImport read persons. A focus-driven read before
+// confirmation must succeed and must not consume the post-commit fault.
+async function checkRefreshFailure(p,routes,dialog,submit){
+  const markResponse=r=>{
+    if(r.url().endsWith('/directory/imports/confirm')&&r.status()===200)routes.confirmed=r.request()
+  }
+  p.on('response',markResponse)
+  try{
+    const [focus,roles]=await Promise.all([
+      p.waitForResponse(personsUrl),
+      p.waitForResponse('**/api/v1/auth/roleOptionsV4'),
+      p.evaluate(()=>window.dispatchEvent(new Event('focus')))
+    ])
+    assert.equal(focus.status(),200)
+    assert.equal(roles.status(),200)
+    assert.ok(!routes.failedRead)
+    const [roster]=await Promise.all([
+      p.waitForResponse(r=>r.request()===routes.freshRoster),
+      (async()=>{
+        await submit()
+        await expect(dialog).toContainText('已新增 2 人')
+        await expect(dialog).toContainText('名单刷新失败')
+        await expect(dialog.getByRole('button',{name:'确认保存'})).toHaveCount(0)
+      })()
+    ])
+    assert.ok(routes.failedRead.failure())
+    assert.equal(roster.status(),200)
+    assert.equal((await roster.json()).rows.filter(r=>r.org==='ORG-DEMO').length,2)
+    return routes.confirmed
+  }finally{
+    p.off('response',markResponse)
+  }
+}
+
 test('AUTH-01 正式管理员会话导入、取消、重导和回执隔离',async t=>{
   const {origin,app,primary,pw,admin,peer,session,post,query,cleanups}=await setup(t)
   const call=(actor,path='persons',body,from=origin)=>app.inject({url:'/api/v1/directory/'+path,
@@ -93,8 +176,15 @@ test('AUTH-01 正式管理员会话导入、取消、重导和回执隔离',asyn
   const p=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1440,height:768}})
   await signIn(p,origin,primary,pw,'测试0')
   const click=name=>p.getByRole('button',{name,exact:true}).click()
-  await click('账号管理')
   const dialog=p.getByRole('dialog',{name:'导入人员名单'})
+  const open=p.getByRole('button',{name:'导入名单',exact:true})
+  const routes=await directoryRoutes(p)
+  await holdRoster(routes,()=>click('账号管理'),async()=>{
+    await expect(open).toBeDisabled()
+    await expect(dialog).toBeHidden()
+  })
+  await expect(open).toBeEnabled()
+  await expect(p.locator('.grow h2')).toContainText('5 人')
   const upload=async list=>{
     await expect(dialog.getByRole('button',{name:'选择 Excel 名单'})).toBeEnabled()
     await dialog.locator('input[type=file]').setInputFiles(workbook(list))
@@ -105,14 +195,11 @@ test('AUTH-01 正式管理员会话导入、取消、重导和回执隔离',asyn
   await click('导入名单')
   await upload(first)
   // The receipt is definitive even if the following directory read fails.
-  await p.route('**/directory/persons',route=>route.abort(),{times:1})
-  const roster=p.waitForResponse(r=>r.url().endsWith('/auth/accounts'))
-  await submit()
-  await expect(dialog).toContainText('已新增 2 人')
-  await expect(dialog).toContainText('名单刷新失败')
-  await expect(dialog.getByRole('button',{name:'确认保存'})).toHaveCount(0)
-  assert.equal((await roster).status(),200)
+  const firstSave=await checkRefreshFailure(p,routes,dialog,submit)
+  const receipt={key:firstSave.postDataJSON().key,operation:'directory_import'}
+  assert.equal((await call(admin,'imports/lookup',receipt)).json().state,'done')
   await expect(p.locator('.grow')).toContainText('员工甲')
+  await expect(p.locator('.grow h2')).toContainText('7 人')
   assert.equal(await count(),2)
   await click('取消')
   await expect(dialog).toBeHidden()
@@ -131,12 +218,21 @@ test('AUTH-01 正式管理员会话导入、取消、重导和回执隔离',asyn
   assert.equal(await count(),2)
   await click('导入名单')
   await upload(next)
-  const request=p.waitForRequest(r=>r.url().endsWith('/imports/confirm'))
-  await submit()
-  await expect(dialog).toContainText('已新增 1 人')
-  const ref={key:(await request).postDataJSON().key,operation:'directory_import'}
-  assert.equal((await call(admin,'imports/lookup',ref)).json().state,'done')
-  assert.equal((await call(peer,'imports/lookup',ref)).json().state,'unknown')
+  let ref
+  await holdRoster(routes,async()=>{
+    const [request]=await Promise.all([p.waitForRequest(r=>r.url().endsWith('/imports/confirm')),submit()])
+    await expect(dialog).toContainText('已新增 1 人')
+    ref={key:request.postDataJSON().key,operation:'directory_import'}
+    assert.equal((await call(admin,'imports/lookup',ref)).json().state,'done')
+    assert.equal((await call(peer,'imports/lookup',ref)).json().state,'unknown')
+  },async()=>{
+    await upload([entry('0005','员工戊')])
+    await expect(dialog).toContainText('拟新增 1')
+    await expect(dialog.getByRole('button',{name:'选择 Excel 名单'})).toBeEnabled()
+    await expect(dialog.getByRole('button',{name:'确认保存'})).toBeDisabled()
+  })
+  await expect(dialog.getByRole('button',{name:'确认保存'})).toBeEnabled()
+  assert.equal(await count(),3)
   await upload(next)
   await expect(dialog).toContainText('拟新增 0')
   await click('取消')
@@ -145,9 +241,10 @@ test('AUTH-01 正式管理员会话导入、取消、重导和回执隔离',asyn
   await expect(p.getByRole('row').filter({hasText:'员工丙'})).toContainText('未建号')
   await expect(p.getByRole('row').filter({hasText:'员工丙'})).toContainText('未授权')
   await expect(p.locator('.auth-box .org')).toContainText('来料检验组')
-  await p.route('**/auth/accounts',route=>route.abort(),{times:1})
+  routes.failRoster=true
   await click('刷新')
   await expect(p.locator('.grow')).toContainText('人员名单加载失败，请刷新')
+  assert.equal(routes.failRoster,false)
   await expect(p.locator('.grow h2')).toContainText('待核对')
   await click('刷新')
   await expect(p.locator('.grow')).toContainText('员工甲')
