@@ -16,6 +16,7 @@ import {columns,checkLayout,validateEntry,similarity} from './qeIssueRules.ts'
 import {projectPolicy} from './qePolicy.ts'
 import {readProjects} from './qeStore.ts'
 
+import type {ImportAction} from './qeImportContract.ts'
 type Right='view'|'add'|'edit'|'manage'
 function required(c:IssueChange):Right{
   switch(c.action){
@@ -54,13 +55,13 @@ async function readLedger(db:Client,actor:Session,p:Project,fields:Field[],field
     }))}
 }
 
-export async function handleIssue(db:Client,actor:Session,kind:IssueAction,input:unknown,
-  requestId:string,root:string,paths:string[]){
+export async function handleIssue(db:Client,actor:Session,kind:Exclude<IssueAction,ImportAction>,input:unknown,
+  requestId:string,root:string,paths:string[],source?:{role:string,phase:string}){
   if(Object.hasOwn(voidApi,kind))return handleVoid(db,actor,kind as VoidKind,input,requestId)
   if(Object.hasOwn(decisionApi,kind))return handleDecision(db,actor,kind as DecisionAction,input,requestId,root,paths)
   if(Object.hasOwn(measureApi,kind))return handleMeasure(db,actor,kind as MeasureAction,input,requestId,root,paths)
   const {person,account}=actor
-  const cmd=issueApi[kind as Exclude<IssueAction,MeasureAction|DecisionAction|VoidKind>].input.parse(input)
+  const cmd=issueApi[kind as Exclude<IssueAction,MeasureAction|DecisionAction|VoidKind|ImportAction>].input.parse(input)
   const policy=await projectPolicy(db,person,account)
   const roles=await grants(db,actor)
   const allowed=(p:Project,op:Right)=>roles.some(g=>policy.issues(g,p,op))
@@ -132,11 +133,11 @@ export async function handleIssue(db:Client,actor:Session,kind:IssueAction,input
   if('cancel' in write&&!write.cancel)return {state:'unknown'}
   const change='change' in write?write.change:null
   const right=change?required(change):'view'
-  const role=roles.find(g=>policy.issues(g,p,right))
+  const role=roles.find(g=>(!source||g.id===source.role)&&policy.issues(g,p,right))
   if(!role)deny(403)
   if('change' in write&&(write.version!==p.version||write.membersVersion!==p.membersVersion||
     write.stageVersion!==p.stageVersion||write.fieldsVersion!==fieldsVersion))deny(409)
-  const phase=p.phases[p.current].id
+  const phase=source?.phase??p.phases[p.current].id
   let issue:string|null=null,ordinal:number|null=null,number:number|undefined
   let target=p.id,version=p.version,snapshot:object={}
   const action=change?.action??'void'

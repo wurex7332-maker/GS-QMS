@@ -1,3 +1,4 @@
+import {importApi} from './qeImportContract.ts'
 import {voidApi,voidInfo} from './qeVoidContract.ts'
 import {z} from 'zod'
 const id=z.uuid().regex(/^[a-f0-9-]+$/)
@@ -160,6 +161,7 @@ export const issueApi={
   issueReadV3:post(ref,ledgerV3),
   issueReadV4:post(ref,ledgerV3.extend({current:ref.extend({name:title}),
     decisions:z.array(judgment.extend({plannedName:z.string(),events:z.array(roundEvent)}))})),
+  ...importApi,
   ...voidApi,
   issueReadV5:post(ref,ledgerV3.extend({...voidInfo.shape,current:ref.extend({name:title}),
     decisions:z.array(judgment.extend({plannedName:z.string(),events:z.array(roundEvent)}))})),

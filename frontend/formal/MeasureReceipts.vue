@@ -4,6 +4,7 @@ import {ElButton,ElMessage} from 'element-plus'
 import {measureReferences,settleOwn} from './measurePending'
 const props=defineProps(['actor','call','editing'])
 const items=ref([]),busy=ref(false)
+const voidingOrImport=role=>role==='voidIssue'||role==='import'
 function read(){items.value=measureReferences(props.actor)}
 onMounted(()=>{read();window.addEventListener('qe-receipts',read)})
 onUnmounted(()=>window.removeEventListener('qe-receipts',read))
@@ -14,14 +15,14 @@ async function verify(){
     for(const {request,source} of measureReferences(props.actor)){
       const {role,...ref}=source,decision=role==='decision'
       try{
-        const voiding=role==='voidIssue'
-        const lookup=cancel=>request.lookup(({key})=>props.call(voiding?'issueVoidReceipt':decision?'verifyReceipt':'measureReceipt',
-          {...(voiding||decision?ref:source),key,cancel}))
+        const voiding=role==='voidIssue',importing=role==='import'
+        const lookup=cancel=>request.lookup(({key})=>props.call(importing?'issueImportReceipt':voiding?'issueVoidReceipt':decision?'verifyReceipt':'measureReceipt',
+          {...(importing?{id:source.id}:voiding||decision?ref:source),key,cancel}))
         let result=await lookup(false)
         if(result.state==='unknown')result=await lookup(true)
         ElMessage.info(result.state==='done'?'原操作已保存，请刷新核对。':'原请求已失效，无需重复确认。')
       }catch(e){
-        if(e.status!==403||!await settleOwn(request,props.call,role==='voidIssue'?role:decision))throw e
+        if(e.status!==403||!await settleOwn(request,props.call,voidingOrImport(role)?role:decision))throw e
         ElMessage.info('本人原请求已结束。当前权限不能查看业务回执。')
       }
     }

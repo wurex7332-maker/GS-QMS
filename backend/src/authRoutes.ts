@@ -39,7 +39,7 @@ export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
     const route=authApi[kind]
     const audited=Object.hasOwn(labelApi,kind)||Object.hasOwn(purchaseApi,kind)||Object.hasOwn(flow02Api,kind)||Object.hasOwn(flowApi,kind)||Object.hasOwn(initialApi,kind)||Object.hasOwn(issueApi,kind)||Object.hasOwn(draftApi,kind)||kind==='assignRolesV5'||kind==='configureRoleV5'||kind==='assignRolesV4'||kind==='configureRoleV4'||Object.hasOwn(qeApi,kind)||Object.hasOwn(paperApi,kind)||kind==='configureRoleV3'||kind==='assignRolesV3'||kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='configureRoleV2'||kind==='assignRoles'||kind==='assignRolesV2'||
       kind==='templatePublish'||kind==='templateCheck'||kind==='templateReceipt'
-    const bodyLimit=kind==='labelConfirm'||kind==='labelStates'?2*1024*1024:kind==='purchaseSubmit'||kind==='flowSign'?16*1024:(kind==='reviewSave'||kind==='verifySave')?24*1024*1024:kind==='measureSave'?42*1024*1024:kind==='issueSimilar'?32*1024:kind==='issueVoid'?16*1024:kind==='issueSave'||kind==='flowApply'||kind==='flowDraftSave'||kind==='initialSubmit'||kind==='draftSave'?24*1024*1024:kind in qeApi?256*1024:kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
+    const bodyLimit=kind==='issueImportPreview'||kind==='issueImport'?68*1024*1024:kind==='labelConfirm'||kind==='labelStates'?2*1024*1024:kind==='purchaseSubmit'||kind==='flowSign'?16*1024:(kind==='reviewSave'||kind==='verifySave')?24*1024*1024:kind==='measureSave'?42*1024*1024:kind==='issueSimilar'?32*1024:kind==='issueVoid'?16*1024:kind==='issueSave'||kind==='flowApply'||kind==='flowDraftSave'||kind==='initialSubmit'||kind==='draftSave'?24*1024*1024:kind in qeApi?256*1024:kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
       ['paperCalendar','assignRolesV5','configureRoleV5','previewAccessV5','previewAssignmentsV5','assignRolesV4','configureRoleV4','previewAccessV4','previewAssignmentsV4','configureRoleV3','previewAccessV3','previewAssignmentsV3','assignRolesV3','saveRole','configureRole','configureRoleV2','previewAccess','previewAccessV2','previewAssignmentsV2','assignRoles','assignRolesV2','previewAssignments'].includes(kind)?512*1024:4096
     app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit,
       async onError(req){
@@ -80,6 +80,8 @@ export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
             kind==='reviewSave'&&status===422?'请核对复查阶段、安排和说明':
             kind==='verifySave'&&status===422?'请核对措施完成状态、明确原因、验证依据及预约条件':
             kind==='measureSave'&&status===422?'请核对改善措施、实际完成日期和调期或处理原因':
+            kind.startsWith('issueImport')&&status===422?'请核对文件格式、大小、资源限制和映射，必要时拆分后重试':
+            kind.startsWith('issueImport')&&status===429?'同时解析的工作簿过多，请稍后再试':
             kind in issueApi&&status===409?'项目、栏位或问题版本已变化，请核对最新记录':
             kind in issueApi&&status===403?'当前账号没有相应的项目或问题权限':
             kind in issueApi&&status===422?'请核对问题说明、类别、型号、图片及自定义栏位':

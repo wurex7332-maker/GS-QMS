@@ -81,7 +81,7 @@ async function prepare(db:Client,root:string,paths:string[],request:string,cmd:M
     reason:'reason' in c?c.reason?.trim()??'':''}
 }
 
-async function record(db:Client,p:Project,actor:Session,cmd:Command,f:Frame,request:string,root:string,paths:string[]){
+async function record(db:Client,p:Project,actor:Session,cmd:Command,f:Frame,request:string,root:string,paths:string[],source?:{role:string,phase:string}){
   const {issue,ordinal,role,key}=cmd
   const who=[actor.person,actor.account,key]
   if(!key.startsWith(actor.epoch+'.'))deny(409)
@@ -101,7 +101,7 @@ async function record(db:Client,p:Project,actor:Session,cmd:Command,f:Frame,requ
   }
   const op=accessFor(cmd)
   const row='change' in cmd&&'target' in cmd.change?cmd.change.target:null
-  const grant=await f.authorized(op,row)
+  const grant=await f.authorized(op,row,source?.role)
   if('cancel' in cmd&&!cmd.cancel)return {state:'unknown'}
   let version:number|null=null,update
   if('change' in cmd){
@@ -114,7 +114,7 @@ async function record(db:Client,p:Project,actor:Session,cmd:Command,f:Frame,requ
   await db.query(`insert into qe_measure_event(actor,account,request_key,digest,request_id,author,role_id,role_version,
     channel,permission,project,project_version,phase,issue,ordinal,version,action,target,label,reason,delay,body,receipt)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
-  [...who,digest,request,actor.name,grant.id,grant.version,role,op,p.id,p.version,p.phases[p.current].id,
+  [...who,digest,request,actor.name,grant.id,grant.version,role,op,p.id,p.version,source?.phase??p.phases[p.current].id,
     issue,ordinal,version,'change' in cmd?cmd.change.action:'void',update?.target,update?.label??'',update?.reason??'',
     update?.delay??'',update?.state,receipt])
   if(update&&(await db.query('select 1 from qe_decision_reservation where issue=$1',[issue])).rowCount){
@@ -126,7 +126,7 @@ async function record(db:Client,p:Project,actor:Session,cmd:Command,f:Frame,requ
 }
 
 export async function handleMeasure(db:Client,actor:Session,kind:MeasureAction,input:unknown,
-  request:string,root:string,paths:string[]){
+  request:string,root:string,paths:string[],source?:{role:string,phase:string}){
   // A reassigned writer cannot read the original receipt. Under the same
   // request lock, only attest that this exact account's operation is final.
   if(kind==='measureOutcome'){
@@ -174,5 +174,5 @@ export async function handleMeasure(db:Client,actor:Session,kind:MeasureAction,i
     return data
   }
   return record(db,p,actor,kind==='measureSave'?measureApi.measureSave.input.parse(input):
-    measureApi.measureReceipt.input.parse(input),f,request,root,paths)
+    measureApi.measureReceipt.input.parse(input),f,request,root,paths,source)
 }

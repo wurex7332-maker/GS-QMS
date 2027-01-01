@@ -12,6 +12,9 @@ import {handleInitial,recoverInitialFiles} from './initialService.ts'
 import {recoverDraftFiles} from './draftService.ts'
 import {qeApi,type QeAction} from './qeContract.ts'
 import {issueApi,type IssueAction} from './qeIssueContract.ts'
+import {importApi,type ImportAction} from './qeImportContract.ts'
+import {parseSheet} from './qeImportParser.ts'
+import {preflight,handleImport} from './qeImportService.ts'
 import {handleIssue} from './qeIssueService.ts'
 import {recoverIssueFiles,collectDraftImages} from './qeIssueImages.ts'
 import {handleQe} from './qeService.ts'
@@ -184,6 +187,15 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
     const issued=cmd && (cmd.action==='create'||cmd.action==='reset')?await issue():undefined
     const password=kind==='password'?authApi.password.input.parse(input).password:undefined
     const secret=password?await protect(password):undefined
+    let sheet:Awaited<ReturnType<typeof parseSheet>>|undefined
+    if(kind==='issueImport'||kind==='issueImportPreview'){
+      const source=importApi[kind].input.parse(input)
+      const client=await pool.connect()
+      try{
+        await transaction(client,async()=>preflight(client,await current(client,ctx,epoch,kind),source))
+      }finally{client.release()}
+      sheet=await parseSheet(source)
+    }
     const db=await pool.connect()
     let created:string|undefined
     const draftFiles:string[]=[],issueFiles:string[]=[]
@@ -228,7 +240,9 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return {data}
       }
       if(kind in issueApi){
-        const data=await handleIssue(db,actor,kind as IssueAction,input,ctx.id,root,issueFiles)
+        const data=Object.hasOwn(importApi,kind)?
+          await handleImport(db,actor,kind as ImportAction,input,ctx.id,root,issueFiles,sheet):
+          await handleIssue(db,actor,kind as Exclude<IssueAction,ImportAction>,input,ctx.id,root,issueFiles)
         await current(db,ctx,epoch,kind)
         return {data}
       }

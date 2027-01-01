@@ -6,6 +6,9 @@ import {mayDiscard,ElMessageBox} from '../src/iqcDialog'
 import {issueApi} from '../../backend/src/qeIssueContract'
 import {columns,rowsOf,display,timestamp,criteria,filterRows,repeatedRows,newEntry} from './issueRows'
 import {pendingAction} from './pending'
+import QeImportPreview from './qeImport/QeImportPreview.vue'
+import OriginalLine from './qeImport/OriginalLine.vue'
+import {categories as responsibilities} from '../../backend/src/qeIssueContract'
 import IssueVoid from './IssueVoid.vue'
 import DecisionPanel from './DecisionPanel.vue'
 import {decisionContext,historyEntries,resultTone} from './decisionEditor'
@@ -41,7 +44,19 @@ const config=ref(false),configBox=ref(),draft=ref(),note=ref({description:'',ima
 const hasNote=computed(()=>!!(note.value.description||note.value.images.length))
 const measures=useMeasures(props,'qe',async(_,reopened)=>{if(reopened)state.locate={issue:reopened};await read();emit('reload')},()=>emit('recheck'))
 const voiding=ref(null),voidBox=ref()
-const typing=computed(()=>!!voiding.value||measures.editing||!!(draft.value||hasNote.value||config.value))
+const expandedHistory=ref(false)
+const importing=shallowRef(),importBox=ref(),originals=shallowRef([])
+const budget={entries:2048,sheets:24,cells:160000,images:120,expandedBytes:100*1024*1024,timeMs:10000}
+function startImport(){
+  if(editing.value||!project.value?.add||!current.value)return
+  const b=book.value
+  importing.value={...current.value.project,version:b.version,fieldsVersion:b.fieldsVersion,fields:b.fields,
+    descriptions:effective.value.map(r=>r.entry.description),responsibilities,day:b.day}
+}
+async function imported(){
+  importing.value=null;reset();await read();emit('reload')
+}
+const typing=computed(()=>!!importing.value||!!voiding.value||measures.editing||!!(draft.value||hasNote.value||config.value))
 const editing=computed(()=>held.value!==''||typing.value||busy.value||waiting.value||processing.value)
 const entry=computed(()=>draft.value?.entry)
 const adding=computed(()=>draft.value?.action==='create')
@@ -243,6 +258,7 @@ const localChanges=computed(()=>{
 })
 const dirty=()=>measures.dirty||hasNote.value||configBox.value?.dirty||draft.value&&draft.value.initial!==JSON.stringify(entry.value)
 async function canLeave(){
+  if(importing.value)return importBox.value?.canLeave()??false
   if(voiding.value)return voidBox.value?.canLeave()??false
   if(busy.value||processing.value||rechecking.value||measures.busy||measures.processing)return false
   return mayDiscard(dirty(),'问题记录')
@@ -255,7 +271,7 @@ async function releaseInput(){
 async function abandon(){
   if(await canLeave())await releaseInput()
 }
-function guard(e){if(voidBox.value?.dirty()||voidBox.value?.busy||dirty()||busy.value||processing.value||measures.busy||measures.processing)e.preventDefault()}
+function guard(e){if(importBox.value?.dirty||importBox.value?.writing||voidBox.value?.dirty()||voidBox.value?.busy||dirty()||busy.value||processing.value||measures.busy||measures.processing)e.preventDefault()}
 let generation=0,alive=true,pictureSerial=0
 const request=computed(()=>pendingAction(storage,prefix+state.project))
 async function loadImage(file){
@@ -294,6 +310,7 @@ async function preview(files){
   await Promise.all([worker(),worker()])
 }
 function purge(){
+  importing.value=null;originals.value=[]
   voiding.value=null
   measures.reset()
   held.value='';suggestion++
@@ -313,6 +330,10 @@ async function read(target='',quiet=false){
     const result=await props.call('issueReadV5',{id})
     if(n!==generation||!alive)return
     if(quiet&&editing.value)return
+    if(book.value?.id!==id)originals.value=[]
+    const history=await props.call('issueImportHistory',{id})
+    if(!alive||n!==generation||quiet&&editing.value)return
+    originals.value=history.items
     book.value=result
     unavailable.value=false
     const q=snapshot.value
@@ -356,6 +377,10 @@ async function check(){
   if(!alive)return
   if(!project.value){purge();error.value='项目权限已变化，请选择其他项目。';return}
   if(busy.value||measures.busy)return
+  if(importing.value&&(!project.value.add||importing.value.version!==current.value?.project.version)){
+    importBox.value?.invalidate()
+    error.value='项目或登记资格已变化，请关闭导入并重新核对。'
+  }
   if(editing.value&&book.value?.decisions.length){
     const original=book.value,retiring=voiding.value
     try{
@@ -369,6 +394,7 @@ async function check(){
         // Preserve the writer's revision: never silently rebase an editor.
         book.value={...original,testers:[],decisions:original.decisions.map(d=>({...d,
           read:false,canVerify:false,canClose:false,plannedBy:'',steps:[],events:[],group:'',schedule:null,plannedName:'',block:''}))}
+        originals.value=originals.value.map(r=>({...r,phase:'',proof:[],verifier:'',verification:''}))
         delete snapshot.value.filters.verifier
         popup.value='';choice.value={search:'',values:[]}
         if(opened){
@@ -733,6 +759,7 @@ onUnmounted(()=>{
         <ElButton v-if="snapshot.query||snapshot.grade||snapshot.phase||snapshot.category||snapshot.model||Object.keys(filters).length||snapshot.mode!=='all'" link type="primary" @click="reset">清空筛选</ElButton>
         <small v-else>输入 1 或 1.1 可精确查找编号</small>
         <div class="qright qflex"><ElButton :icon="Refresh" @click="read()">刷新</ElButton>
+          <ElButton v-if="project?.add&&current" @click="startImport">Excel 导入</ElButton>
           <ElButton :icon="Setting" @click="error='';config=true">栏位设置</ElButton></div>
       </div>
       <div class="qflex qstrip qfilters" v-if="snapshot.extra" :inert="editing">
@@ -896,12 +923,13 @@ onUnmounted(()=>{
         <ElButton v-if="hasNote" size="small" :disabled="processing" @click="abandon">放弃进展</ElButton>
         <ElButton type="primary" plain :disabled="busy||waiting||processing||!!draft||!hasNote" @click="saveNote">记录进展</ElButton>
       </div>
-      <details :key="focus.issue">
+      <details :key="focus.issue" @toggle="expandedHistory=$event.target.open">
         <summary>全部操作记录（{{trail.length}}）　普通跟进 {{trail.filter(e=>e.action==='progress').length}} 条　·　再次发生 {{group.length-1}} 次</summary>
         <div class="event" v-for="e in trail" :key="e.version">
           <b>{{e.number}}{{e.ordinal?'.'+e.ordinal:''}}　{{e.label||openLabel[e.action]}}</b>
           <small>{{timestamp(e.at)}}　{{e.phase}}　{{e.author}}</small>
           <div>{{e.entry.description}}
+            <OriginalLine v-for="src in originals.filter(s=>s.issue===focus.issue&&s.version===e.version)" :key="src.issue+':'+src.version" :expanded="expandedHistory" :source="src" :project="book.id" :call="call"/>
             <small v-if="e.entry.models">{{e.entry.category}} · {{e.entry.grade}} 级　{{display(e,'models')}}　{{e.entry.part}} {{e.entry.code}}</small>
             <small v-for="[id,v] in Object.entries(e.entry.values??{})" :key="id">{{book.fields.find(f=>f.id===id)?.label}}　{{v}}</small>
           </div><span v-if="e.decision&&e.entry.images.length">请在措施与图片中查看验证图</span>
@@ -910,6 +938,8 @@ onUnmounted(()=>{
       </details>
     </section>
   </div>
+  <QeImportPreview v-if="importing" ref="importBox" :model-value="true" :project="importing" :budget="budget"
+    :actor="actor" :call="call" @update:model-value="importing=null" @complete="imported"/>
   <IssueVoid v-if="voiding" ref="voidBox" :record="voiding" :actor="actor" :call="call" @finish="endVoid"/>
   <MeasureDetail v-if="!unavailable&&project&&book" :project="project" :editor="measures" :actor="actor" :load-image="loadImage"/>
   <IssueColumns v-if="config&&project&&book" ref="configBox" :book="book" :project="project" :busy="busy" :error="error"

@@ -11,8 +11,8 @@ import {transaction} from './data.ts'
 // occurrence being revised. Re-store draft pictures on formal submission:
 // a private draft's file ID never becomes a route to a public record.
 export async function saveImages(db:Client,root:string,created:string[],project:string,request:string,
-  inputs:string[],previous:string[],publishDraft:boolean,measure:boolean|'verification'=false){
-  const table=measure==='verification'?'qe_decision_image':measure?'qe_measure_image':'qe_issue_image'
+  inputs:string[],previous:string[],publishDraft:boolean,measure:boolean|'verification'|'import'=false){
+  const table=measure==='import'?'qe_import_image':measure==='verification'?'qe_decision_image':measure?'qe_measure_image':'qe_issue_image'
   const ids:string[]=[]
   if(!inputs.length)return ids
   await lockRequest(db,['file_store'])
@@ -80,7 +80,7 @@ export async function recoverIssueFiles(db:Client,root:string,paths:string[]){
     for(const path of paths){
       const id=basename(path)
       if(join(dir,id)!==path)deny(409)
-      if(!(await db.query('select 1 from qe_issue_image where id=$1 union all select 1 from qe_measure_image where id=$1 union all select 1 from qe_decision_image where id=$1',[id])).rowCount)await unlink(path)
+      if(!(await db.query('select 1 from qe_issue_image where id=$1 union all select 1 from qe_measure_image where id=$1 union all select 1 from qe_decision_image where id=$1 union all select 1 from qe_import_image where id=$1',[id])).rowCount)await unlink(path)
     }
   })
 }
