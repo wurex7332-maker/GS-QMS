@@ -356,22 +356,11 @@ async function check(){
   if(!alive)return
   if(!project.value){purge();error.value='项目权限已变化，请选择其他项目。';return}
   if(busy.value||measures.busy)return
-  if(voiding.value){
-    const original=voiding.value
-    if(voidBox.value?.busy)return
-    try{
-      const current=await props.call('issueReadV5',{id:original.id})
-      if(cycle!==accessReview||original!==voiding.value||voidBox.value?.busy)return
-      const found=current.decisions.find(d=>d.issue===original.issue&&d.ordinal===original.ordinal)
-      if(!current.canVoid||found?.version!==original.expected||current.version!==original.projectVersion||current.voids.some(v=>v.issue===original.issue))voidBox.value?.invalidate()
-    }catch(e){if(original===voiding.value){if(e.status===403)purge();else voidBox.value?.invalidate()}}
-    return
-  }
   if(editing.value&&book.value?.decisions.length){
-    const original=book.value
+    const original=book.value,retiring=voiding.value
     try{
       const current=await props.call('issueReadV5',{id:original.id})
-      if(!alive||cycle!==accessReview||book.value!==original||measures.busy||busy.value)return
+      if(!alive||cycle!==accessReview||book.value!==original||measures.busy||busy.value||retiring!==voiding.value)return
       const opened=measures.row
       const voided=new Set(current.voids.map(v=>v.issue))
       const read=current.decisions.some(d=>d.read)
@@ -400,6 +389,14 @@ async function check(){
         }
         if(d&&!drill.value)opened.decision={...opened.decision,canVerify:d.canVerify,canClose:d.canClose}
       }
+      // A second confirmation still exposes the ledger behind the dialog.
+      // Recheck visibility first, without replacing the reviewed revision or input.
+      if(retiring){
+        const found=current.decisions.find(d=>d.issue===retiring.issue&&d.ordinal===retiring.ordinal)
+        if(!current.canVoid||found?.version!==retiring.expected||current.version!==retiring.projectVersion||
+          voided.has(retiring.issue))voidBox.value?.invalidate()
+        return
+      }
       const subject=draft.value?.issue||((hasNote.value||processing.value)&&focus.value?.issue)
       const notice='整项问题已作废，已停止办理。请核对本次输入后取消。'
       if(measures.row&&!measures.row.voidRecord&&voided.has(measures.row.issue)){
@@ -410,8 +407,9 @@ async function check(){
         pictureSerial++;pictures.value={};return
       }
     }catch(e){
-      if(cycle!==accessReview||book.value!==original)return
+      if(cycle!==accessReview||book.value!==original||retiring!==voiding.value)return
       if(e.status===403)purge()
+      else if(retiring)voidBox.value?.invalidate()
       suspend();return
     }
   }

@@ -267,7 +267,7 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
   }
   if(kind==='roles'){
     const d=await directory(db)
-    const legacy=({defaults:_,...r}:ConfiguredRole)=>withoutTemplates(r)
+    const legacy=({defaults:_,...r}:ConfiguredRole)=>withoutTemplates(withoutVoid(r))
     return {...d,roles:d.roles.map(legacy),history:d.history.map(h=>({...h,before:h.before?legacy(h.before):null,after:legacy(h.after)}))}
   }
   if(kind==='previewAssignments'||kind==='previewAssignmentsV2'||kind==='previewAssignmentsV3'||kind==='previewAssignmentsV4'||kind==='previewAssignmentsV5')return previewChanges(db,actor,api[kind].input.parse(input),extended)

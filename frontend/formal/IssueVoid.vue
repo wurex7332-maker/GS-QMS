@@ -9,8 +9,9 @@ const {id,issue,ordinal,number,description,expected,projectVersion}=props.record
 const refId={id,issue,ordinal},check={...refId,expected,projectVersion}
 const request=measureRequest(props.actor,'voidIssue',refId)
 const busy=ref(false),waiting=ref(!!request.read()),impact=ref(),reason=ref(''),error=ref(''),locked=ref(false)
-let alive=true
-onBeforeUnmount(()=>{alive=false})
+// The confirmation layer lives outside the dialog. Cancel only our own layer.
+let alive=true,cancelConfirm
+onBeforeUnmount(()=>{alive=false;cancelConfirm?.()})
 function finish(done){
   if(!alive)return
   if(done)ElMessage.success('问题 '+number+' 已整项作废，原记录可在「已作废」中查阅。')
@@ -18,6 +19,7 @@ function finish(done){
 }
 function invalidate(){
   locked.value=true
+  cancelConfirm?.()
   error.value='问题状态、项目或作废权限已变化，请返回台账核对。'
 }
 async function preview(){
@@ -56,9 +58,12 @@ async function submit(){
   busy.value=true
   try{
     try{
-      await ElMessageBox.confirm('确认整项作废问题 '+number+'「'+description.slice(0,65)+'」？保留全部历史，停止未办事项。作废后不可恢复。','确认整项作废',
+      await ElMessageBox.confirm(({cancel})=>{
+        cancelConfirm=cancel
+        return '确认整项作废问题 '+number+'「'+description.slice(0,65)+'」？保留全部历史，停止未办事项。作废后不可恢复。'
+      },'确认整项作废',
         {type:'warning',confirmButtonText:'确认作废',cancelButtonText:'返回核对',closeOnClickModal:false})
-    }catch{return}
+    }catch{return}finally{cancelConfirm=undefined}
     if(!alive||locked.value)return
     const payload={...check,impact:{...impact.value},confirmed:true,reason:text}
     await request.send('issueVoid',props.actor.epoch,payload,async({operation,...cmd})=>{
