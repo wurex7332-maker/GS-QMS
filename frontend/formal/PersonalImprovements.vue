@@ -80,6 +80,10 @@ async function refresh(){
         if(!shown.value.rows.some(viewing))m.reset()
       }else if(m.draft?.old&&!fresh.state.items.some(x=>x.id===m.draft.old.id)){
         hideRecord('本条措施已不在本人责任范围，原记录已隐藏。')
+      }else if(m.draft?.prefill&&
+          !fresh.state.reasons.some(x=>x.id===m.draft.prefill)&&
+          !fresh.state.items.some(x=>x.id===m.draft.prefill)){
+        hideRecord('预填原因的来源已不在本人责任范围，原记录已隐藏。')
       }else if(fresh.expected!==m.row.expected||fresh.projectVersion!==m.row.projectVersion){
         m.locked=true
         m.error='记录已更新。请复制需保留的输入，再取消编辑并核对新版。'

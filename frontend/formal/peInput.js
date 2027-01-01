@@ -12,7 +12,7 @@ export function trackInput(){
     const {value,selectionStart:start,selectionEnd:end}=target
     let f=fields.get(label)
     if(!f||f.value!==value){
-      f={value,mask:'0'.repeat(value.length),history:new Map()}
+      f={value,mask:'0'.repeat(value.length),undo:[],redo:[]}
       fields.set(label,f)
     }
     f.selection={start,end}
@@ -23,25 +23,39 @@ export function trackInput(){
     const {value,selectionStart:cursor}=target
     const {start,end}=f.selection
     f.selection=null
-    // A native undo can restore original characters. Only restore known
-    // provenance, never treat an unknown undo snapshot as newly typed text.
-    let mask=f.history.get(value)??'0'.repeat(value.length)
-    if(inputType!=='historyUndo'&&inputType!=='historyRedo'){
-      const removed=f.value.length-value.length
-      let at=start,until=end
-      if(inputType?.startsWith('delete')){
-        at=cursor;until=cursor+removed
-      }else if(data!=null&&value.slice(cursor-data.length,cursor)===data){
-        at=cursor-data.length;until=cursor+removed
+    // Identical values can have different origins. Walk the undo/redo
+    // stacks in order, including edits the browser coalesced into one undo.
+    const back=inputType==='historyUndo'
+    if(back||inputType==='historyRedo'){
+      const from=back?f.undo:f.redo,to=back?f.redo:f.undo
+      while(from.length){
+        to.push({value:f.value,mask:f.mask})
+        Object.assign(f,from.pop())
+        if(f.value===value)return
       }
-      const size=until-at-removed
-      if(at>=0&&until>=at&&until<=f.value.length&&size>=0&&
-        value.slice(0,at)===f.value.slice(0,at)&&value.slice(at+size)===f.value.slice(until)){
-        mask=f.mask.slice(0,at)+'1'.repeat(size)+f.mask.slice(until)
-      }
+      // Out of retained history: do not redisplay unverified text.
+      to.length=0
+      f.value=value
+      f.mask='0'.repeat(value.length)
+      return
     }
-    if(f.history.size>=100)f.history.delete(f.history.keys().next().value)
-    f.history.set(f.value,f.mask)
+    if(value===f.value)return
+    if(f.undo.length>=100)f.undo.shift()
+    f.undo.push({value:f.value,mask:f.mask})
+    f.redo.length=0
+    let mask='0'.repeat(value.length)
+    const removed=f.value.length-value.length
+    let at=start,until=end
+    if(inputType?.startsWith('delete')){
+      at=cursor;until=cursor+removed
+    }else if(data!=null&&value.slice(cursor-data.length,cursor)===data){
+      at=cursor-data.length;until=cursor+removed
+    }
+    const size=until-at-removed
+    if(at>=0&&until>=at&&until<=f.value.length&&size>=0&&
+      value.slice(0,at)===f.value.slice(0,at)&&value.slice(at+size)===f.value.slice(until)){
+      mask=f.mask.slice(0,at)+'1'.repeat(size)+f.mask.slice(until)
+    }
     f.value=value
     f.mask=mask
   }

@@ -79,3 +79,17 @@ test('paste, composition and unknown history fail closed on inherited input',()=
   tracker.clear()
   assert.deepEqual(record(),[])
 })
+
+test('PE undo and redo follow edit order even when two snapshots have identical text',()=>{
+  const {record,edit}=start('原文')
+  edit(2,2,'新')
+  edit(0,2,'另')
+  edit(0,1,'原文')
+  edit(0,2,'另','historyUndo',null)
+  edit(0,1,'原文','historyUndo',null)
+  assert.deepEqual(record(),[{label:'改善措施',text:'新'}])
+  edit(0,2,'另','historyRedo',null)
+  assert.deepEqual(record(),[{label:'改善措施',text:'另新'}])
+  edit(0,1,'原文','historyRedo',null)
+  assert.deepEqual(record(),[{label:'改善措施',text:'原文新'}])
+})
