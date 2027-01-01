@@ -4,7 +4,7 @@ import { ElAlert, ElButton, ElCheckbox, ElDialog, ElTable, ElTableColumn, ElTag 
 import { pendingAction } from './pending'
 import { readDirectory } from '../src/auth/directoryFile'
 
-const props=defineProps({actor:{type:Object,required:true}})
+const props=defineProps({actor:{type:Object,required:true},rosterLoading:Boolean})
 const emit=defineEmits(['saved','expired'])
 const opened=ref(false), busy=ref(false), file=ref()
 const directory=shallowRef(null), preview=shallowRef(null)
@@ -65,6 +65,7 @@ async function refresh(){
 }
 
 function open(){
+  if(props.rosterLoading||opened.value||busy.value)return
   opened.value=true
   clear()
   directory.value=null
@@ -86,6 +87,9 @@ function choose(event){
   })
 }
 function finish(mode){
+  // A second save must not lose its reload behind the previous roster read.
+  // Pending receipts can still be checked without submitting another import.
+  if(!mode&&props.rosterLoading)return
   run(async()=>{
     let result
     try{
@@ -124,7 +128,7 @@ function finish(mode){
 </script>
 
 <template>
-  <ElButton type="primary" plain @click="open">导入名单</ElButton>
+  <ElButton type="primary" plain :disabled="rosterLoading" @click="open">导入名单</ElButton>
   <ElDialog class="directory-import" draggable v-model="opened" title="导入人员名单" width="min(960px, 94vw)" append-to-body destroy-on-close
     :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @closed="clear">
     <div class="import-area">
@@ -168,7 +172,7 @@ function finish(mode){
       <div class="actions">
         <span class="summary">{{busy?'正在处理…':preview?'已选 '+selectedPeople+' 人，'+selected.length+' 条部门关系':'仅维护人员目录，不开通账号或授予权限'}}</span>
         <ElButton :disabled="busy" @click="opened=false">取消</ElButton>
-        <ElButton v-if="preview" type="primary" :disabled="busy||pending||!selected.length" @click="finish(false)">确认保存</ElButton>
+        <ElButton v-if="preview" type="primary" :disabled="busy||pending||rosterLoading||!selected.length" @click="finish(false)">确认保存</ElButton>
       </div>
     </template>
   </ElDialog>
