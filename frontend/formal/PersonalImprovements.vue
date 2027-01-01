@@ -5,6 +5,8 @@ import {Tickets,EditPen,Timer,Clock,ArrowRight,Close,Search} from '@element-plus
 import {sequence} from './measureRows'
 import {personalRows,personalSpan,personalStatus} from './peRows'
 import {useMeasures} from './measureEditor'
+import {trackInput} from './peInput'
+import {mayDiscard} from '../src/iqcDialog'
 import Pics from './MeasurePictures.vue'
 import Field from './MeasureField.vue'
 import Buttons from './MeasureButtons.vue'
@@ -35,8 +37,28 @@ function edit(item){
   void reveal('.form')
 }
 let generation=0,timer
-const canLeave=()=>m.allowed()
-function guard(e){if(m.busy||m.dirty||m.processing)e.preventDefault()}
+const held=ref(null)
+const changes=trackInput()
+watch(()=>m.draft,changes.clear,{flush:'sync'})
+const editing=computed(()=>m.editing||!!held.value)
+function hideRecord(message){
+  // An unconfirmed write still belongs to the existing account receipt flow.
+  if(m.draft&&m.dirty&&!m.waiting){
+    const local=changes.review(JSON.parse(m.initial).form,m.draft)
+    held.value=local.length?local:null
+  }
+  term.value=project.value=filter.value=''
+  m.reset()
+  selected.value=null
+  error.value=message
+}
+async function canLeave(){
+  if(!held.value)return m.allowed()
+  if(!await mayDiscard(true,'本人输入'))return false
+  held.value=null
+  return true
+}
+function guard(e){if(m.busy||m.dirty||m.processing||held.value)e.preventDefault()}
 function check(){if(!document.hidden&&!m.busy&&!m.processing)void refresh()}
 function suspend(){offline.value=true;error.value='暂时无法核对改善权限，请刷新后继续。'}
 async function refresh(){
@@ -52,12 +74,12 @@ async function refresh(){
     if(m.row){
       const fresh=list.find(r=>r.issue===m.row.issue&&r.ordinal===m.row.ordinal)
       if(!fresh){
-        m.reset();error.value='该问题已不在本人当前责任范围，原记录已隐藏。'
+        hideRecord('该问题已不在本人当前责任范围，原记录已隐藏。')
       }else if(!m.draft&&!m.waiting){
         m.row=fresh
         if(!shown.value.rows.some(viewing))m.reset()
       }else if(m.draft?.old&&!fresh.state.items.some(x=>x.id===m.draft.old.id)){
-        m.reset();error.value='本条措施已不在本人责任范围，原记录已隐藏。'
+        hideRecord('本条措施已不在本人责任范围，原记录已隐藏。')
       }else if(fresh.expected!==m.row.expected||fresh.projectVersion!==m.row.projectVersion){
         m.locked=true
         m.error='记录已更新。请复制需保留的输入，再取消编辑并核对新版。'
@@ -68,7 +90,7 @@ async function refresh(){
     }
   }catch(e){
     if(n!==generation)return
-    if(e.status===403){m.reset();items.value=[];error.value='本人改善权限已变化，请返回工作台。'}
+    if(e.status===403){items.value=[];hideRecord('本人改善权限已变化，请返回工作台。')}
     else suspend()
   }finally{if(n===generation)loading.value=false}
 }
@@ -104,27 +126,32 @@ onMounted(()=>{
   document.addEventListener('visibilitychange',check)
   window.addEventListener('beforeunload',guard)
 })
+watch(()=>[props.actor.person,props.actor.account,props.actor.epoch].join(':'),()=>{
+  generation++;held.value=null;items.value=[];selected.value=null;m.reset()
+  term.value=project.value=filter.value=''
+})
 onBeforeUnmount(()=>{
+  held.value=null;changes.clear()
   generation++;clearInterval(timer)
   window.removeEventListener('focus',check)
   document.removeEventListener('visibilitychange',check)
   window.removeEventListener('beforeunload',guard)
 })
-defineExpose({canLeave,check,suspend,editing:computed(()=>m.editing)})
+defineExpose({canLeave,check,suspend,editing})
 </script>
 <template>
-  <main class="qpe" :data-qe-editing="m.editing?'true':undefined">
+  <main class="qpe" :data-qe-editing="editing?'true':undefined">
     <div v-if="error" class="line"><ElAlert :closable="false" type="warning" :title="error"/><ElButton @click="refresh">重新核对</ElButton></div>
-    <template v-if="!offline">
-      <div class="stats">
+    <template v-if="!offline||held">
+      <div v-if="!offline" class="stats">
         <ElButton v-for="[k,icon] in stages" :key="k" :class="{chosen:filter===k}" :disabled="m.busy" @click="switchFilter(k)">
           <ElIcon><component :is="icon"/></ElIcon>
           <span>{{title(k)}}<b>{{items.filter(r=>!k||r.timing.status===k).length}}</b></span>
           <ElIcon><ArrowRight/></ElIcon>
         </ElButton>
       </div>
-      <div class="split" :class="{active:m.row}">
-        <div class="pane">
+      <div class="split" :class="{active:!offline&&(m.row||held)}">
+        <div v-if="!offline" class="pane">
           <div class="line bar">
             <h2>我负责的问题</h2><ElTag type="success" size="small">仅本人</ElTag>
             <ElSelect aria-label="我的项目" placeholder="全部项目" v-model="project" clearable :disabled="m.editing" style="width:145px;margin-left:auto">
@@ -157,7 +184,17 @@ defineExpose({canLeave,check,suspend,editing:computed(()=>m.editing)})
           </ElTable>
           <small class="bar">共 {{shown.issues}} 个问题 · {{shown.measures}} 条措施 · 仅统计本人负责的事项</small>
         </div>
-        <div v-if="m.row" ref="pane" class="pane side">
+        <section v-if="held" class="pane held" aria-label="本次未保存输入">
+          <h2>本次未保存输入</h2>
+          <p>原记录已隐藏，无法继续保存。以下仅显示你本次新增的内容，请在离开前复制。</p>
+          <div v-for="part in held" :key="part.label">
+            <b>{{part.label}}</b>
+            <div v-if="part.text" class="local-text">{{part.text}}</div>
+            <img v-for="(src,i) in part.images" :key="i" :src="src" :alt="part.label+(i+1)"/>
+          </div>
+          <ElButton @click="canLeave">放弃本次输入</ElButton>
+        </section>
+        <div v-else-if="m.row" ref="pane" class="pane side">
           <div class="line"><h2>改善跟进</h2><ElTag size="small">问题 {{m.row.serial}}</ElTag>
             <ElButton style="margin-left:auto" text :icon="Close" aria-label="关闭改善跟进" @click="m.close"/></div>
           <div class="summary">
@@ -174,7 +211,7 @@ defineExpose({canLeave,check,suspend,editing:computed(()=>m.editing)})
               {{label}}　{{a[k]||'—'}}<Pics :editor="m" :row="m.row" :form="a" :field="k" :label="label"/></p>
             <small>预计 {{a.due||'待补计划'}}　实际 {{a.actual||'待完成'}}</small>
           </article>
-          <div v-if="m.draft" class="form">
+          <div v-if="m.draft" class="form" @beforeinput.capture="changes.before" @input.capture="changes.input">
             <div class="line"><h2>{{m.draft.old?'编辑本人措施':'填写本人改善措施'}}</h2>
               <Field :editor="m" field="kind" style="width:110px;margin-left:auto"/></div>
             <div class="line"><b>原因分析</b><ElButton style="margin-left:auto" v-if="!m.draft.old" link type="primary" :disabled="m.blocked" @click="causeOnly">单独保存原因</ElButton></div>
@@ -201,6 +238,11 @@ defineExpose({canLeave,check,suspend,editing:computed(()=>m.editing)})
 .stats .el-icon:last-child{margin-left:auto}.stats b{display:block;font:600 25px Arial;color:#1c60ab;margin-top:5px}.stats .chosen{border-color:#7bade9;box-shadow:inset 0 -3px #4b96ed}
 .split{grid-template-columns:minmax(0,1fr);margin-top:14px;height:calc(100dvh - 205px);min-height:435px}
 .split.active{grid-template-columns:minmax(0,1fr) clamp(405px,34vw,510px)}
+.pane.held{align-items:flex-start;gap:14px;padding:15px;overflow:auto;overflow-wrap:anywhere}
+.held>*{flex-shrink:0;max-width:100%}
+.held p{margin:0;color:var(--el-text-color-regular)}
+.held img{display:block;max-width:100%}
+.held .local-text{white-space:pre-wrap;user-select:text}
 .pane{display:flex;flex-direction:column;background:white;border:1px solid #dae6ef;border-radius:8px;min-width:0;overflow:hidden}
 .bar{padding:13px 16px}.side{overflow:auto;padding:15px;gap:12px;overflow-wrap:anywhere}
 .side>*{flex-shrink:0}.summary{background:#f4f8fc;padding:12px;border:1px solid #e6edf5;border-radius:6px}
