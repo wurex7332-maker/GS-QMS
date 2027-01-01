@@ -1,3 +1,4 @@
+import {outputApi} from './qeOutputContract.ts'
 import {importApi} from './qeImportContract.ts'
 import {voidApi,voidInfo} from './qeVoidContract.ts'
 import {z} from 'zod'
@@ -161,6 +162,7 @@ export const issueApi={
   issueReadV3:post(ref,ledgerV3),
   issueReadV4:post(ref,ledgerV3.extend({current:ref.extend({name:title}),
     decisions:z.array(judgment.extend({plannedName:z.string(),events:z.array(roundEvent)}))})),
+  ...outputApi,
   ...importApi,
   ...voidApi,
   issueReadV5:post(ref,ledgerV3.extend({...voidInfo.shape,current:ref.extend({name:title}),

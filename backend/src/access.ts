@@ -183,9 +183,10 @@ async function describe(db:Client,person:string,account:string,roles:Parameters<
       if(!visible.length)return item
       const ops=new Set<Op>(item.ops)
       ops.add('view')
-      for(const op of ['add','edit','voidIssue'] as const)if(visible.some(p=>policy.issues(g,p,op)))ops.add(op)
+      for(const op of ['add','edit','voidIssue','export','print'] as const)if(visible.some(p=>policy.issues(g,p,op)))ops.add(op)
       const reasons=item.reasons.filter(s=>!['暂无接入记录','无符合职责与范围的记录'].includes(s)&&
-        !(ops.has('add')&&s==='新增未满足办理条件')&&!(ops.has('edit')&&s==='编辑未满足办理条件')&&!(ops.has('voidIssue')&&s==='作废问题未满足办理条件'))
+        !(ops.has('add')&&s==='新增未满足办理条件')&&!(ops.has('edit')&&s==='编辑未满足办理条件')&&!(ops.has('voidIssue')&&s==='作废问题未满足办理条件')&&
+        !(ops.has('export')&&s==='导出未满足办理条件')&&!(ops.has('print')&&s==='打印未满足办理条件'))
       if(ops.has('voidIssue'))reasons.push('仅主负责或协助 QE 可整项作废，含已结案问题，保留历史')
       if(visible.some(p=>policy.issues(g,p,'manage')))reasons.push('可在获授权管理的项目维护共享栏位')
       const count=visible.reduce((n,p)=>n+(counts.get(p.id)??0),item.count)

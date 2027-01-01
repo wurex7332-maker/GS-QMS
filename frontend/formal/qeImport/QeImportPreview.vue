@@ -8,8 +8,8 @@ import {useSubmission} from './submission'
 import {previewSession} from './session'
 import {preview,previewDigest} from './preview'
 
-const props=defineProps({modelValue:Boolean,call:Function,actor:Object,project:{type:Object,required:true},budget:{type:Object,required:true}})
-const emit=defineEmits(['update:modelValue','complete'])
+const props=defineProps({modelValue:Boolean,allowTemplate:Boolean,downloading:Boolean,call:Function,actor:Object,project:{type:Object,required:true},budget:{type:Object,required:true}})
+const emit=defineEmits(['update:modelValue','complete','template'])
 const loaded=shallowRef({}),selected=ref(0),options=ref(),expanded=ref(true),exceptions=ref(false)
 const hash=ref(''),digestError=ref(''),dirty=ref(false),urls=ref([])
 const fields=computed(()=>fieldsFor(props.project.fields))
@@ -138,6 +138,7 @@ onBeforeUnmount(()=>{interaction++;session.clear()})
         </ElUpload>
         <span>{{loaded.name||'或拖入 .xls、.xlsx、.xlsm、.xlsb 文件'}}</span>
         <span v-if="loaded.busy">正在解析…</span>
+        <ElButton v-if="allowTemplate" link type="primary" :loading="downloading" @click="emit('template')">下载导入模板</ElButton>
         <template v-if="sheet">
           工作表<ElSelect aria-label="工作表" :model-value="selected" @change="v=>replace(()=>chooseTab(v))">
             <ElOption v-for="(s,i) in sheets" :key="i" :value="i" :label="s.name"/>

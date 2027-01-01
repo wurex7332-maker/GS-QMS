@@ -1,11 +1,12 @@
 <script setup>
 import {computed,ref,shallowRef,reactive,watch,onMounted,onUnmounted,nextTick} from 'vue'
 import {ElButton,ElIcon,ElTag,ElMessage,ElInput,ElSelect,ElOption,ElSwitch,ElTable,ElTableColumn,ElPopover,ElCheckbox,ElCheckboxGroup,ElAlert} from 'element-plus'
-import {Plus,Search,Setting,ArrowDown,Refresh,Check} from '@element-plus/icons-vue'
+import {Plus,Search,Setting,ArrowDown,Refresh,Check,Download,Printer} from '@element-plus/icons-vue'
 import {mayDiscard,ElMessageBox} from '../src/iqcDialog'
 import {issueApi} from '../../backend/src/qeIssueContract'
 import {columns,rowsOf,display,timestamp,criteria,filterRows,repeatedRows,newEntry} from './issueRows'
 import {pendingAction} from './pending'
+import {useOutput} from './qeOutput'
 import QeImportPreview from './qeImport/QeImportPreview.vue'
 import OriginalLine from './qeImport/OriginalLine.vue'
 import {categories as responsibilities} from '../../backend/src/qeIssueContract'
@@ -56,7 +57,7 @@ function startImport(){
 async function imported(){
   importing.value=null;reset();await read();emit('reload')
 }
-const typing=computed(()=>!!importing.value||!!voiding.value||measures.editing||!!(draft.value||hasNote.value||config.value))
+const typing=computed(()=>!!output.working.value||!!importing.value||!!voiding.value||measures.editing||!!(draft.value||hasNote.value||config.value))
 const editing=computed(()=>held.value!==''||typing.value||busy.value||waiting.value||processing.value)
 const entry=computed(()=>draft.value?.entry)
 const adding=computed(()=>draft.value?.action==='create')
@@ -127,6 +128,8 @@ const trail=computed(()=>{
 })
 const progress=computed(()=>trail.value.find(e=>e.action==='progress'))
 const layout=computed(()=>book.value?columns(book.value):[])
+const output=useOutput(props.call,book,snapshot,layout,filtered,labels)
+const {rights,working,lines}=output
 const shown=computed(()=>layout.value.filter(c=>c.visible||draft.value&&(['description','grade','models','category','part','code'].includes(c.name)||c.name.includes('-'))))
 function context(row){
   const r=decisionContext(book.value,row,!!project.value?.edit&&!drill.value)
@@ -258,6 +261,7 @@ const localChanges=computed(()=>{
 })
 const dirty=()=>measures.dirty||hasNote.value||configBox.value?.dirty||draft.value&&draft.value.initial!==JSON.stringify(entry.value)
 async function canLeave(){
+  if(working.value)return false
   if(importing.value)return importBox.value?.canLeave()??false
   if(voiding.value)return voidBox.value?.canLeave()??false
   if(busy.value||processing.value||rechecking.value||measures.busy||measures.processing)return false
@@ -310,6 +314,7 @@ async function preview(files){
   await Promise.all([worker(),worker()])
 }
 function purge(){
+  output.clear()
   importing.value=null;originals.value=[]
   voiding.value=null
   measures.reset()
@@ -325,14 +330,16 @@ function pictureFiles(result){
 async function read(target='',quiet=false){
   const id=state.project,n=++generation
   if(target)snapshot.value.target=target
-  if(!quiet)busy.value=true
+  if(!quiet){output.reset();busy.value=true}
   try{
     const result=await props.call('issueReadV5',{id})
     if(n!==generation||!alive)return
     if(quiet&&editing.value)return
     if(book.value?.id!==id)originals.value=[]
     const history=await props.call('issueImportHistory',{id})
+    const access=await props.call('issueOutputOptions',{id})
     if(!alive||n!==generation||quiet&&editing.value)return
+    rights.value=access
     originals.value=history.items
     book.value=result
     unavailable.value=false
@@ -463,6 +470,7 @@ async function check(){
   if(adding.value)void suggest()
 }
 function suspend(){
+  output.clear()
   pictures.value={};pictureSerial++;suggestion++;unavailable.value=true;matches.value=[]
   error.value='暂时无法核对权限，请重新核对后继续。'
 }
@@ -760,6 +768,9 @@ onUnmounted(()=>{
         <small v-else>输入 1 或 1.1 可精确查找编号</small>
         <div class="qright qflex"><ElButton :icon="Refresh" @click="read()">刷新</ElButton>
           <ElButton v-if="project?.add&&current" @click="startImport">Excel 导入</ElButton>
+          <small v-if="rights.export||rights.print">当前筛选 · {{lines.length}} 行</small>
+          <ElButton v-if="rights.export" :icon="Download" :disabled="!lines.length||!!working" :loading="working==='export'" @click="output.run('export')">下载</ElButton>
+          <ElButton v-if="rights.print" :icon="Printer" :disabled="!lines.length||!!working" :loading="working==='print'" @click="output.run('print')">打印</ElButton>
           <ElButton :icon="Setting" @click="error='';config=true">栏位设置</ElButton></div>
       </div>
       <div class="qflex qstrip qfilters" v-if="snapshot.extra" :inert="editing">
@@ -801,6 +812,9 @@ onUnmounted(()=>{
               <template #reference><ElButton link size="small" class="filter-label" :type="filters[c.name]?'primary':'default'">{{c.label}}<ElIcon><ArrowDown/></ElIcon></ElButton></template>
               <div v-if="popup===c.name" class="qi-filter">
                 <ElInput v-model="choice.search" placeholder="输入关键词" clearable @keyup.enter="applyFilter(c.name)"/>
+                <ElCheckbox :model-value="!!distinct(c.name).length&&choice.values.length===distinct(c.name).length"
+                  :indeterminate="!!choice.values.length&&choice.values.length!==distinct(c.name).length"
+                  @change="v=>choice.values=v?distinct(c.name):[]">全选</ElCheckbox>
                 <ElCheckboxGroup v-model="choice.values">
                   <ElCheckbox v-for="v in distinct(c.name)" :key="v" :value="v">{{v||'（空白）'}}</ElCheckbox>
                 </ElCheckboxGroup>
@@ -939,7 +953,8 @@ onUnmounted(()=>{
     </section>
   </div>
   <QeImportPreview v-if="importing" ref="importBox" :model-value="true" :project="importing" :budget="budget"
-    :actor="actor" :call="call" @update:model-value="importing=null" @complete="imported"/>
+    :actor="actor" :call="call" :allow-template="rights.export" :downloading="working==='template'"
+    @template="output.run('export',true)" @update:model-value="importing=null" @complete="imported"/>
   <IssueVoid v-if="voiding" ref="voidBox" :record="voiding" :actor="actor" :call="call" @finish="endVoid"/>
   <MeasureDetail v-if="!unavailable&&project&&book" :project="project" :editor="measures" :actor="actor" :load-image="loadImage"/>
   <IssueColumns v-if="config&&project&&book" ref="configBox" :book="book" :project="project" :busy="busy" :error="error"
@@ -962,7 +977,7 @@ onUnmounted(()=>{
 .qi main{padding:14px 16px}.qi .qe-summary{margin-bottom:12px;padding:0 16px;gap:0}
 .qe-summary h2{margin-right:18px}.qe-summary .el-button{height:48px;border:0;border-bottom:3px solid transparent;border-radius:0;color:#486584;margin:0}
 .qe-summary b{font-size:17px;margin-left:7px}.qe-summary .active{color:#1272c5;border-color:#409eff}
-.qi .qledger{overflow:hidden}.qi .qledger .qfilters{padding:8px 16px;gap:12px}
+.qi .qledger{overflow:hidden}.qi .qledger .qfilters{flex-wrap:wrap;padding:8px 16px;gap:12px}
 .qi .qfilters .el-input{width:290px}.qi .qfilters .el-select{width:160px}
 .qi .qledger :deep(.cell){padding-inline:7px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .qi .qledger :deep(th.el-table__cell){background:#f4f7fb;color:#37526d;height:37px}

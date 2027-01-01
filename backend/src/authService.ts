@@ -12,6 +12,8 @@ import {handleInitial,recoverInitialFiles} from './initialService.ts'
 import {recoverDraftFiles} from './draftService.ts'
 import {qeApi,type QeAction} from './qeContract.ts'
 import {issueApi,type IssueAction} from './qeIssueContract.ts'
+import {outputApi,type OutputAction} from './qeOutputContract.ts'
+import {handleOutput,renderExcel,restoreOutput} from './qeOutputService.ts'
 import {importApi,type ImportAction} from './qeImportContract.ts'
 import {parseSheet} from './qeImportParser.ts'
 import {preflight,handleImport} from './qeImportService.ts'
@@ -187,6 +189,18 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
     const issued=cmd && (cmd.action==='create'||cmd.action==='reset')?await issue():undefined
     const password=kind==='password'?authApi.password.input.parse(input).password:undefined
     const secret=password?await protect(password):undefined
+    let rendered:Awaited<ReturnType<typeof renderExcel>>|undefined
+    if(kind==='issueOutputRead'&&outputApi.issueOutputRead.input.parse(input).operation==='export'){
+      const client=await pool.connect()
+      let frozen
+      try{
+        frozen=await transaction(client,async()=>{
+          await lockRequest(client,['auth','administration'])
+          return restoreOutput(client,await current(client,ctx,epoch,kind),input)
+        })
+      }finally{client.release()}
+      rendered=await renderExcel(frozen)
+    }
     let sheet:Awaited<ReturnType<typeof parseSheet>>|undefined
     if(kind==='issueImport'||kind==='issueImportPreview'){
       const source=importApi[kind].input.parse(input)
@@ -240,9 +254,10 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return {data}
       }
       if(kind in issueApi){
-        const data=Object.hasOwn(importApi,kind)?
+        const data=Object.hasOwn(outputApi,kind)?await handleOutput(db,actor,kind as OutputAction,input,ctx.id,rendered):
+          Object.hasOwn(importApi,kind)?
           await handleImport(db,actor,kind as ImportAction,input,ctx.id,root,issueFiles,sheet):
-          await handleIssue(db,actor,kind as Exclude<IssueAction,ImportAction>,input,ctx.id,root,issueFiles)
+          await handleIssue(db,actor,kind as Exclude<IssueAction,ImportAction|OutputAction>,input,ctx.id,root,issueFiles)
         await current(db,ctx,epoch,kind)
         return {data}
       }

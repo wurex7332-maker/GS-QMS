@@ -16,6 +16,7 @@ import {columns,checkLayout,validateEntry,similarity} from './qeIssueRules.ts'
 import {projectPolicy} from './qePolicy.ts'
 import {readProjects} from './qeStore.ts'
 
+import type {OutputAction} from './qeOutputContract.ts'
 import type {ImportAction} from './qeImportContract.ts'
 type Right='view'|'add'|'edit'|'manage'
 function required(c:IssueChange):Right{
@@ -55,13 +56,13 @@ async function readLedger(db:Client,actor:Session,p:Project,fields:Field[],field
     }))}
 }
 
-export async function handleIssue(db:Client,actor:Session,kind:Exclude<IssueAction,ImportAction>,input:unknown,
+export async function handleIssue(db:Client,actor:Session,kind:Exclude<IssueAction,ImportAction|OutputAction>,input:unknown,
   requestId:string,root:string,paths:string[],source?:{role:string,phase:string}){
   if(Object.hasOwn(voidApi,kind))return handleVoid(db,actor,kind as VoidKind,input,requestId)
   if(Object.hasOwn(decisionApi,kind))return handleDecision(db,actor,kind as DecisionAction,input,requestId,root,paths)
   if(Object.hasOwn(measureApi,kind))return handleMeasure(db,actor,kind as MeasureAction,input,requestId,root,paths)
   const {person,account}=actor
-  const cmd=issueApi[kind as Exclude<IssueAction,MeasureAction|DecisionAction|VoidKind|ImportAction>].input.parse(input)
+  const cmd=issueApi[kind as Exclude<IssueAction,MeasureAction|DecisionAction|VoidKind|ImportAction|OutputAction>].input.parse(input)
   const policy=await projectPolicy(db,person,account)
   const roles=await grants(db,actor)
   const allowed=(p:Project,op:Right)=>roles.some(g=>policy.issues(g,p,op))

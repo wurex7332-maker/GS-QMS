@@ -25,7 +25,7 @@ export default defineConfig({
           const component=path.split('?')[0]
           // IN-01 shares the validated contract, pure parsers and presentation only.
           if(component.endsWith('/backend/src/flow04Contract.ts')||component.endsWith('/backend/src/flow03Contract.ts')||component.endsWith('/backend/src/flow02Contract.ts')||component.endsWith('/backend/src/flow01Contract.ts')||component.endsWith('/backend/src/initialContract.ts')||component.endsWith('/backend/src/initialReview.ts')||
-             component.endsWith('/backend/src/draftContract.ts')||component.endsWith('/backend/src/qeContract.ts')||component.endsWith('/backend/src/qeImportContract.ts')||component.endsWith('/backend/src/qeVoidContract.ts')||component.endsWith('/backend/src/qeIssueContract.ts')||component.endsWith('/backend/src/inspectionContract.ts')||component.endsWith('/backend/src/paperContract.ts')||
+             component.endsWith('/backend/src/draftContract.ts')||component.endsWith('/backend/src/qeContract.ts')||component.endsWith('/backend/src/qeOutputContract.ts')||component.endsWith('/backend/src/qeImportContract.ts')||component.endsWith('/backend/src/qeVoidContract.ts')||component.endsWith('/backend/src/qeIssueContract.ts')||component.endsWith('/backend/src/inspectionContract.ts')||component.endsWith('/backend/src/paperContract.ts')||
             ['ToolPicker.vue','UnitPicker.vue','TemplateChanges.vue','iqcDialog.js','iqcDialog.css',
              'iqcReading.js','matchPoints.mjs','VisualCheck.vue','VisualPhotos.vue','ComplaintGallery.vue','iqcSampling.js'].some(file=>component.endsWith('/frontend/src/'+file)))continue
           // UI-T06 pure navigation definitions and the original workspace styles only.
