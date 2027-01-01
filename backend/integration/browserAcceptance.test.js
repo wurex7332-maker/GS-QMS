@@ -255,7 +255,7 @@ test('AUTH-02 local approval, manual fallback, account switching, wrong password
   await expect(draft).toBeVisible()
   // Keep the existing draft during a save and an unresolved receipt.
   const finish=Promise.withResolvers()
-  await p.route('**/auth/configureRoleV4',async route=>{
+  await p.route('**/auth/configureRoleV5',async route=>{
     await finish.promise
     await route.abort()
   },{times:1})

@@ -6,6 +6,10 @@ import {mayDiscard,ElMessageBox} from '../src/iqcDialog'
 import {issueApi} from '../../backend/src/qeIssueContract'
 import {columns,rowsOf,display,timestamp,criteria,filterRows,repeatedRows,newEntry} from './issueRows'
 import {pendingAction} from './pending'
+import QeImportPreview from './qeImport/QeImportPreview.vue'
+import OriginalLine from './qeImport/OriginalLine.vue'
+import {categories as responsibilities} from '../../backend/src/qeIssueContract'
+import IssueVoid from './IssueVoid.vue'
 import DecisionPanel from './DecisionPanel.vue'
 import {decisionContext,historyEntries,resultTone} from './decisionEditor'
 import {useMeasures} from './measureEditor'
@@ -39,7 +43,20 @@ const busy=ref(false),processing=ref(false),error=ref(''),waiting=ref(false),una
 const config=ref(false),configBox=ref(),draft=ref(),note=ref({description:'',images:[]})
 const hasNote=computed(()=>!!(note.value.description||note.value.images.length))
 const measures=useMeasures(props,'qe',async(_,reopened)=>{if(reopened)state.locate={issue:reopened};await read();emit('reload')},()=>emit('recheck'))
-const typing=computed(()=>measures.editing||!!(draft.value||hasNote.value||config.value))
+const voiding=ref(null),voidBox=ref()
+const expandedHistory=ref(false)
+const importing=shallowRef(),importBox=ref(),originals=shallowRef([])
+const budget={entries:2048,sheets:24,cells:160000,images:120,expandedBytes:100*1024*1024,timeMs:10000}
+function startImport(){
+  if(editing.value||!project.value?.add||!current.value)return
+  const b=book.value
+  importing.value={...current.value.project,version:b.version,fieldsVersion:b.fieldsVersion,fields:b.fields,
+    descriptions:effective.value.map(r=>r.entry.description),responsibilities,day:b.day}
+}
+async function imported(){
+  importing.value=null;reset();await read();emit('reload')
+}
+const typing=computed(()=>!!importing.value||!!voiding.value||measures.editing||!!(draft.value||hasNote.value||config.value))
 const editing=computed(()=>held.value!==''||typing.value||busy.value||waiting.value||processing.value)
 const entry=computed(()=>draft.value?.entry)
 const adding=computed(()=>draft.value?.action==='create')
@@ -47,7 +64,28 @@ const repeat=computed(()=>draft.value?.action==='repeat')
 const selected=ref(''),continuous=ref(false),matches=ref([]),matchError=ref('')
 const pictures=shallowRef({}),rechecking=ref(false)
 const snapshot=computed(()=>state.books[state.project]??={...criteria(),serial:'',top:0,left:0})
-const rows=computed(()=>rowsOf(book.value?.events??[],book.value?.measures,book.value?.decisions))
+const rows=computed(()=>{
+  const b=book.value
+  const records=new Map(b?.voids.map(v=>[v.issue,v]))
+  return rowsOf(b?.events??[],b?.measures,b?.decisions).map(row=>{
+    const record=records.get(row.issue)
+    return record?{...row,voidRecord:record,old:true}:row
+  })
+})
+const effective=computed(()=>rows.value.filter(r=>!r.voidRecord))
+const repeatCount=computed(()=>effective.value.filter(r=>r.ordinal>0).length)
+function startVoid(r){
+  if(editing.value||r.old||r.child||!book.value.canVoid)return
+  select(r)
+  voiding.value={id:book.value.id,issue:r.issue,ordinal:r.ordinal,expected:r.version,projectVersion:book.value.version,
+    number:r.number,description:r.entry.description}
+}
+async function endVoid(done){
+  voiding.value=null
+  if(done){reset();snapshot.value.mode='voided'}
+  await read()
+  emit('reload')
+}
 const labels=computed(()=>new Map(book.value?.models.map(m=>[m.id,m.name])))
 const modelOptions=computed(()=>{
   const choices=new Map(labels.value)
@@ -56,22 +94,24 @@ const modelOptions=computed(()=>{
 })
 const filtered=computed(()=>{
   const mode=snapshot.value.mode
-  const list=mode==='all'?rows.value:rows.value.filter(r=>!r.old&&(
+  const list=mode==='records'?rows.value:mode==='voided'?rows.value.filter(r=>r.voidRecord):
+    mode==='all'?effective.value:effective.value.filter(r=>!r.old&&(
     mode==='open'?!r.decision?.closed:mode==='closed'?r.decision?.closed:
     mode==='current'?r.decision?.group==='当前待验证':r.decision?.status==='暂时控制'))
   return filterRows(list,snapshot.value,labels.value)
 })
 const totals=computed(()=>{
-  const list=rows.value.filter(r=>!r.old)
+  const list=effective.value.filter(r=>!r.old)
   const count=fn=>list.filter(fn).length
-  return [['all','独立问题',list.length],['repeat','再次发生',rows.value.length-list.length+' 次'],
+  return [['all','独立问题',list.length],['repeat','再次发生',repeatCount.value+' 次'],
     ['open','未结案',count(r=>!r.decision?.closed)],['closed','已结案',count(r=>r.decision?.closed)],
     ...list.some(r=>r.decision?.read)?[['current','待验证',count(r=>r.decision?.group==='当前待验证')],
-      ['temp','暂时控制',count(r=>r.decision?.status==='暂时控制')]]:[]]
+      ['temp','暂时控制',count(r=>r.decision?.status==='暂时控制')]]:[],
+    ['voided','已作废',book.value?.voids.length??0],['records','全部记录（含作废）',list.length+(book.value?.voids.length??0)]]
 })
 const group=computed(()=>rows.value.filter(r=>r.issue===focus.value?.issue))
 const drill=ref(null)
-const repeated=computed(()=>repeatedRows(rows.value))
+const repeated=computed(()=>repeatedRows(effective.value))
 const focus=computed(()=>drill.value?
   repeated.value.find(r=>r.serial===drill.value.serial)??repeated.value[0]:
   rows.value.find(r=>r.serial===selected.value))
@@ -218,6 +258,8 @@ const localChanges=computed(()=>{
 })
 const dirty=()=>measures.dirty||hasNote.value||configBox.value?.dirty||draft.value&&draft.value.initial!==JSON.stringify(entry.value)
 async function canLeave(){
+  if(importing.value)return importBox.value?.canLeave()??false
+  if(voiding.value)return voidBox.value?.canLeave()??false
   if(busy.value||processing.value||rechecking.value||measures.busy||measures.processing)return false
   return mayDiscard(dirty(),'问题记录')
 }
@@ -229,7 +271,7 @@ async function releaseInput(){
 async function abandon(){
   if(await canLeave())await releaseInput()
 }
-function guard(e){if(dirty()||busy.value||processing.value||measures.busy||measures.processing)e.preventDefault()}
+function guard(e){if(importBox.value?.dirty||importBox.value?.writing||voidBox.value?.dirty()||voidBox.value?.busy||dirty()||busy.value||processing.value||measures.busy||measures.processing)e.preventDefault()}
 let generation=0,alive=true,pictureSerial=0
 const request=computed(()=>pendingAction(storage,prefix+state.project))
 async function loadImage(file){
@@ -268,6 +310,8 @@ async function preview(files){
   await Promise.all([worker(),worker()])
 }
 function purge(){
+  importing.value=null;originals.value=[]
+  voiding.value=null
   measures.reset()
   held.value='';suggestion++
   drill.value=null
@@ -283,9 +327,13 @@ async function read(target='',quiet=false){
   if(target)snapshot.value.target=target
   if(!quiet)busy.value=true
   try{
-    const result=await props.call('issueReadV4',{id})
+    const result=await props.call('issueReadV5',{id})
     if(n!==generation||!alive)return
     if(quiet&&editing.value)return
+    if(book.value?.id!==id)originals.value=[]
+    const history=await props.call('issueImportHistory',{id})
+    if(!alive||n!==generation||quiet&&editing.value)return
+    originals.value=history.items
     book.value=result
     unavailable.value=false
     const q=snapshot.value
@@ -329,18 +377,24 @@ async function check(){
   if(!alive)return
   if(!project.value){purge();error.value='项目权限已变化，请选择其他项目。';return}
   if(busy.value||measures.busy)return
-  if(editing.value&&book.value?.decisions.some(d=>d.read)){
-    const original=book.value
+  if(importing.value&&(!project.value.add||importing.value.version!==current.value?.project.version)){
+    importBox.value?.invalidate()
+    error.value='项目或登记资格已变化，请关闭导入并重新核对。'
+  }
+  if(editing.value&&book.value?.decisions.length){
+    const original=book.value,retiring=voiding.value
     try{
-      const current=await props.call('issueReadV4',{id:original.id})
-      if(!alive||cycle!==accessReview||book.value!==original||measures.busy||busy.value)return
+      const current=await props.call('issueReadV5',{id:original.id})
+      if(!alive||cycle!==accessReview||book.value!==original||measures.busy||busy.value||retiring!==voiding.value)return
       const opened=measures.row
+      const voided=new Set(current.voids.map(v=>v.issue))
       const read=current.decisions.some(d=>d.read)
-      if(!read){
+      if(!read&&original.decisions.some(d=>d.read)){
         // Discard protected evidence, including previous filter choices.
         // Preserve the writer's revision: never silently rebase an editor.
         book.value={...original,testers:[],decisions:original.decisions.map(d=>({...d,
           read:false,canVerify:false,canClose:false,plannedBy:'',steps:[],events:[],group:'',schedule:null,plannedName:'',block:''}))}
+        originals.value=originals.value.map(r=>({...r,phase:'',proof:[],verifier:'',verification:''}))
         delete snapshot.value.filters.verifier
         popup.value='';choice.value={search:'',values:[]}
         if(opened){
@@ -361,9 +415,27 @@ async function check(){
         }
         if(d&&!drill.value)opened.decision={...opened.decision,canVerify:d.canVerify,canClose:d.canClose}
       }
+      // A second confirmation still exposes the ledger behind the dialog.
+      // Recheck visibility first, without replacing the reviewed revision or input.
+      if(retiring){
+        const found=current.decisions.find(d=>d.issue===retiring.issue&&d.ordinal===retiring.ordinal)
+        if(!current.canVoid||found?.version!==retiring.expected||current.version!==retiring.projectVersion||
+          voided.has(retiring.issue))voidBox.value?.invalidate()
+        return
+      }
+      const subject=draft.value?.issue||((hasNote.value||processing.value)&&focus.value?.issue)
+      const notice='整项问题已作废，已停止办理。请核对本次输入后取消。'
+      if(measures.row&&!measures.row.voidRecord&&voided.has(measures.row.issue)){
+        measures.locked=true;measures.owners=[];measures.error=notice;error.value=notice
+      }
+      if(subject&&voided.has(subject)){
+        held.value='voided';conflict.value=false;error.value=notice;unavailable.value=false
+        pictureSerial++;pictures.value={};return
+      }
     }catch(e){
-      if(cycle!==accessReview||book.value!==original)return
+      if(cycle!==accessReview||book.value!==original||retiring!==voiding.value)return
       if(e.status===403)purge()
+      else if(retiring)voidBox.value?.invalidate()
       suspend();return
     }
   }
@@ -382,7 +454,7 @@ async function check(){
     held.value ||= op
     suggestion++;pictureSerial++;pictures.value={};matches.value=[];matchError.value=''
     conflict.value=false;unavailable.value=false
-    error.value=recovering.value?'权限已恢复。请核对输入后继续编辑，不会自动提交。':
+    error.value=held.value==='voided'?'整项问题已作废，请核对后放弃本次输入。':recovering.value?'权限已恢复。请核对输入后继续编辑，不会自动提交。':
       '操作权限已变化，已停止保存。仅保留本账号本次未保存的输入供核对。'
     return
   }
@@ -401,7 +473,7 @@ async function resumeEditor(){
   try{
     // Read a fresh, authorized snapshot but never rebase unsaved data on a
     // different project, occurrence, private draft or layout without review.
-    const fresh=await props.call('issueReadV4',{id})
+    const fresh=await props.call('issueReadV5',{id})
     const {items}=await props.call('issueProjects')
     if(!alive||book.value!==previous||!recovering.value)return
     const item=items.find(i=>i.id===id)
@@ -409,7 +481,7 @@ async function resumeEditor(){
     if(!item[held.value]){suspend();emit('recheck');return}
     const d=draft.value,source=d?.draft
     const issue=d?.issue||hasNote.value&&focus.value?.issue
-    const latest=issue&&rowsOf(fresh.events,fresh.measures,fresh.decisions).find(r=>r.issue===issue&&!r.old)
+    const latest=issue&&!fresh.voids.some(v=>v.issue===issue)&&rowsOf(fresh.events,fresh.measures,fresh.decisions).find(r=>r.issue===issue&&!r.old)
     if(fresh.version!==previous.version||fresh.fieldsVersion!==previous.fieldsVersion||
        (config.value&&fresh.layoutVersion!==previous.layoutVersion)||
        (source&&!fresh.drafts.some(r=>r.id===source.id&&r.version===source.version))||
@@ -532,8 +604,8 @@ async function compareLatest(){
   const prior=book.value,d=draft.value,original=focus.value
   busy.value=true
   try{
-    const fresh=await props.call('issueReadV4',{id:prior.id})
-    const latest=rowsOf(fresh.events,fresh.measures,fresh.decisions).find(r=>r.issue===original?.issue&&!r.old)
+    const fresh=await props.call('issueReadV5',{id:prior.id})
+    const latest=!fresh.voids.some(v=>v.issue===original?.issue)&&rowsOf(fresh.events,fresh.measures,fresh.decisions).find(r=>r.issue===original?.issue&&!r.old)
     if(!alive||book.value!==prior||draft.value!==d)return
     if(d?.action!=='create'&&(!latest||latest.serial!==original?.serial||
       (d?.action==='edit'&&latest.version!==original.version))){
@@ -656,7 +728,7 @@ onUnmounted(()=>{
         <ElButton aria-label="返回原筛选" @click="back">‹ 返回原筛选</ElButton>
         <h2>再次发生明细</h2>
         <ElTag>{{new Set(repeated.map(r=>r.issue)).size}} 个问题</ElTag>
-        <small>再次发生 {{rows.length-count}} 次，含首次共 {{repeated.length}} 行</small>
+        <small>再次发生 {{repeatCount}} 次，含首次共 {{repeated.length}} 行</small>
       </div>
       <ElTable :data="repeated" row-key="serial" max-height="380" scrollbar-always-on
         :row-class-name="({row})=>row.serial===focus?.serial?'qi-active':''"
@@ -687,6 +759,7 @@ onUnmounted(()=>{
         <ElButton v-if="snapshot.query||snapshot.grade||snapshot.phase||snapshot.category||snapshot.model||Object.keys(filters).length||snapshot.mode!=='all'" link type="primary" @click="reset">清空筛选</ElButton>
         <small v-else>输入 1 或 1.1 可精确查找编号</small>
         <div class="qright qflex"><ElButton :icon="Refresh" @click="read()">刷新</ElButton>
+          <ElButton v-if="project?.add&&current" @click="startImport">Excel 导入</ElButton>
           <ElButton :icon="Setting" @click="error='';config=true">栏位设置</ElButton></div>
       </div>
       <div class="qflex qstrip qfilters" v-if="snapshot.extra" :inert="editing">
@@ -770,7 +843,8 @@ onUnmounted(()=>{
         <ElTableColumn label="结案状态" width="156" fixed="right" align="center">
           <template #default="{row}">
             <template v-if="!row.writing&&!row.child&&row.decision">
-              <ElTag size="small" :type="resultTone(row.decision.status)">{{row.decision.status}}</ElTag>
+              <ElTag v-if="row.voidRecord" size="small" type="info">已作废</ElTag>
+              <ElTag v-else size="small" :type="resultTone(row.decision.status)">{{row.decision.status}}</ElTag>
               <ElButton v-if="!row.old&&!row.decision.closed&&row.decision.canVerify&&row.decision.steps.some(s=>s.status!=='改善中')"
                 link type="primary" size="small" :disabled="editing" @click="openCheck(row)">{{row.decision.status==='待结案'?'确认结案':'验证'}}</ElButton>
               <ElButton v-else-if="!row.old&&!row.decision.closed&&project?.edit" type="warning" link size="small"
@@ -778,14 +852,17 @@ onUnmounted(()=>{
             </template>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" fixed="right" width="116" :resizable="false" align="center">
+        <ElTableColumn label="操作" fixed="right" :width="book.canVoid?181:116" :resizable="false" align="center">
           <template #default="{row}">
             <small v-if="row.writing">编辑中</small>
             <ElButton v-else-if="row.child" size="small" :disabled="editing" @click="openMeasures(row)">查看措施</ElButton>
+            <ElButton v-else-if="row.voidRecord" size="small" :disabled="editing" @click="select(row)">查看作废</ElButton>
             <small v-else-if="row.old">历史 · 只读</small>
             <ElButton v-else-if="project?.edit&&!row.decision?.closed" size="small" plain type="primary" :icon="Plus" :disabled="editing"
               :aria-label="row.serial+' 再次发生'" @click="start('repeat',row)">再次发生</ElButton>
             <ElButton v-else size="small" @click="row.decision?.closed?openMeasures(row):select(row)">查看履历</ElButton>
+            <ElButton v-if="book.canVoid&&!row.writing&&!row.child&&!row.old" type="danger" plain size="small"
+              :aria-label="row.serial+' 作废'" :disabled="editing" @click="startVoid(row)">作废</ElButton>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -825,9 +902,12 @@ onUnmounted(()=>{
       </div>
     </section>
     <section v-if="focus&&!adding" ref="historyBox" class="qi-history" :inert="busy||waiting">
-      <div class="qflex"><h2>问题 {{focus.number}} · 操作履历</h2><small>点击 NO 切换问题</small><small class="qright">当前状态</small><ElTag :type="resultTone(focus.decision?.status)" size="small">{{focus.decision?.status||stageOf(focus.measureState)}}</ElTag>
-        <small>在用措施 {{live(focus.measureState).length}} 条</small>
+      <div class="qflex"><h2>问题 {{focus.number}} · 操作履历</h2><small>点击 NO 切换问题</small><small class="qright">{{focus.voidRecord?'作废前状态':'当前状态'}}</small><ElTag :type="resultTone(focus.decision?.status)" size="small">{{focus.decision?.status||stageOf(focus.measureState)}}</ElTag>
+        <small>{{focus.voidRecord?'作废前在用措施':'在用措施'}} {{live(focus.measureState).length}} 条</small>
         <ElButton type="primary" plain :disabled="editing" @click="openMeasures(focus)">{{measures.hasPending(context(focus))?'核对措施回执':'措施与图片'}}</ElButton></div>
+      <div v-if="focus.voidRecord" class="qstrip" style="overflow-wrap:anywhere;white-space:pre-wrap">
+        <ElTag type="info" size="small">已作废</ElTag>　{{timestamp(focus.voidRecord.at)}} · {{focus.voidRecord.phase}} · {{focus.voidRecord.author}}　原因　{{focus.voidRecord.reason}}
+      </div>
       <div class="traces">
         <article v-for="r in group" :key="r.serial" :class="{chosen:r.serial===focus.serial}">
           <b>{{r.serial}}　{{r.phase}} · {{r.ordinal?'再次发生':'首次发现'}}</b>
@@ -843,12 +923,13 @@ onUnmounted(()=>{
         <ElButton v-if="hasNote" size="small" :disabled="processing" @click="abandon">放弃进展</ElButton>
         <ElButton type="primary" plain :disabled="busy||waiting||processing||!!draft||!hasNote" @click="saveNote">记录进展</ElButton>
       </div>
-      <details :key="focus.issue">
+      <details :key="focus.issue" @toggle="expandedHistory=$event.target.open">
         <summary>全部操作记录（{{trail.length}}）　普通跟进 {{trail.filter(e=>e.action==='progress').length}} 条　·　再次发生 {{group.length-1}} 次</summary>
         <div class="event" v-for="e in trail" :key="e.version">
           <b>{{e.number}}{{e.ordinal?'.'+e.ordinal:''}}　{{e.label||openLabel[e.action]}}</b>
           <small>{{timestamp(e.at)}}　{{e.phase}}　{{e.author}}</small>
           <div>{{e.entry.description}}
+            <OriginalLine v-for="src in originals.filter(s=>s.issue===focus.issue&&s.version===e.version)" :key="src.issue+':'+src.version" :expanded="expandedHistory" :source="src" :project="book.id" :call="call"/>
             <small v-if="e.entry.models">{{e.entry.category}} · {{e.entry.grade}} 级　{{display(e,'models')}}　{{e.entry.part}} {{e.entry.code}}</small>
             <small v-for="[id,v] in Object.entries(e.entry.values??{})" :key="id">{{book.fields.find(f=>f.id===id)?.label}}　{{v}}</small>
           </div><span v-if="e.decision&&e.entry.images.length">请在措施与图片中查看验证图</span>
@@ -857,6 +938,9 @@ onUnmounted(()=>{
       </details>
     </section>
   </div>
+  <QeImportPreview v-if="importing" ref="importBox" :model-value="true" :project="importing" :budget="budget"
+    :actor="actor" :call="call" @update:model-value="importing=null" @complete="imported"/>
+  <IssueVoid v-if="voiding" ref="voidBox" :record="voiding" :actor="actor" :call="call" @finish="endVoid"/>
   <MeasureDetail v-if="!unavailable&&project&&book" :project="project" :editor="measures" :actor="actor" :load-image="loadImage"/>
   <IssueColumns v-if="config&&project&&book" ref="configBox" :book="book" :project="project" :busy="busy" :error="error"
     :pending="waiting" :offline="unavailable" :held="!!held" :recovering="recovering"

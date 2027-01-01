@@ -38,11 +38,11 @@ async function refresh(){
     if(m.row){
       const current=result.items.find(r=>r.issue===m.row.issue&&r.ordinal===m.row.ordinal)
       if(!current||current.version!==m.row.expected||current.projectVersion!==m.row.projectVersion||!current.canVerify&&m.row.canVerify){
-        const book=await props.call('issueReadV4',{id:m.row.id})
+        const book=await props.call('issueReadV5',{id:m.row.id})
         if(n!==lifetime)return
         const d=book.decisions.find(v=>v.issue===m.row?.issue&&v.ordinal===m.row?.ordinal)
         if(!d?.read){m.reset();error.value='原记录的验证权限已变化。'}
-        else{m.locked=true;m.error='权限或记录已变化，请核对后重新打开。'}
+        else{m.locked=true;m.error=book.voids.some(v=>v.issue===m.row.issue)?'整项问题已作废，已停止办理。请核对本次输入后取消。':'权限或记录已变化，请核对后重新打开。'}
       }
     }
     items.value=result.items;today.value=result.day;offline.value=false
@@ -69,10 +69,10 @@ async function open(row,mode=''){
   st.selected=row.issue
   loading.value=true
   try{
-    const book=await props.call('issueReadV4',{id:row.id})
+    const book=await props.call('issueReadV5',{id:row.id})
     if(n!==lifetime)return
     const r=rowsOf(book.events,book.measures,book.decisions).find(x=>x.issue===row.issue&&!x.old)
-    if(!r?.decision?.read||r.version!==row.version||book.version!==row.projectVersion||r.decision.group!==row.group){
+    if(book.voids.some(v=>v.issue===row.issue)||!r?.decision?.read||r.version!==row.version||book.version!==row.projectVersion||r.decision.group!==row.group){
       await refresh();error.value='记录已变化，请核对最新安排。';return
     }
     const history=mode==='history'

@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "target":"ES2023", "module":"NodeNext", "strict":true, "noUnusedLocals":true,
+    "target":"ES2023", "module":"NodeNext", "strict":true, "allowJs":true, "noUnusedLocals":true,
     "noUnusedParameters":true, "noImplicitReturns":true, "noEmitOnError":true,
     "rewriteRelativeImportExtensions":true, "outDir":"dist", "rootDir":"src"
   },
-  "include":["src/**/*.ts"]
+  "include":["src/**/*.ts","src/qeImportRead.js","src/qeImportLegacy.js","src/qeImportDecode.js","src/qeImportArchive.js","src/qeImportWorker.js"]
 }
