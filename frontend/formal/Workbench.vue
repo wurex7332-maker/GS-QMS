@@ -354,7 +354,7 @@ async function load(next=view.value,open=false,keepPage=0,locate,requested){
     if(!(next==='admin'&&props.actor.duty)&&next!=='home'&&!d.menu.includes(next)) next='home'
     const roster=next==='home'&&props.actor.duty?await props.call('accounts'):undefined
     if(n!==serial)return
-    const rights=(open||(next!=='admin'&&d.menu.length))?await props.call('myAccessV4'):null
+    const rights=(open||(next!=='admin'&&d.menu.length))?await props.call('myAccessV5'):null
     if(n!==serial)return
     if(next==='home'&&d.menu.includes('templates')){
       d.templates=await props.call('templateAccess')

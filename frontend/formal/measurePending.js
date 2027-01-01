@@ -26,7 +26,7 @@ export function measureReferences(actor){
 export async function settleOwn(req,call,decision=false){
   const ref=req.read()
   if(!ref)return true
-  const check=cancel=>call(decision?'verifyOutcome':'measureOutcome',{key:ref.key,cancel})
+  const check=cancel=>call(decision==='voidIssue'?'issueVoidOutcome':decision?'verifyOutcome':'measureOutcome',{key:ref.key,cancel})
   if(!(await check(false)).settled&&!(await check(true)).settled)return false
   req.rejected(ref)
   return true

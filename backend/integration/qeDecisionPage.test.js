@@ -165,7 +165,7 @@ test('QE-04 separate verification rights, no evidence leaks after partial withdr
   await signIn(p,origin,accounts[0].phone,accounts[0].pass,'测试2')
   await click(p,'进入台账 ›')
   const focus=async()=>{
-    const read=p.waitForResponse(r=>r.url().endsWith('/issueReadV4'))
+    const read=p.waitForResponse(r=>r.url().endsWith('/issueReadV5'))
     await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
     await read
   }

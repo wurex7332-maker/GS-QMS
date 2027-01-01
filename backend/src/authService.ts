@@ -75,8 +75,8 @@ function assignmentAttempt(input:unknown):Attempt{
   const data=input as {person?:unknown,account?:unknown}|null
   return {...roleAttempt(input),person:uuid(data?.person),account:uuid(data?.account)}
 }
-const assignmentActions=new Set<Kind>(['assignRoles','assignRolesV2','assignRolesV3','assignRolesV4'])
-const roleActions=new Set<Kind>(['saveRole','configureRole','configureRoleV2','configureRoleV3','configureRoleV4'])
+const assignmentActions=new Set<Kind>(['assignRoles','assignRolesV2','assignRolesV3','assignRolesV4','assignRolesV5'])
+const roleActions=new Set<Kind>(['saveRole','configureRole','configureRoleV2','configureRoleV3','configureRoleV4','configureRoleV5'])
 function roleAttempt(input:unknown):Attempt{
   const value=input as {role?:{id?:unknown},confirmedBy?:unknown,cover?:unknown}|null
   const reason=z.enum(['absent','unreachable','peer']).safeParse(value?.cover).data

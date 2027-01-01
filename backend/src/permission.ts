@@ -9,7 +9,9 @@ const recordOperations={view:'查看',add:'新增',edit:'编辑',inspect:'检验
 export const areas={...recordAreas,templates:'检验模板'}
 const templateOps={...recordOperations,maintain:'新建、编辑、复制',raise:'提交来源歧义',resolve:'核实来源歧义'}
 const paperOps={...templateOps,paperStart:'本人起检',paperResolve:'核实纸单歧义',calendar:'维护公司日历'}
-export const operations={...paperOps,takeDraft:'接手初检草稿',transferDraft:'指定转交初检'}
+const draftOps={...paperOps,takeDraft:'接手初检草稿',transferDraft:'指定转交初检'}
+export const operations={...draftOps,voidIssue:'作废问题'}
+const v4Op=options(draftOps)
 export const draftOnly=(op:string)=>op==='takeDraft'||op==='transferDraft'
 export const paperOnly=(op:string)=>draftOnly(op)||['paperStart','paperResolve','calendar'].includes(op)
 function options<T extends Record<string,string>>(o:T){return z.enum(Object.keys(o) as [keyof T & string,...(keyof T & string)[]])}
@@ -51,6 +53,7 @@ export const deskOutput=z.strictObject({
 // Additive endpoints keep the existing role/receipt wire format stable.
 const legacyConfigured=role.extend({defaults:z.array(scope).max(50).optional()})
 export const configuredRole=fullRole.extend({defaults:legacyConfigured.shape.defaults})
+const v4Role=configuredRole.extend({features:z.array(fullFeature.extend({ops:z.array(v4Op).min(1).max(11)})).max(10)})
 const v3Role=configuredRole.extend({features:z.array(fullFeature.extend({ops:z.array(v3Op).min(1).max(11)})).max(10)})
 const v2Role=configuredRole.extend({features:z.array(fullFeature.extend({ops:z.array(v2Op).min(1).max(11)})).max(10)})
 export type ConfiguredRole=z.infer<typeof configuredRole>
@@ -104,6 +107,8 @@ const legacyApi={
 // Record, snapshot and attachment contracts remain limited to business records.
 const items=z.array(explanation.extend({area:fullArea,ops:z.array(fullOp)}))
 const preview=legacyApi.previewAccess.output.extend({items})
+const v4Items=z.array(explanation.extend({area:fullArea,ops:z.array(v4Op)}))
+const v4Preview=legacyApi.previewAccess.output.extend({items:v4Items})
 const v3Items=z.array(explanation.extend({area:fullArea,ops:z.array(v3Op)}))
 const v3Preview=legacyApi.previewAccess.output.extend({items:v3Items})
 const oldItems=z.array(explanation.extend({area:fullArea,ops:z.array(v2Op)}))
@@ -126,11 +131,18 @@ export const permissionApi={
   myAccessV3:{...legacyApi.myAccess,output:legacyApi.myAccess.output.extend({items:v3Items})},
   assignRolesV4:legacyApi.assignRoles,
   roleOptionsV4:{...legacyApi.roleOptions,output:legacyApi.roleOptions.output.extend({
+    roles:z.array(v4Role),history:z.array(record.extend({before:v4Role.nullable(),after:v4Role}))})},
+  configureRoleV4:{...legacyApi.configureRole,input:legacyApi.configureRole.input.extend({role:v4Role})},
+  previewAccessV4:{...legacyApi.previewAccess,input:legacyApi.previewAccess.input.extend({role:v4Role.optional()}),output:v4Preview},
+  previewAssignmentsV4:{...legacyApi.previewAssignments,output:v4Preview},
+  myAccessV4:{...legacyApi.myAccess,output:legacyApi.myAccess.output.extend({items:v4Items})},
+  assignRolesV5:legacyApi.assignRoles,
+  roleOptionsV5:{...legacyApi.roleOptions,output:legacyApi.roleOptions.output.extend({
     roles:z.array(configuredRole),history:z.array(record.extend({before:configuredRole.nullable(),after:configuredRole}))})},
-  configureRoleV4:{...legacyApi.configureRole,input:legacyApi.configureRole.input.extend({role:configuredRole})},
-  previewAccessV4:{...legacyApi.previewAccess,input:legacyApi.previewAccess.input.extend({role:configuredRole.optional()}),output:preview},
-  previewAssignmentsV4:{...legacyApi.previewAssignments,output:preview},
-  myAccessV4:{...legacyApi.myAccess,output:legacyApi.myAccess.output.extend({items})},
+  configureRoleV5:{...legacyApi.configureRole,input:legacyApi.configureRole.input.extend({role:configuredRole})},
+  previewAccessV5:{...legacyApi.previewAccess,input:legacyApi.previewAccess.input.extend({role:configuredRole.optional()}),output:preview},
+  previewAssignmentsV5:{...legacyApi.previewAssignments,output:preview},
+  myAccessV5:{...legacyApi.myAccess,output:legacyApi.myAccess.output.extend({items})},
   workbenchV2:{...legacyApi.workbench,output:deskOutput.extend({menu:z.array(fullArea),
     rights:z.array(deskOutput.shape.rights.element.extend({area:fullArea,ops:z.array(v2Op)}))})}
 } as const
@@ -139,6 +151,7 @@ export type Change=z.infer<typeof save>
 // Exclude impossible post/feature combinations before explaining effective grants.
 // Record-specific eligibility remains mandatory even when the area has no records yet.
 export function supports(profile:Role['profile'],area:Area,op:Op){
+  if(op==='voidIssue')return area==='issues'&&profile==='qe'
   if(draftOnly(op))return area==='ledger'&&(profile==='leader'||profile==='iqc'&&op==='takeDraft')
   if(op==='paperStart'||op==='calendar'||op==='paperResolve')return area==='ledger'&&profile==='leader'
   if(area==='templates')return ['iqc','leader'].includes(profile)&&
@@ -160,6 +173,7 @@ export function supports(profile:Role['profile'],area:Area,op:Op){
 
 // Project assignment uses the issue ledger. Its prerequisite must come from this role.
 export function applicable(g:Pick<Grant,'profile'|'features'>,area:Area,op:Op){
+  if(op==='voidIssue')return supports(g.profile,area,op)&&g.features.some(f=>f.area==='projects'&&f.ops.includes('view'))
   if(draftOnly(op)){
     const ops=g.features.find(f=>f.area==='ledger')?.ops??[]
     return supports(g.profile,area,op)&&ops.includes('view')&&(ops.includes('inspect')||g.profile==='leader'&&ops.includes('paperStart'))&&
@@ -184,6 +198,7 @@ export const reportDetailFields=(profile:Grant['profile'])=>!['plan','warehouse'
 
 // Facts and responsibility edges are supplied by the owning service, never by the request.
 export function project(person:string,grants:Grant[],f:Facts,operation:Op){
+  if(operation==='voidIssue')return null
   const out:z.infer<typeof fields>={}
   let allowed=false
   for(const {profile,features,limit,defaults=[]} of grants){

@@ -51,7 +51,7 @@ async function authorize(payload,cancelRequest=false){
   const key=waiting.value||user.epoch+'.'+crypto.randomUUID()
   try{
     if(payload)remember(user,key)
-    const result=payload?await call('assignRolesV4',{...payload,key}):await call('roleReceipt',{key,cancel:cancelRequest})
+    const result=payload?await call('assignRolesV5',{...payload,key}):await call('roleReceipt',{key,cancel:cancelRequest})
     if(actor.value!==user)return
     if(result.state==='unknown'){roleError.value='尚未确认保存，请继续核对或作废未提交请求';return}
     remember(user,null)

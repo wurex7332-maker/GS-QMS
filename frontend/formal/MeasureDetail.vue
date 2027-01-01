@@ -159,13 +159,13 @@ function cell(a){if(controls.value&&!a.disposition&&!d.value)m.edit('save',a)}
       </div>
       <small v-if="controls&&!d">点击已有措施编辑。在「更多」中改派、调期、取消或标记替代。取消和替代须填写原因。</small>
       <div v-if="r.timing&&current.length" class="flex bar">
-        <b>本次在用措施</b><span>原预计 {{r.timing.original||'—'}}</span>
+        <b>{{r.voidRecord?'作废前在用措施':'本次在用措施'}}</b><span>原预计 {{r.timing.original||'—'}}</span>
         <span>调整后预计 {{r.timing.latest||'—'}}</span>
         <ElTag v-if="r.timing.incomplete" type="warning" size="small">计划不完整</ElTag>
         <small>按最晚日期汇总，取消及被替代项不计</small>
       </div>
       <div class="flex bar"><b>{{only?'措施 '+sequence(only)+' · 变更履历':'操作履历'}}</b>
-        <small>{{only?'仅显示已保存记录':'仅显示本次发生'}}</small><small class="right">在用 {{current.length}} 条　·　已停用 {{r.state.items.length-current.length}} 条</small>
+        <small>{{only?'仅显示已保存记录':'仅显示本次发生'}}</small><small class="right">{{r.voidRecord?'作废前在用':'在用'}} {{current.length}} 条　·　已停用 {{r.state.items.length-current.length}} 条</small>
       </div>
       <History :editor="m" :target="only?.id" :load-image="loadImage"/>
     </div>

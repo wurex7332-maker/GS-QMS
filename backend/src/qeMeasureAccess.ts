@@ -52,7 +52,7 @@ export async function personalTasks(db:Client,ctx:Context,roles:Source[],project
   const ids=visible().map(({p})=>p.id)
   if(!ids.length)return []
   const {rows}=await db.query(`select i.project,i.id as issue,i.number,i.version,i.occurrence as ordinal,
-    stage.phase,entry.snapshot,measures.body from qe_issue i
+    stage.phase,entry.snapshot,measures.body from qe_effective_issue i
     join qe_occurrence stage on stage.issue=i.id and stage.ordinal=i.occurrence
     join lateral (select snapshot from qe_issue_event e where e.issue=i.id and e.ordinal=i.occurrence
       and e.action in ('create','edit','repeat') order by version desc limit 1) entry on true

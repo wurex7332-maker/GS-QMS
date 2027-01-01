@@ -61,12 +61,12 @@ test('AUTH-01 组织分组与指定账号角色随停用和复启更新',async t
   }
   await p.locator('.toolbar .el-select').first().click()
   await p.getByRole('option',{name:'项目品质岗'}).click()
-  await p.route('**/auth/roleOptionsV4',route=>route.abort())
+  await p.route('**/auth/roleOptionsV5',route=>route.abort())
   await click('刷新')
   await expect(list).toContainText('部门或角色加载失败')
   await expect(list.locator('h2')).toContainText('待核对')
   await expect(list).not.toContainText('没有符合条件的人员')
-  await p.unroute('**/auth/roleOptionsV4')
+  await p.unroute('**/auth/roleOptionsV5')
   await click('刷新')
   await expect(list).toContainText('测试2')
   await term.fill('测试2')
@@ -139,7 +139,7 @@ async function checkRefreshFailure(p,routes,dialog,submit){
   try{
     const [focus,roles]=await Promise.all([
       p.waitForResponse(personsUrl),
-      p.waitForResponse('**/api/v1/auth/roleOptionsV4'),
+      p.waitForResponse('**/api/v1/auth/roleOptionsV5'),
       p.evaluate(()=>window.dispatchEvent(new Event('focus')))
     ])
     assert.equal(focus.status(),200)

@@ -13,7 +13,7 @@ import { authApi,authError,type Kind } from './authContract.ts'
 export type Context={cookie?:string,csrf?:string,id:string}
 export interface AuthProvider {
   run:(kind:Kind,ctx:Context,input:unknown)=>Promise<{data:unknown,cookie?:string|null}>
-  rejected?:(ctx:Context,input:unknown,kind:LabelAction|PurchaseAction|Flow02Action|FlowAction|InitialAction|IssueAction|DraftAction|'assignRolesV4'|'configureRoleV4'|QeAction|PaperAction|'assignRolesV3'|'configureRoleV3'|'manage'|'saveRole'|'configureRole'|'configureRoleV2'|'assignRoles'|'assignRolesV2'|'templatePublish'|'templateCheck'|'templateReceipt')=>Promise<void>
+  rejected?:(ctx:Context,input:unknown,kind:LabelAction|PurchaseAction|Flow02Action|FlowAction|InitialAction|IssueAction|DraftAction|'assignRolesV5'|'configureRoleV5'|'assignRolesV4'|'configureRoleV4'|QeAction|PaperAction|'assignRolesV3'|'configureRoleV3'|'manage'|'saveRole'|'configureRole'|'configureRoleV2'|'assignRoles'|'assignRolesV2'|'templatePublish'|'templateCheck'|'templateReceipt')=>Promise<void>
 }
 const errors={
   400:['INVALID_REQUEST','请检查填写内容与办理依据'],
@@ -37,10 +37,10 @@ export function context(req:FastifyRequest):Context{
 export function mountAuth(app:FastifyInstance,provider?:AuthProvider){
   for(const kind of Object.keys(authApi) as Kind[]){
     const route=authApi[kind]
-    const audited=Object.hasOwn(labelApi,kind)||Object.hasOwn(purchaseApi,kind)||Object.hasOwn(flow02Api,kind)||Object.hasOwn(flowApi,kind)||Object.hasOwn(initialApi,kind)||Object.hasOwn(issueApi,kind)||Object.hasOwn(draftApi,kind)||kind==='assignRolesV4'||kind==='configureRoleV4'||Object.hasOwn(qeApi,kind)||Object.hasOwn(paperApi,kind)||kind==='configureRoleV3'||kind==='assignRolesV3'||kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='configureRoleV2'||kind==='assignRoles'||kind==='assignRolesV2'||
+    const audited=Object.hasOwn(labelApi,kind)||Object.hasOwn(purchaseApi,kind)||Object.hasOwn(flow02Api,kind)||Object.hasOwn(flowApi,kind)||Object.hasOwn(initialApi,kind)||Object.hasOwn(issueApi,kind)||Object.hasOwn(draftApi,kind)||kind==='assignRolesV5'||kind==='configureRoleV5'||kind==='assignRolesV4'||kind==='configureRoleV4'||Object.hasOwn(qeApi,kind)||Object.hasOwn(paperApi,kind)||kind==='configureRoleV3'||kind==='assignRolesV3'||kind==='manage'||kind==='saveRole'||kind==='configureRole'||kind==='configureRoleV2'||kind==='assignRoles'||kind==='assignRolesV2'||
       kind==='templatePublish'||kind==='templateCheck'||kind==='templateReceipt'
-    const bodyLimit=kind==='labelConfirm'||kind==='labelStates'?2*1024*1024:kind==='purchaseSubmit'||kind==='flowSign'?16*1024:(kind==='reviewSave'||kind==='verifySave')?24*1024*1024:kind==='measureSave'?42*1024*1024:kind==='issueSimilar'?32*1024:kind==='issueSave'||kind==='flowApply'||kind==='flowDraftSave'||kind==='initialSubmit'||kind==='draftSave'?24*1024*1024:kind in qeApi?256*1024:kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
-      ['paperCalendar','assignRolesV4','configureRoleV4','previewAccessV4','previewAssignmentsV4','configureRoleV3','previewAccessV3','previewAssignmentsV3','assignRolesV3','saveRole','configureRole','configureRoleV2','previewAccess','previewAccessV2','previewAssignmentsV2','assignRoles','assignRolesV2','previewAssignments'].includes(kind)?512*1024:4096
+    const bodyLimit=kind==='labelConfirm'||kind==='labelStates'?2*1024*1024:kind==='purchaseSubmit'||kind==='flowSign'?16*1024:(kind==='reviewSave'||kind==='verifySave')?24*1024*1024:kind==='measureSave'?42*1024*1024:kind==='issueSimilar'?32*1024:kind==='issueVoid'?16*1024:kind==='issueSave'||kind==='flowApply'||kind==='flowDraftSave'||kind==='initialSubmit'||kind==='draftSave'?24*1024*1024:kind in qeApi?256*1024:kind==='templatePublish'?4*1024*1024:kind==='fileStage'?1400000:
+      ['paperCalendar','assignRolesV5','configureRoleV5','previewAccessV5','previewAssignmentsV5','assignRolesV4','configureRoleV4','previewAccessV4','previewAssignmentsV4','configureRoleV3','previewAccessV3','previewAssignmentsV3','assignRolesV3','saveRole','configureRole','configureRoleV2','previewAccess','previewAccessV2','previewAssignmentsV2','assignRoles','assignRolesV2','previewAssignments'].includes(kind)?512*1024:4096
     app.route({method:route.method,url:'/api/v1/auth/'+kind,bodyLimit,
       async onError(req){
         if(audited) await provider?.rejected?.(context(req),null,kind as Parameters<NonNullable<AuthProvider['rejected']>>[2])
