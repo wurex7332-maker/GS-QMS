@@ -338,6 +338,7 @@ async function read(target='',quiet=false){
     if(book.value?.id!==id)originals.value=[]
     const history=await props.call('issueImportHistory',{id})
     const access=await props.call('issueOutputOptions',{id})
+    if(quiet)await output.recheck()
     if(!alive||n!==generation||quiet&&editing.value)return
     rights.value=access
     originals.value=history.items
@@ -769,10 +770,11 @@ onUnmounted(()=>{
         <div class="qright qflex"><ElButton :icon="Refresh" @click="read()">刷新</ElButton>
           <ElButton v-if="project?.add&&current" @click="startImport">Excel 导入</ElButton>
           <small v-if="rights.export||rights.print">当前筛选 · {{lines.length}} 行</small>
-          <ElButton v-if="rights.export" :icon="Download" :disabled="!lines.length||!!working" :loading="working==='export'" @click="output.run('export')">下载</ElButton>
-          <ElButton v-if="rights.print" :icon="Printer" :disabled="!lines.length||!!working" :loading="working==='print'" @click="output.run('print')">打印</ElButton>
+          <ElButton v-if="rights.export" :icon="Download" :disabled="!lines.length||!!working||output.stale.value" :loading="working==='export'" @click="output.run('export')">下载</ElButton>
+          <ElButton v-if="rights.print" :icon="Printer" :disabled="!lines.length||!!working||output.stale.value" :loading="working==='print'" @click="output.run('print')">打印</ElButton>
           <ElButton :icon="Setting" @click="error='';config=true">栏位设置</ElButton></div>
       </div>
+      <small v-if="output.notice.value" role="status" class="output-notice">{{output.notice.value}}</small>
       <div class="qflex qstrip qfilters" v-if="snapshot.extra" :inert="editing">
         <ElSelect v-for="[k,label,options] in [['phase','阶段',phaseOptions],['category','类别',categories],['grade','等级',['A','B','C']]]"
           :key="k" v-model="snapshot[k]" :placeholder="label+' · 全部'" :aria-label="label+'筛选'" clearable>
@@ -978,7 +980,7 @@ onUnmounted(()=>{
 .qe-summary h2{margin-right:18px}.qe-summary .el-button{height:48px;border:0;border-bottom:3px solid transparent;border-radius:0;color:#486584;margin:0}
 .qe-summary b{font-size:17px;margin-left:7px}.qe-summary .active{color:#1272c5;border-color:#409eff}
 .qi .qledger{overflow:hidden}.qi .qledger .qfilters{flex-wrap:wrap;padding:8px 16px;gap:12px}
-.qi .qfilters .el-input{width:290px}.qi .qfilters .el-select{width:160px}
+.qi .output-notice{display:block;padding:0 16px 6px;color:#526986}.qi .qfilters .el-input{width:290px}.qi .qfilters .el-select{width:160px}
 .qi .qledger :deep(.cell){padding-inline:7px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .qi .qledger :deep(th.el-table__cell){background:#f4f7fb;color:#37526d;height:37px}
 .qi :deep(.qi-expand .cell){display:none}
