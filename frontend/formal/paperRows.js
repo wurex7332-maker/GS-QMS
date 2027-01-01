@@ -44,6 +44,10 @@ export function paperRows(home){
   for(const r of home.batches){
     if(r.initial){
       const {flow,id,status}=r.initial
+      if(status==='已完成'){
+        rows.delete(key(r.paper))
+        continue
+      }
       add(r,'batch',status,flow?.canTake?'接手处置':flow?.canAct?'办理处置':id?'查看报告':'')
       continue
     }

@@ -65,7 +65,7 @@ test('AUTH-04 isolated IQC and QE accounts, shared home, B table and withdrawal'
   await button('保存配置').click()
   await manager.getByText('请选择确认人',{exact:true}).click()
   await manager.getByRole('option',{name:'测试3'}).click()
-  await manager.route('**/api/v1/auth/configureRoleV4',route=>route.abort('failed'),{times:1})
+  await manager.route('**/api/v1/auth/configureRoleV5',route=>route.abort('failed'),{times:1})
   await button('确认保存').click()
   await expect(button('查询授权结果')).toBeVisible()
   await button('返回工作台').click()

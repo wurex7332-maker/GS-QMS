@@ -1,6 +1,8 @@
 <script setup>
 import {computed} from 'vue'
 import {ElTable,ElTableColumn,ElTag} from 'element-plus'
+import LabelHistory from './LabelHistory.vue'
+import PurchaseTrace from './PurchaseTrace.vue'
 import Flow01Trace from './Flow01Trace.vue'
 import VisualCheck from '../src/VisualCheck.vue'
 import VisualPhotos from '../src/VisualPhotos.vue'
@@ -26,8 +28,11 @@ const isBad=v=>['超差','异常'].includes(v)
     <b>初检结论</b><strong :class="{bad:report.decision==='不合格'}">{{report.decision}}</strong>
     <ElTag :type="report.status==='待处置'?'warning':'primary'">{{report.status}}</ElTag>
     <span v-if="report.flow?.effective">生效处置　{{report.flow.effective}}</span>
+    <span v-if="report.labeling?.label">{{report.status==='待贴标'?'应贴':'已贴'}} · {{report.labeling.label}}</span>
+    <strong v-if="report.status==='已完成'" class="completed">本批检验已完成</strong>
     <span>检验员　{{report.inspector}}</span><span>提交时间　{{beijing(report.submitted)}}</span>
   </div>
+  <slot v-if="report.decision==='合格'" name="label"/>
   <div class="facts">
     <span>主报告号 / 批次　<b>{{report.paper.lot}}</b></span><span>初检报告号　<b>{{report.number}}</b></span>
     <span>收货单号　<b>{{report.paper.number}}</b></span><span>收货厂区　{{report.siteName}}</span>
@@ -76,6 +81,9 @@ const isBad=v=>['超差','异常'].includes(v)
     </div>
     <small v-if="report.body.points.some(p=>p.readingMode==='通止组合')">{{gaugeLegend}}</small>
   </template>
+  <slot v-if="report.decision!=='合格'" name="label"/>
+  <LabelHistory :state="report.labeling"/>
+  <PurchaseTrace :info="report.flow?.purchase"/>
 </section>
 </template>
 <style scoped>
@@ -83,6 +91,7 @@ const isBad=v=>['超差','异常'].includes(v)
 .initial-report>div,.initial-report :deep(.visual-check){margin:0;max-width:none;min-width:0;background:white;border-radius:10px;border:1px solid #dce6f0;padding:14px 18px}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(236px,1fr));gap:12px}
 .initial-report .strip{display:flex;gap:8px 22px;align-items:center;flex-wrap:wrap;background:#eaf3ff;padding:12px 16px}
+.completed{color:var(--el-color-success-dark-2)}
 .bad{color:var(--el-color-danger-dark-2)}.raw{white-space:pre-wrap;overflow-wrap:anywhere}
 h2{font-size:16px;margin:0 0 12px}small{font-weight:400;color:#526e8d}.initial-report :deep(.cell small){display:block}
 .initial-report :deep(.el-table){--el-table-header-bg-color:#f3f7fc;--el-table-text-color:#193851;--el-table-header-text-color:#385575}

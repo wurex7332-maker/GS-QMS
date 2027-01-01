@@ -85,7 +85,7 @@ export async function handleQe(db:Client,actor:Session,kind:QeAction,input:unkno
     cmd.stageVersion!==prior.stageVersion))deny(409)
   if(prior&&(kind==='qeAdvance'||kind==='qeAdvanceOpen')){
     // Only open issues require confirmation on a phase transition.
-    const count=(await db.query('select count(*)::int as n from qe_issue where project=$1 and closed_at is null',[prior.id])).rows[0].n
+    const count=(await db.query('select count(*)::int as n from qe_effective_issue where project=$1 and closed_at is null',[prior.id])).rows[0].n
     if(count!==('confirmedOpen' in cmd?cmd.confirmedOpen:0))deny(409)
   }
   const action=kind==='qeAdvanceOpen'?'qeAdvance':kind
