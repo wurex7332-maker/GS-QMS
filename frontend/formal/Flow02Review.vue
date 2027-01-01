@@ -14,6 +14,10 @@ const emit=defineEmits(['close','signed'])
 const tracker=signTracker(props.actor)
 const pending=ref(!!tracker.read()),busy=ref(false),problem=ref(''),choices=ref()
 const record=shallowRef(),form=reactive({result:'',note:''})
+const choiceRequired='请选择本人建议'
+function onChoice(){
+  if(problem.value===choiceRequired)problem.value=''
+}
 const scoped=props.task&&signLookup(props.call,props.task)
 async function lookup(operation,data){
   try{return await scoped(operation,data)}
@@ -67,7 +71,7 @@ async function submit(cancel=false){
   if(!pending.value){
     if(!record.value)return
     if(!form.result){
-      problem.value='请选择本人建议'
+      problem.value=choiceRequired
       await nextTick()
       choices.value?.$el.querySelector('input')?.focus()
       return
@@ -125,7 +129,7 @@ async function submit(cancel=false){
           </template>
           <template v-else-if="record">
             <b>我的建议 · {{seatName}}</b>
-            <ElRadioGroup ref="choices" v-model="form.result" :disabled="busy" aria-label="本人建议">
+            <ElRadioGroup ref="choices" v-model="form.result" :disabled="busy" aria-label="本人建议" @change="onChoice">
               <ElRadioButton v-for="item in advice" :key="item" :value="item">{{item}}</ElRadioButton>
             </ElRadioGroup>
             <ElInput v-model="form.note" :disabled="busy" maxlength="2000" placeholder="签核意见（选填）" aria-label="签核意见（选填）"/>
@@ -133,7 +137,10 @@ async function submit(cancel=false){
           </template>
           <ElButton v-else-if="problem&&task" :disabled="busy" @click="load">重新核对</ElButton>
         </div>
-        <small v-if="record&&!pending">双方签齐后生效，分歧按 QE 建议处理。</small>
+        <small v-if="record&&!pending">
+          <strong v-if="form.result&&!busy" role="status">已选择{{form.result}}，尚未提交</strong>
+          双方签齐后生效，分歧按 QE 建议处理。
+        </small>
       </div>
     </template>
   </ElDialog>

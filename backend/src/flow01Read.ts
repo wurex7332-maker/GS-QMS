@@ -13,13 +13,13 @@ import {designated,pendingSeats,rosterKey,takeoverDuty} from './flow01Duty.ts'
 import {handleFlow01,lockedReport} from './flow01Service.ts'
 
 type Row=RecordRow & {report:string,handler:string,version:number,by:string,
-  settled:boolean,effective:string|null,progress:string,signed:boolean}
+  settled:boolean,effective:string|null,progress:string,signed:boolean,reviewed:string|null}
 const reports=selectReport+`,r.id as report,coalesce(last.actor,r.actor) as handler,
   coalesce(last.version,0) as version,coalesce(last.author,r.inspector) as by,
-  coalesce(last.action in ('self','request'),false) as settled,p.effective,p.progress,p.signed`+
-  source+` join iqc_sign_progress p on p.report=r.id left join lateral (select * from iqc_flow_event where report=r.id order by version desc limit 1) last on true`
+  coalesce(last.action in ('self','request'),false) as settled,p.effective,p.progress,p.signed,p.reviewed`+
+  source+` join iqc_purchase_progress p on p.report=r.id left join lateral (select * from iqc_flow_event where report=r.id order by version desc limit 1) last on true`
 
-async function history(db:Client,actor:Session,roles:Roles,report:string){
+export async function history(db:Client,actor:Session,roles:Roles,report:string){
   const {rows:[row]}=await db.query<Row>(reports+' where r.id=$1',[report])
   const access=row&&readable(roles,actor,row)
   if(!access)deny(403)
@@ -32,7 +32,7 @@ async function history(db:Client,actor:Session,roles:Roles,report:string){
     history:history.map(e=>({...e,at:e.at.toISOString()})),assigned}
 }
 
-export async function queue(db:Client,actor:Session,roles:Roles,sites:Sites,withSignatures=false){
+export async function queue(db:Client,actor:Session,roles:Roles,sites:Sites,withSignatures=false,withReviews=false){
   const policy=policyFor(roles,sites)
   const {rows}=await db.query<Row>(reports+" where r.conclusion='不合格'")
   const items=[]
@@ -50,6 +50,7 @@ export async function queue(db:Client,actor:Session,roles:Roles,sites:Sites,with
     }
     items.push({batch:r.batch,version:r.version,by:r.by,mine,canAct,canTake,status:r.progress,
       ...withSignatures?{labelDue:mine&&r.signed}:{},
+      ...withReviews?{reviewed:mine&&!!r.reviewed}:{},
       effective:r.effective,report:canAct||canTake||readable(roles,actor,r)?r.id:null})
   }
   return {items}

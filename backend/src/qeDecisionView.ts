@@ -44,7 +44,7 @@ function groupBy<T extends {issue:string,ordinal:number}>(rows:T[]){
 }
 type Slot={issue:string,ordinal:number,version:number}
 const phases=(p:Project)=>p.phases.slice(p.current+1).map(({id,name})=>({id,name}))
-export async function projectDecisions(db:Client,actor:Session,p:Project,history:MeasureEvent[],entries:Slot[],withReviews=false){
+export async function projectDecisions(db:Client,actor:Session,p:Project,history:MeasureEvent[],entries:Slot[],withReviews=false,voided=new Set<string>()){
   const rights=await decisionRights(db,actor)
   const today=await businessDay(db)
   const byMeasure=groupBy(history),byCheck=groupBy(await decisions(db,p))
@@ -61,7 +61,7 @@ export async function projectDecisions(db:Client,actor:Session,p:Project,history
       .map(({round:_,...e})=>e)
     const phase=read&&schedule?actions.find(e=>e.id===schedule)?.body.phase:null
     const plannedName=phase?p.phases.find(s=>s.id===phase)?.name??'':''
-    const common={issue,ordinal,version,closed,read,reasonReady,canVerify,canClose,status,...withReviews?{plannedName}:{}}
+    const common={issue,ordinal,version,closed,read,reasonReady,canVerify:canVerify&&!voided.has(issue),canClose:canClose&&!voided.has(issue),status,...withReviews?{plannedName}:{}}
     return read?{...common,block,steps,group,schedule,events,plannedBy:plannedBy??''}:
       {...common,block:'',steps:[],group:'',schedule:null,events:[],plannedBy:''}
   })
@@ -71,7 +71,7 @@ export async function projectDecisions(db:Client,actor:Session,p:Project,history
 
 async function projectQueue(db:Client,rights:Rights,p:Project,day:string){
   const rows=await db.query(`select i.id as issue,i.version,i.number,i.occurrence as ordinal,e.snapshot
-    from qe_issue i join lateral (select snapshot from qe_issue_event where issue=i.id
+    from qe_effective_issue i join lateral (select snapshot from qe_issue_event where issue=i.id
     and ordinal=i.occurrence and action in ('create','repeat','edit') order by version desc limit 1) e on true
     where i.project=$1 order by i.number`,[p.id])
   const byMeasure=groupBy(await historyOf(db,p)),byCheck=groupBy(await decisions(db,p))
@@ -118,7 +118,7 @@ export async function queueCounts(db:Client,projects:Project[]){
   const result=new Map<string,number>(),today=await businessDay(db)
   for(const p of projects){
     const measures=groupBy(await historyOf(db,p)),checks=groupBy(await decisions(db,p))
-    const {rows}=await db.query('select id,occurrence from qe_issue where project=$1',[p.id])
+    const {rows}=await db.query('select id,occurrence from qe_effective_issue where project=$1',[p.id])
     result.set(p.id,rows.filter(r=>decisionOf(measures(r.id,r.occurrence),checks(r.id,r.occurrence),p,today).group).length)
   }
   return result

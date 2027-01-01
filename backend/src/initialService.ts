@@ -65,6 +65,10 @@ async function queryReport(db:Client,actor:Session,action:Exclude<InitialAction,
   }
   const {id}=initialApi[action].input.parse(input)
   const context=action==='partReport'?await currentPaper(db,actor,initialApi.partReport.input.parse(input).startId,policy):null
+  return reportDetail(db,actor,id,root,active,context)
+}
+
+export async function reportDetail(db:Client,actor:Session,id:string,root:string,active:Roles,context:RecordRow['paper']|null=null){
   const r=(await db.query<RecordRow>(selectReport+',r.snapshot'+source+' where r.id=$1',[id])).rows[0]
   const access=r&&(!context||samePart(context,r))&&readable(active,actor,r)
   if(!access)deny(403)

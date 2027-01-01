@@ -50,7 +50,7 @@ test('QE-02 delayed receipts, offline permissions and editor isolation across pr
   await input.fill('线轮与侧板干涉')
   await expect(btn(p,'下钻')).toBeDisabled()
   await p.route('**/issueSave',lost,{times:1})
-  await p.route('**/issueReadV4',fail,{times:1})
+  await p.route('**/issueReadV5',fail,{times:1})
   const committed=p.waitForResponse(r=>r.url().endsWith('/issueReceipt')&&r.ok())
   await click('暂存草稿，转入原问题')
   const confirmed=await (await committed).json()

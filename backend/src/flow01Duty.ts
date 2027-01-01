@@ -66,6 +66,7 @@ export async function assignedSeats(db:Client,actor:Pick<Session,'person'|'accou
     where t.person=$1 and t.account=$2 and original.site=r.snapshot->'paper'->>'site'
       and original.code_key=lower(btrim(r.snapshot->'paper'->>'code'))
       and (original.vendor is null or original.vendor::text=r.snapshot->'paper'->>'supplierId')
+      and not exists(select 1 from iqc_purchase_event h where h.report=t.report and h.action='early')
       and not exists(select 1 from iqc_sign_vote v where v.source=t.source and v.seat=t.seat)
       and not exists(select 1 from iqc_flow_duty other where other.id<>t.duty
         and other.site=original.site and other.code_key=original.code_key and other.seat=t.seat
