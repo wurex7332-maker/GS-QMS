@@ -92,11 +92,14 @@ export function useMeasures(props,role,reload,recheck){
     if(request(m.row).read()){m.waiting=true;return verify()}
     const state=m.row.state
     const owner=old?.owner??(!old&&state.assigned||null)
-    const reason=state.reasons.at(-1)?.cause||live(state).findLast(a=>a.cause.trim())?.cause||''
-    const form=old?copy(Object.fromEntries(keys.map(k=>[k,old[k]]))):blankForm(mode==='cause'?'':reason)
+    const last=state.reasons.at(-1)
+    const source=last?.cause?last:live(state).findLast(a=>a.cause.trim())
+    const form=old?copy(Object.fromEntries(keys.map(k=>[k,old[k]]))):blankForm(mode==='cause'?'':source?.cause)
     m.error=''
     m.draft={old,mode,form,category:state.category,ref:owner?.ref||'',manual:!!owner&&!owner.ref,
       name:owner?.name||'',reason:'',delay:'',replacement:''}
+    // UI provenance only. Never put it in the command sent to the server.
+    if(pe&&!old&&form.cause&&source)m.draft.prefill=source.id
     m.initial=JSON.stringify(m.draft)
   }
   async function finish(done){

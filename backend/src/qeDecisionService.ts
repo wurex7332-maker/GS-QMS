@@ -117,6 +117,7 @@ async function locked(ctx:Context,cmd:Write){
     await voidRequest(ctx,who)
     return {state:'void'}
   }
+  if(!(await db.query('select 1 from qe_effective_issue where id=$1',[cmd.issue])).rowCount)deny(409)
   const receipt=isReview(cmd)?await appendReview({...ctx,digest},p,cmd,g,head):await append(ctx,p,cmd,g,head)
   await db.query(`insert into qe_decision_request(actor,account,request_key,digest,request_id,role_id,role_version,
     project,issue,ordinal,receipt) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
