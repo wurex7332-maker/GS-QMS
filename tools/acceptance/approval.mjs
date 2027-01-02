@@ -138,9 +138,17 @@ export function recoveryGrant(base,kind,lease,evidence){
   return {check,id:r.id,manage:true}
 }
 
+// Host observations cannot attest the pointer. Check the actual file even
+// in the final synchronous callback after the transition markers retire.
+export function livePointer(base){
+  const current=JSON.parse(regular(join(base,'acceptance-active.json')))
+  requireCurrent(base,current)
+  return current
+}
+
 export function authorizeNow(base,pointer,grant){
   custody(base,grant?.manage===true)
-  requireCurrent(base,pointer)
+  assert.deepEqual(livePointer(base),pointer,'生效指针在核准期间变化')
   const release=releaseApproval(base,pointer.label)
   assert.equal(release.digest,pointer.digest)
   grant?.check(pointer)

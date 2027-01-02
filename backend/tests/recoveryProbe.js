@@ -1,6 +1,7 @@
 // Simulated host in a fresh process; receives only a public key and test facts.
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {readFileSync,writeFileSync} from 'node:fs'
 import {createPublicKey,randomUUID} from 'node:crypto'
 import {bindAuthority} from '../../tools/acceptance/approval.mjs'
 import {recoverFrozen} from '../../tools/acceptance/recovery.mjs'
@@ -26,6 +27,7 @@ const host={
   async prepareRelease(lease){
     prepared=true
     assert(!writable(base))
+    if(fault==='pointer')writeFileSync(join(base,'acceptance-active.json'),'{}')
     if(fault==='release')throw Error('interrupted')
     return lease
   }

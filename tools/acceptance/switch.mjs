@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 import {renameSync} from 'node:fs'
-import {claim,requireCurrent,authorizeNow} from './approval.mjs'
-import {approved,directory,json,plain,writeNew} from './release.mjs'
+import {claim,livePointer,authorizeNow} from './approval.mjs'
+import {approved,directory,writeNew} from './release.mjs'
 
 import {checkpoint,noteRisk} from './checkpoint.mjs'
 import {checkLease,exclusive,prepareRelease} from './fence.mjs'
@@ -13,8 +13,7 @@ const path=base=>join(directory(base),'acceptance-active.json')
 const sha=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)
 
 export function selected(base){
-  const current=json(plain(path(base)))
-  requireCurrent(base,current)
+  const current=livePointer(directory(base))
   const checked=approved(base,current.label)
   assert.deepEqual(current,checked.pointer,'生效版本与独立记录不一致')
   return checked
@@ -152,11 +151,10 @@ export async function switchRelease(base,nextLabel,expectedPid,host,validate){
     const guard=monitor(base,lease,host)
     hold()
     assert.equal(await host.freeze(lease),lease,'未取得本次维护锁')
-    const release=async(authorize=()=>()=>checkOld())=>{
+    const release=async(authorize=()=>authorizeNow(base,old))=>{
       await prepareRelease(base,lease,host,authorize,guard)
       clear(authorize)
     }
-    const checkOld=()=>authorizeNow(base,old)
     let initial,advance,point
     try{
       initial=await preflight(base,old,next,expectedPid,guard)

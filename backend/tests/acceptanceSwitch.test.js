@@ -359,7 +359,7 @@ function recover(x,fault){
   return decision
 }
 
-for(const fault of ['none','unapproved','unknown','changed','point','drift','pid','receipt','missing','release']){
+for(const fault of ['none','unapproved','unknown','changed','point','drift','pid','receipt','missing','release','pointer']){
   test('ENV-DEP-04 重开后另核服务与写入 '+fault,async t=>{
     const x=scenario(t,{convert:true})
     x.adapter.start=async()=>{throw Error('interrupted')}
@@ -398,7 +398,7 @@ test('ENV-DEP-04 异步准备解冻期间过期仍拒写',async t=>{
   assert(!writable(x.base))
 })
 
-for(const fault of ['none','pending','edits','paused','saved','inflight','connections','receipt','offline','version']){
+for(const fault of ['none','pending','edits','paused','saved','inflight','connections','receipt','offline','version','last-pointer']){
   test('ENV-DEP-04 按需停机与同入口重开 '+fault,async t=>{
     const x=scenario(t)
     const evidence={saved:true,paused:true,edits:0,pending:0,inflight:0,connections:0,origin:'https://127.0.0.1:49164',
@@ -417,12 +417,13 @@ for(const fault of ['none','pending','edits','paused','saved','inflight','connec
     if(fault==='offline')offline.seal='0'.repeat(64)
     if(fault==='receipt')evidence.receipts='0'.repeat(64)
     if(fault==='version')writeFileSync(join(x.base,'acceptance-active.json'),'{}')
+    if(fault==='last-pointer')x.adapter.prepareRelease=async lease=>{writeFileSync(join(x.base,'acceptance-active.json'),'{}');return lease}
     const run=()=>reopen(x.base,lease,x.adapter)
     if(fault==='none')await run()
     else await assert.rejects(run())
     assert.equal(writable(x.base),fault==='none')
     await assert.rejects(run())
-    assert.equal(x.events.filter(e=>e.startsWith('start')).length,['none','receipt'].includes(fault)?1:0)
+    assert.equal(x.events.filter(e=>e.startsWith('start')).length,['none','receipt','last-pointer'].includes(fault)?1:0)
   })
 }
 
@@ -441,3 +442,23 @@ test('ENV-DEP-04 代次缺失不可停机',async t=>{
   await assert.rejects(park(x.base,1,x.adapter))
   assert(!x.events.includes('stop device-a'))
 })
+
+for(const phase of ['convert','switch','restore','park','preflight']){
+  test('ENV-DEP-04 最后一轮核查期间磁盘指针漂移 '+phase,async t=>{
+    const x=scenario(t,{convert:phase==='convert'})
+    const change=()=>writeFileSync(join(x.base,'acceptance-active.json'),'{}')
+    if(phase==='restore')x.adapter.verify=async p=>p.label==='device-a'
+    if(phase==='preflight')x.state.service.pid=2
+    let run=x.run
+    if(phase==='park'){
+      x.adapter.endOfRound=async()=>({saved:true,paused:true,pending:0,inflight:0,edits:0,connections:0,
+        origin:'https://127.0.0.1:49165',receipts:'f'.repeat(64),devices:'1'.repeat(64),history:'2'.repeat(64)})
+      x.adapter.verify=async()=>{change();return true}
+      run=()=>park(x.base,1,x.adapter)
+    }else x.adapter.prepareRelease=async lease=>{change();return lease}
+    await assert.rejects(run())
+    if(phase==='park')assert(!x.events.includes('stop device-a'))
+    assert(!writable(x.base)&&x.locked())
+    assert.deepEqual(JSON.parse(readFileSync(join(x.base,'acceptance-active.json'))),{})
+  })
+}
