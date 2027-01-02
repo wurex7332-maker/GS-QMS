@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto'
 import {get} from 'node:https'
 import {readFileSync,mkdirSync,copyFileSync,cpSync,readdirSync,renameSync,appendFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
+import {reviewer} from '../tests/reviewAuthority.js'
 import {fixture} from './authSession.js'
 import {checkBundle,digestFiles} from '../../tools/acceptance/build.mjs'
 import {digest,inspectRelease,packageRelease,stageRelease,writeNew} from '../../tools/acceptance/release.mjs'
@@ -13,7 +14,7 @@ import {activate} from '../../tools/acceptance/activate.mjs'
 
 const backend=resolve(import.meta.dirname,'..')
 const helpers=['browserAcceptance','browserApproval','browserPasses','browserUi','devices','loginPicker','windowsDevices']
-const old='device-first',next='device-second',third='device-third'
+const old='device-first',next='device-second',retryLabel='device-retry',third='device-third'
 
 // Build two independently installed copies from the CI job's actual compiled
 // service and lock. No repository installation or live runtime is a switch target.
@@ -46,11 +47,21 @@ test('ENV-DEP-02 isolated install, TLS service, restart, verified fallback and r
   const base=join(db.root,'supervisor')
   for(const n of ['approvals','releases'])mkdirSync(join(base,n),{recursive:true})
   const a=prepare(base,old),b=prepare(base,next)
-  const trust=(label,review)=>writeNew(join(base,'approvals',label+'.json'),{
-    database:db.target.name,root:join(base,'releases',label),label,digest:review.digest
-  })
+  const {trust,permit,bind}=reviewer(base,db.target.name,join(db.root,'authority'))
   assert.throws(()=>stageRelease(base,a.source,old))
-  trust(old,a);trust(next,b)
+  const first=trust(old,a),second=trust(next,b)
+  // Give each attempt a distinct signed action, even for the same program.
+  function copy(label){
+    const source=join(base,'build-'+label)
+    cpSync(b.source,source,{recursive:true,errorOnExist:true,force:false})
+    renameSync(join(source,'backend',next),join(source,'backend',label))
+    return {source,pointer:trust(label,inspectRelease(source,label))}
+  }
+  const retryBuild=copy(retryLabel),last=copy(third)
+  permit(first,second)
+  permit(first,retryBuild.pointer)
+  permit(retryBuild.pointer,last.pointer)
+  bind(first)
   const previous=stageRelease(base,a.source,old)
   writeNew(join(base,'acceptance-active.json'),previous)
   let service=null,lease=null,fault='',starts=0
@@ -137,19 +148,20 @@ test('ENV-DEP-02 isolated install, TLS service, restart, verified fallback and r
   renameSync(pg+'-missing',pg)
   await host.start(previous)
   assert(await host.verify(previous,service))
-  const success=await invoke('--switch')
-  assert.equal(success.label,next)
+  await assert.rejects(invoke('--switch'),{code:'EEXIST'})
+  assert.equal(service.label,old)
+  const attempt=mode=>activate({mode,base,label:retryLabel,expected:String(process.pid),git,host,source:retryBuild.source})
+  const staged=await attempt('--stage')
+  const success=await attempt('--switch')
+  assert.equal(success.label,retryLabel)
   assert.equal(lease,null)
   await host.stop(success)
-  await host.start(target)
-  assert(await host.verify(target,service))
+  await host.start(staged)
+  assert(await host.verify(staged,service))
 
   // A separately reviewed deployment of the same build encounters an
   // unexpected committed write before the health check fails.
-  renameSync(join(b.source,'backend',next),join(b.source,'backend',third))
-  const last=inspectRelease(b.source,third)
-  trust(third,last)
-  const retry=mode=>activate({mode,base,label:third,expected:String(process.pid),git,host,source:b.source})
+  const retry=mode=>activate({mode,base,label:third,expected:String(process.pid),git,host,source:last.source})
   await retry('--stage')
   fault='write'
   await assert.rejects(retry('--switch'),/数据风险/)

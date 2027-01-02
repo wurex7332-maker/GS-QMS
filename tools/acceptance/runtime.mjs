@@ -2,6 +2,7 @@
 // account store and the untracked account adapter never enter a candidate.
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
+import {bindAuthority} from './approval.mjs'
 import {selected,compatible,checkLease} from './switch.mjs'
 import {loadRuntime} from './loading.mjs'
 
@@ -28,7 +29,8 @@ export async function modules(base,{control,lease}={}){
 if(import.meta.main){
   try{
     const base=import.meta.dirname
-    const {runtime}=await import('./environment.mjs')
+    const {runtime,acceptanceAuthority}=await import('./environment.mjs')
+    bindAuthority(base,acceptanceAuthority)
     const {windowsDevices,confirmFromConsole}=await modules(base)
     const store=windowsDevices(runtime)
     const action=process.argv[2]

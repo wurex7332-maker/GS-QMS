@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url'
 import {execFileSync} from 'node:child_process'
 import {realpathSync} from 'node:fs'
 import assert from 'node:assert/strict'
+import {bindAuthority} from './approval.mjs'
 import {checksum} from './bundle.mjs'
 import {approved,plain,stageRelease} from './release.mjs'
 import {selected,exclusive,switchRelease} from './switch.mjs'
@@ -51,10 +52,11 @@ async function deploy(){
   assert.equal(git('status','--porcelain','--','backend','frontend','tools/acceptance'),'')
   const source=join(repo,'tmp','accept-'+tag,'installation')
   const label='device-'+tag
+  const env=await import(pathToFileURL(plain(join(base,'environment.mjs'))).href)
+  assert.equal(env.origin,'https://127.0.0.1:49270')
+  bindAuthority(base,env.acceptanceAuthority)
   let host
   if(mode==='--switch'){
-    const env=await import(pathToFileURL(plain(join(base,'environment.mjs'))).href)
-    assert.equal(env.origin,'https://127.0.0.1:49270')
     const state=plain(join(base,'runtime-local/state.dpapi'))
     const pin=checksum(state)
     const current=env.readState()

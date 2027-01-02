@@ -6,6 +6,7 @@ import {join,relative,isAbsolute,sep,dirname} from 'node:path'
 import {readFileSync,writeFileSync,realpathSync,lstatSync,existsSync,mkdirSync,
   readdirSync,copyFileSync,cpSync,renameSync} from 'node:fs'
 import assert from 'node:assert/strict'
+import {releaseApproval} from './approval.mjs'
 import {checkBundle,checksum} from './bundle.mjs'
 
 export const digest=value=>hash('sha256',JSON.stringify(value))
@@ -140,9 +141,7 @@ export function packageRelease(archive,label,{offline=false}={}){
 export function approved(base,label,source){
   labelOf(label)
   const root=join(directory(base),'releases',label)
-  const file=join(directory(join(base,'approvals')),label+'.json')
-  const trust=json(plain(file))
-  assert(trust.root===root&&trust.label===label&&typeof trust.database==='string'&&trust.database.trim(),'未绑定本机目标')
+  const trust=releaseApproval(base,label)
   const actual=inspectRelease(source??root,label)
   assert.equal(actual.digest,trust.digest,'与独立核准摘要不符')
   const {meta,schema}=actual.receipt

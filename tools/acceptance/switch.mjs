@@ -3,6 +3,7 @@ import {join} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 import {randomUUID} from 'node:crypto'
 import {existsSync,renameSync,unlinkSync} from 'node:fs'
+import {claim,requireCurrent} from './approval.mjs'
 import {approved,directory,json,plain,writeNew} from './release.mjs'
 
 const lockPath=base=>join(directory(base),'acceptance-transition.json')
@@ -11,6 +12,7 @@ const sha=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)
 
 export function selected(base){
   const current=json(plain(path(base)))
+  requireCurrent(base,current)
   const checked=approved(base,current.label)
   assert.deepEqual(current,checked.pointer,'生效版本与独立记录不一致')
   return checked
@@ -56,13 +58,13 @@ function instance(pointer,processInfo){
   return processInfo
 }
 
-function replace(base,lease,from,to){
+function replace(base,lease,from,to,advance){
   checkLease(base,lease)
   assert.deepEqual(selected(base).pointer,from)
   assert.deepEqual(approved(base,to.label).pointer,to)
   const tmp=path(base)+'.'+lease
   writeNew(tmp,to)
-  renameSync(tmp,path(base))
+  advance.commit(from,to,()=>renameSync(tmp,path(base)))
   assert.deepEqual(selected(base).pointer,to)
 }
 
@@ -74,7 +76,7 @@ class Unhealthy extends Error{}
 // The host holds a write fence across service restarts. It must independently
 // attest the listener's owner, including the lease that launched it. A null
 // service means verified absence, not an inconclusive health check.
-function monitor(base,lease,host){
+export function monitor(base,lease,host){
   let baseline,uncertain=false
   async function observe(){
     try{
@@ -156,9 +158,10 @@ export async function switchRelease(base,nextLabel,expectedPid,host,validate){
     hold()
     assert.equal(await host.freeze(lease),lease,'未取得本次维护锁')
     const release=async()=>{await host.release(lease);clear()}
-    let initial
+    let initial,advance
     try{
       initial=await preflight(base,old,next,expectedPid,guard)
+      advance=claim(base,'switch',old,next,lease)
     }catch(error){
       await release()
       throw error
@@ -168,18 +171,25 @@ export async function switchRelease(base,nextLabel,expectedPid,host,validate){
     // fence until one of the two complete installations is proven healthy.
     await host.stop(initial.service,lease)
     await guard.stopped()
-    replace(base,lease,old,next)
+    replace(base,lease,old,next,advance)
+    async function launchAuthorized(pointer){
+      advance.check(pointer)
+      const service=await guard.launch(pointer)
+      checkLease(base,lease)
+      advance.check(pointer)
+      return service
+    }
     let actual
     try{
-      actual=await guard.launch(next)
+      actual=await launchAuthorized(next)
     }catch(error){
       await guard.quiesce(next)
       if(!(error instanceof Unhealthy))throw error
       assert.equal(await host.allowRestore(old,initial,lease),true,'未授权恢复旧程序')
       await guard.stopped()
-      replace(base,lease,next,old)
+      replace(base,lease,next,old,advance)
       try{
-        await guard.launch(old)
+        await launchAuthorized(old)
       }catch(recovery){
         await guard.quiesce(old)
         throw new AggregateError([error,recovery],'旧服务未通过复核，保持停写')
