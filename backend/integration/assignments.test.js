@@ -123,7 +123,7 @@ test('AUTH-03 personnel drawer assigns two roles to one account, resolves lost r
   await expect(drawer.locator('.role-preview')).toContainText('角色乙')
   await drawer.getByRole('button',{name:'取消',exact:true}).click()
   await click('继续编辑')
-  await p.route('**/api/v1/auth/assignRolesV4',async route=>{
+  await p.route('**/api/v1/auth/assignRolesV5',async route=>{
     const response=await route.fetch()
     assert.equal(response.status(),200)
     await route.abort('failed')

@@ -243,7 +243,7 @@ function sync(){
     <div class="line"><b>IQC 人工判定</b>
       <ElRadioGroup :model-value="form.decision" @update:model-value="changeDecision" aria-label="IQC 人工判定"><ElRadioButton value="合格">合格</ElRadioButton><ElRadioButton value="不合格">不合格</ElRadioButton></ElRadioGroup>
       <small v-if="!review">仅保存本轮输入，不提交报告</small>
-      <small v-else-if="form.decision==='不合格'">可一并处置或送签，也可稍后处理。</small>
+      <small v-else-if="form.decision==='不合格'">请核对下方处置方式。</small>
       <small v-else-if="form.decision==='合格'">提交后待贴标</small>
     </div>
     <slot name="disposition"/>

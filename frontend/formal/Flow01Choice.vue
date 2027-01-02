@@ -5,8 +5,8 @@ import {options} from '../../backend/src/flow01Contract'
 import {choice,submitLabel} from './flow01Plan'
 
 const props=defineProps({
-  inline:Boolean,allowed:Boolean,locked:Boolean,ready:Boolean,
-  seatIssue:String,engineering:String,qe:String
+  inline:Boolean,allowed:Boolean,locked:Boolean,ready:Boolean,stale:Boolean,
+  hint:String,engineering:String,qe:String
 })
 const plan=defineModel({required:true})
 const emit=defineEmits(['confirm','verify'])
@@ -27,13 +27,15 @@ async function choose(kind){
     <ElRadioButton value="self" :disabled="!allowed">IQC 自主处置</ElRadioButton>
     <ElRadioButton value="request" :disabled="!allowed">提交工程和 QE</ElRadioButton>
    </ElRadioGroup>
-   <small v-if="plan.kind==='later'">保留原检验报告，稍后办理。</small>
+   <small v-if="plan.kind==='later'&&!locked">保留原检验报告，稍后办理。</small>
   </div>
   <div v-else-if="allowed" class="choice-line">
    <ElButton type="primary" :plain="plan.kind!=='self'" :disabled="locked" @click="choose('self')">IQC 自主处置</ElButton>
    <ElButton type="primary" :plain="plan.kind!=='request'" :disabled="locked" @click="choose('request')">提交工程和 QE</ElButton>
   </div>
-  <small v-if="!allowed" role="status">请由有本批检验与处置资格的当前经办人办理。</small>
+  <template v-if="!allowed&&!stale">
+    <small v-if="hint&&!locked" role="status">{{hint}}</small>
+  </template>
   <template v-else-if="plan.kind==='self'">
    <div class="choice-line">
     <b>本次处置</b>
@@ -47,11 +49,13 @@ async function choose(kind){
    </div>
   </template>
   <template v-else-if="plan.kind==='request'">
-   <div class="choice-line">
+   <div v-if="!stale" class="choice-line">
     <b>签署人</b>
     <span v-if="ready">工程 · {{engineering}}　QE · {{qe}}</span>
-    <span v-else role="alert">{{seatIssue||'请核对签署资格。'}}</span>
-    <ElButton v-if="!ready" size="small" :disabled="locked" @click="emit('verify')">重新核对签署人</ElButton>
+    <template v-else-if="!locked">
+      <span role="alert">请核对工程、QE 的预指定人员与有效资格。暂不能送签，仍可自主处置。</span>
+      <ElButton size="small" @click="emit('verify')">重新核对签署人</ElButton>
+    </template>
    </div>
    <div class="choice-line">
     <b>异常原因</b>

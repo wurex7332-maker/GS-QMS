@@ -36,7 +36,7 @@ async function load(){
       map.get(row.personId).push(row.path)
     }
     departments.value=map
-    const result=await props.call('roleOptionsV4')
+    const result=await props.call('roleOptionsV5')
     if(token!==revision)return
     roles.value=result.roles
     ready.value=true
@@ -79,7 +79,7 @@ const unavailable=computed(()=>!props.rows?(props.busy?'正在加载人员':'人
     <ElSelect v-model="role" :disabled="!ready" placeholder="全部角色" clearable style="width:168px"><ElOption v-for="r in roles.map(v=>v.id)" :key="r" :label="roleName(r)" :value="r"/></ElSelect>
     <ElSelect v-model="state" placeholder="全部状态" clearable style="width:134px"><ElOption v-for="s in ['未建号','已启用','已停用']" :key="s" :value="s"/></ElSelect>
     <ElButton @click="term=role=state=dept=''">重置筛选</ElButton>
-    <DirectoryImport :actor="actor" @saved="refresh" @expired="emit('expired')"/>
+    <DirectoryImport :actor="actor" :roster-loading="busy&&!rows" @saved="refresh" @expired="emit('expired')"/>
     <span class="subtle"><ElButton :loading="busy" link @click="refresh">刷新</ElButton></span>
   </div>
   <div class="auth-box split">

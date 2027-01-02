@@ -88,6 +88,7 @@ async function propose(db:Client,actor:Session,cmd:Assignment,extended:number){
   const updates=cmd.changes.map(c=>{
     const prior=roles.find(r=>r.id===c.id)
     if(!prior||prior.version!==c.version)deny(409)
+    if(extended<5&&prior.features.some(f=>f.ops.includes('voidIssue')))deny(409)
     if(extended<4&&prior.features.some(f=>f.ops.some(draftOnly)))deny(409)
     if(extended<3&&hasPaper(prior))deny(409)
     if(!extended&&prior.features.some(f=>f.area==='templates'))deny(409)
@@ -111,6 +112,9 @@ async function propose(db:Client,actor:Session,cmd:Assignment,extended:number){
   return {roles,updates,rows}
 }
 
+function withoutVoid<T extends {features:Role['features']}>(r:T){
+  return {...r,features:r.features.map(f=>({...f,ops:f.ops.filter(o=>o!=='voidIssue')}))}
+}
 function withoutDraft<T extends {features:Role['features']}>(r:T){
   return {...r,features:r.features.map(f=>({...f,ops:f.ops.filter(o=>!draftOnly(o))}))}
 }
@@ -126,6 +130,12 @@ function withoutTemplates<T extends {features:Role['features']}>(r:T){
 async function describe(db:Client,person:string,account:string,roles:Parameters<typeof explain>[1],rows:Parameters<typeof explain>[2],extended:number){
   if(roles.some(g=>g.features.some(f=>f.area==='reports'&&f.ops.includes('view'))))
     rows=rows.concat(await initialPreviewRows(db,person,account,roles))
+  if(roles.some(g=>g.features.some(f=>f.area==='purchase'))){
+    // Report readers also use grants. Load the optional projection after module initialization.
+    const {purchasePreview}=await import('./flow03Read.ts')
+    rows=rows.concat(await purchasePreview(db,person,account,roles))
+  }
+  if(extended<5)roles=roles.map(withoutVoid)
   if(!extended)return explain(person,roles.map(withoutTemplates),rows)
   const codes=roles.some(r=>r.features.some(f=>f.area==='templates'))?
     (await db.query(materialIndex)).rows.map(r=>String(r.code)):[]
@@ -139,7 +149,7 @@ async function describe(db:Client,person:string,account:string,roles:Parameters<
   const names=await qeScopeNames(db)
   const ids=projects.filter(p=>roles.some(g=>policy.issues(g,p,'view'))).map(p=>p.id)
   const counts=new Map<string,number>(ids.length?(await db.query(
-    'select project,count(*)::int n from qe_issue where project=any($1::uuid[]) group by project',[ids]
+    'select project,count(*)::int n from qe_effective_issue where project=any($1::uuid[]) group by project',[ids]
   )).rows.map(r=>[r.project,r.n]):[])
   const checks=await queueCounts(db,projects.filter(p=>roles.some(g=>policy.decision(g,p,'view'))))
   const pe=hasPE?await measureContext(db,{person,account}):null
@@ -173,9 +183,10 @@ async function describe(db:Client,person:string,account:string,roles:Parameters<
       if(!visible.length)return item
       const ops=new Set<Op>(item.ops)
       ops.add('view')
-      for(const op of ['add','edit'] as const)if(visible.some(p=>policy.issues(g,p,op)))ops.add(op)
+      for(const op of ['add','edit','voidIssue'] as const)if(visible.some(p=>policy.issues(g,p,op)))ops.add(op)
       const reasons=item.reasons.filter(s=>!['暂无接入记录','无符合职责与范围的记录'].includes(s)&&
-        !(ops.has('add')&&s==='新增未满足办理条件')&&!(ops.has('edit')&&s==='编辑未满足办理条件'))
+        !(ops.has('add')&&s==='新增未满足办理条件')&&!(ops.has('edit')&&s==='编辑未满足办理条件')&&!(ops.has('voidIssue')&&s==='作废问题未满足办理条件'))
+      if(ops.has('voidIssue'))reasons.push('仅主负责或协助 QE 可整项作废，含已结案问题，保留历史')
       if(visible.some(p=>policy.issues(g,p,'manage')))reasons.push('可在获授权管理的项目维护共享栏位')
       const count=visible.reduce((n,p)=>n+(counts.get(p.id)??0),item.count)
       return {...item,ops:[...ops],count,reasons}
@@ -204,8 +215,8 @@ async function previewChanges(db:Client,actor:Session,cmd:Assignment,extended:nu
 }
 
 export async function access(db:Client,actor:Session,kind:keyof typeof api,input:unknown,requestId:string){
-  const extended=kind.endsWith('V4')?4:kind.endsWith('V3')?3:kind.endsWith('V2')?2:0
-  if(kind==='myAccess'||kind==='myAccessV2'||kind==='myAccessV3'||kind==='myAccessV4'){
+  const extended=kind.endsWith('V5')?5:kind.endsWith('V4')?4:kind.endsWith('V3')?3:kind.endsWith('V2')?2:0
+  if(kind==='myAccess'||kind==='myAccessV2'||kind==='myAccessV3'||kind==='myAccessV4'||kind==='myAccessV5'){
     const rows=await objects(db)
     const items=await describe(db,actor.person,actor.account,await assignments(db,actor),rows,extended)
     const row=(await db.query(`select left(phone,3)||'****'||right(phone,4) as masked,
@@ -215,7 +226,7 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
   }
   if(kind==='workbench'||kind==='workbenchV2'){
     const rows=await objects(db)
-    const active=await grants(db,actor)
+    const active=(await grants(db,actor)).map(withoutVoid)
     return desk(actor.person,active.map(g=>extended&&authority([g]).read?withoutPaper(g):withoutTemplates(g)),rows)
   }
   if(kind==='records'){
@@ -229,17 +240,21 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
     return rows[0]
   }
   if(!actor.duty) deny(403)
-  if(kind==='roleOptions'||kind==='roleOptionsV2'||kind==='roleOptionsV3'||kind==='roleOptionsV4'){
+  if(kind==='roleOptions'||kind==='roleOptionsV2'||kind==='roleOptionsV3'||kind==='roleOptionsV4'||kind==='roleOptionsV5'){
     const {roles,history,people,managers}=await directory(db)
     const paths=(await db.query('select person_id,array_agg(path order by path) as paths from directory_membership group by person_id')).rows
     const departments=new Map(paths.map(row=>[row.person_id,row.paths]))
     const names=Array.from(await allNames(db,await objects(db)),([key,label])=>({key,label}))
-    const projectRole=(role:ConfiguredRole)=>extended===4?role:extended===3?withoutDraft(role):extended?withoutPaper(role):withoutTemplates(role)
+    const projectRole=(r:ConfiguredRole)=>{
+      if(extended===5)return r
+      const role=withoutVoid(r)
+      return extended===4?role:extended===3?withoutDraft(role):extended?withoutPaper(role):withoutTemplates(role)
+    }
     return {names,roles:roles.map(projectRole),
       history:history.map(h=>({...h,before:h.before?projectRole(h.before):null,after:projectRole(h.after)})),
       managers,people:people.map(p=>({...p,paths:departments.get(p.person)??[]}))}
   }
-  if(kind==='previewAccess'||kind==='previewAccessV2'||kind==='previewAccessV3'||kind==='previewAccessV4'){
+  if(kind==='previewAccess'||kind==='previewAccessV2'||kind==='previewAccessV3'||kind==='previewAccessV4'||kind==='previewAccessV5'){
     const {account,person,role}=api[kind].input.parse(input)
     const target=(await eligible(db)).find(p=>p.account===account&&p.person===person)
     if(!target)return {items:[],reasons:['账号未启用或绑定失效']}
@@ -252,12 +267,12 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
   }
   if(kind==='roles'){
     const d=await directory(db)
-    const legacy=({defaults:_,...r}:ConfiguredRole)=>withoutTemplates(r)
+    const legacy=({defaults:_,...r}:ConfiguredRole)=>withoutTemplates(withoutVoid(r))
     return {...d,roles:d.roles.map(legacy),history:d.history.map(h=>({...h,before:h.before?legacy(h.before):null,after:legacy(h.after)}))}
   }
-  if(kind==='previewAssignments'||kind==='previewAssignmentsV2'||kind==='previewAssignmentsV3'||kind==='previewAssignmentsV4')return previewChanges(db,actor,api[kind].input.parse(input),extended)
-  const batch=kind==='assignRoles'||kind==='assignRolesV2'||kind==='assignRolesV3'||kind==='assignRolesV4'?api[kind].input.parse(input):null
-  const scoped=kind==='configureRole'||kind==='configureRoleV2'||kind==='configureRoleV3'||kind==='configureRoleV4'?api[kind].input.parse(input):null
+  if(kind==='previewAssignments'||kind==='previewAssignmentsV2'||kind==='previewAssignmentsV3'||kind==='previewAssignmentsV4'||kind==='previewAssignmentsV5')return previewChanges(db,actor,api[kind].input.parse(input),extended)
+  const batch=kind==='assignRoles'||kind==='assignRolesV2'||kind==='assignRolesV3'||kind==='assignRolesV4'||kind==='assignRolesV5'?api[kind].input.parse(input):null
+  const scoped=kind==='configureRole'||kind==='configureRoleV2'||kind==='configureRoleV3'||kind==='configureRoleV4'||kind==='configureRoleV5'?api[kind].input.parse(input):null
   const cmd=batch??scoped??(kind==='saveRole'?api.saveRole.input.parse(input):null)
   const ref=cmd??api.roleReceipt.input.parse(input)
   if(ref.key.split('.')[0]!==actor.epoch) deny(409)
@@ -303,6 +318,7 @@ export async function access(db:Client,actor:Session,kind:keyof typeof api,input
   if((prior?.version??0)!==next.version) deny(409)
   const users=await eligible(db)
   // An older form cannot round-trip the independent template grant.
+  if(extended<5&&prior?.features.some(f=>f.ops.includes('voidIssue')))deny(409)
   if(extended<4&&prior?.features.some(f=>f.ops.some(draftOnly)))deny(409)
   if(extended<3&&prior&&hasPaper(prior))deny(409)
   if(!extended&&prior?.features.some(f=>f.area==='templates'))deny(409)

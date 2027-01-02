@@ -14,13 +14,14 @@ async function verify(){
     for(const {request,source} of measureReferences(props.actor)){
       const {role,...ref}=source,decision=role==='decision'
       try{
-        const lookup=cancel=>request.lookup(({key})=>props.call(decision?'verifyReceipt':'measureReceipt',
-          {...(decision?ref:source),key,cancel}))
+        const voiding=role==='voidIssue'
+        const lookup=cancel=>request.lookup(({key})=>props.call(voiding?'issueVoidReceipt':decision?'verifyReceipt':'measureReceipt',
+          {...(voiding||decision?ref:source),key,cancel}))
         let result=await lookup(false)
         if(result.state==='unknown')result=await lookup(true)
         ElMessage.info(result.state==='done'?'原操作已保存，请刷新核对。':'原请求已失效，无需重复确认。')
       }catch(e){
-        if(e.status!==403||!await settleOwn(request,props.call,decision))throw e
+        if(e.status!==403||!await settleOwn(request,props.call,role==='voidIssue'?role:decision))throw e
         ElMessage.info('本人原请求已结束。当前权限不能查看业务回执。')
       }
     }
@@ -30,7 +31,7 @@ async function verify(){
 </script>
 <template>
   <div v-if="items.length&&!editing" class="measure-receipts">
-    本账号有 {{items.length}} 条措施或验证操作待核对，请勿重复提交。
+    本账号有 {{items.length}} 条台账操作待核对，请勿重复提交。
     <ElButton type="warning" plain size="small" :loading="busy" @click="verify">核对本人措施请求</ElButton>
   </div>
 </template>

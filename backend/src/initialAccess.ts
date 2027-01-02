@@ -24,7 +24,7 @@ export const selectReport=`select a.facts as access,
 export const genericRecords=`access_object a where not exists (
   select 1 from iqc_initial_report r where r.id=a.id and a.facts->>'area'='reports')`
 
-function reportFacts({person,account}:Reader,r:RecordRow,role:Grant & {id?:string}):Facts{
+export function reportFacts({person,account}:Reader,r:RecordRow,role:Grant & {id?:string}):Facts{
   const p=r.paper
   const doc='document:'+r.id
   const external=facts.safeParse(r.access)

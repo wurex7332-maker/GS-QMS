@@ -42,7 +42,7 @@ function accessFor(c:Command){
   return op.action==='save'&&op.target?'edit':'add'
 }
 async function frame(db:Client,actor:Session,p:Project,issue:string,ordinal:number,channel:'qe'|'pe'){
-  const head=(await db.query('select version,occurrence,closed_at from qe_issue where project=$1 and id=$2 for update',[p.id,issue])).rows[0]
+  const head=(await db.query('select version,occurrence,closed_at,exists(select from qe_issue_void where issue=$2) as voided from qe_issue where project=$1 and id=$2 for update',[p.id,issue])).rows[0]
   if(!head||ordinal>head.occurrence)deny(403)
   const {rows}=await db.query(`select body from qe_measure_event where issue=$1 and ordinal=$2 and version is not null
     order by version desc limit 1`,[issue,ordinal])
@@ -58,7 +58,7 @@ async function frame(db:Client,actor:Session,p:Project,issue:string,ordinal:numb
   const policy=await projectPolicy(db,actor.person,actor.account)
   async function authorized(op:Permission,target?:string|null,role?:string){
     const source=(await grants(db,actor)).find(g=>(!role||g.id===role)&&(pe?
-      !head.closed_at&&binding&&ordinal===head.occurrence&&peScope(g,keys,op)&&owns(state,binding.ref,target):
+      !head.voided&&!head.closed_at&&binding&&ordinal===head.occurrence&&peScope(g,keys,op)&&owns(state,binding.ref,target):
       policy.issues(g,p,op)))
     if(!source)deny(403)
     return source
@@ -105,7 +105,7 @@ async function record(db:Client,p:Project,actor:Session,cmd:Command,f:Frame,requ
   if('cancel' in cmd&&!cmd.cancel)return {state:'unknown'}
   let version:number|null=null,update
   if('change' in cmd){
-    if(f.head.closed_at||ordinal!==f.head.occurrence||cmd.expected!==f.head.version||cmd.projectVersion!==p.version)deny(409)
+    if(f.head.voided||f.head.closed_at||ordinal!==f.head.occurrence||cmd.expected!==f.head.version||cmd.projectVersion!==p.version)deny(409)
     update=await prepare(db,root,paths,request,cmd,f,actor)
     version=cmd.expected+1
     if(!(await db.query('update qe_issue set version=$2 where id=$1 and version=$3',[issue,version,cmd.expected])).rowCount)deny(409)

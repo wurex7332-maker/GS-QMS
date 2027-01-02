@@ -1,3 +1,5 @@
+import {handleVoid,voidInfoFor} from './qeVoidService.ts'
+import {voidApi,type VoidKind} from './qeVoidContract.ts'
 import {handleMeasure,historyOf} from './qeMeasureService.ts'
 import {hash,randomUUID} from 'node:crypto'
 import type {Client} from 'pg'
@@ -25,7 +27,7 @@ function required(c:IssueChange):Right{
 // Use the original occurrence stage, even after a later edit. Only the
 // latest entry of each occurrence participates in similarity searches.
 const latest=`select distinct on(i.id,o.ordinal) i.project,i.id as issue,i.number,i.version,i.closed_at,e.snapshot,
-  o.phase,o.ordinal from qe_issue i join qe_occurrence o on o.issue=i.id
+  o.phase,o.ordinal from qe_effective_issue i join qe_occurrence o on o.issue=i.id
   join qe_issue_event e on e.issue=i.id and e.ordinal=o.ordinal
   where i.project=any($1::uuid[]) and ($2::boolean or o.ordinal=i.occurrence)
     and e.action in ('create','repeat','edit')
@@ -54,10 +56,11 @@ async function readLedger(db:Client,actor:Session,p:Project,fields:Field[],field
 
 export async function handleIssue(db:Client,actor:Session,kind:IssueAction,input:unknown,
   requestId:string,root:string,paths:string[]){
+  if(Object.hasOwn(voidApi,kind))return handleVoid(db,actor,kind as VoidKind,input,requestId)
   if(Object.hasOwn(decisionApi,kind))return handleDecision(db,actor,kind as DecisionAction,input,requestId,root,paths)
   if(Object.hasOwn(measureApi,kind))return handleMeasure(db,actor,kind as MeasureAction,input,requestId,root,paths)
   const {person,account}=actor
-  const cmd=issueApi[kind as Exclude<IssueAction,MeasureAction|DecisionAction>].input.parse(input)
+  const cmd=issueApi[kind as Exclude<IssueAction,MeasureAction|DecisionAction|VoidKind>].input.parse(input)
   const policy=await projectPolicy(db,person,account)
   const roles=await grants(db,actor)
   const allowed=(p:Project,op:Right)=>roles.some(g=>policy.issues(g,p,op))
@@ -103,10 +106,14 @@ export async function handleIssue(db:Client,actor:Session,kind:IssueAction,input
     const add=allowed(p,'add')
     const result=await readLedger(db,actor,p,fields,fieldsVersion,add)
     const measures=kind==='issueRead'?[]:await historyOf(db,p)
-    const now=p.phases[p.current],v4=kind==='issueReadV4'
-    const response=v4||kind==='issueReadV3'?{...result,measures,...v4?{current:{id:now.id,name:now.name}}:{},
-      ...await projectDecisions(db,actor,p,measures,result.events,v4)}:
-      kind==='issueReadV2'?{...result,measures}:result
+    const now=p.phases[p.current],v5=kind==='issueReadV5',v4=kind==='issueReadV4'||v5
+    const info=await voidInfoFor(db,actor,p)
+    const inactive=new Set(info.voids.map(v=>v.issue))
+    if(!v5)result.events=result.events.filter(e=>!inactive.has(e.issue))
+    const visible=v5?measures:measures.filter(e=>!inactive.has(e.issue))
+    const response=v4||kind==='issueReadV3'?{...result,measures:visible,...v5?info:{},...v4?{current:{id:now.id,name:now.name}}:{},
+      ...await projectDecisions(db,actor,p,visible,result.events,v4,inactive as Set<string>)}:
+      kind==='issueReadV2'?{...result,measures:visible}:result
     if(!allowed(p,'view')||add&&!allowed(p,'add'))deny(403)
     return response
   }
@@ -166,7 +173,7 @@ export async function handleIssue(db:Client,actor:Session,kind:IssueAction,input
     }else{
       if('issue' in change){
         const prior=(await db.query('select * from qe_issue where project=$1 and id=$2 for update',[p.id,change.issue])).rows[0]
-        if(!prior||prior.closed_at||prior.version!==change.expected)deny(409)
+        if(!prior||prior.closed_at||prior.version!==change.expected||!(await db.query("select 1 from qe_effective_issue where id=$1",[prior.id])).rowCount)deny(409)
         target=issue=change.issue
         number=prior.number
         if(action==='repeat')await db.query('delete from qe_decision_reservation where issue=$1',[issue])

@@ -62,7 +62,7 @@ export async function projectPolicy(db:Client,person:string,account:string){
   const names=(ids:string[])=>ids.flatMap(id=>directory.get(id)??[])
   // A project relationship, issue operation and visible fields must all come
   // from this one effective grant. Other departments have no QE-02 duty edge.
-  function issues(g:Source,p:Subject,action:'view'|'add'|'edit'|'manage'){
+  function issues(g:Source,p:Subject,action:'view'|'add'|'edit'|'manage'|'voidIssue'){
     if(!allows(g,p,'view'))return false
     const ops=g.features.find(f=>f.area==='issues')?.ops
     if(!ops?.includes('view'))return false
