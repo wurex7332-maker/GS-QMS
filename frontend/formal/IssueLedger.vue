@@ -164,11 +164,16 @@ const categories=computed(()=>[...new Set([...book.value.categories,...rows.valu
 const distinct=k=>[...new Set(rows.value.flatMap(linesOf).map(r=>display(r,k)))]
 const structuredClonePlain=v=>JSON.parse(JSON.stringify(v))
 const choice=ref({search:'',values:[]}),popup=ref('')
+const filterPopovers=new Map()
+function bindFilter(key,instance){
+  if(instance)filterPopovers.set(key,instance)
+  else filterPopovers.delete(key)
+}
 function applyFilter(k,clear=false){
   if(clear||!choice.value.search&&!choice.value.values.length)delete filters.value[k]
-  else filters.value[k]=choice.value
-  popup.value=''
-  document.body.click()
+  else filters.value[k]=structuredClonePlain(choice.value)
+  // Close this column's popover directly, including when Enter applies the filter.
+  filterPopovers.get(k)?.hide()
 }
 function reset(){Object.assign(snapshot.value,criteria())}
 function summary(mode){
@@ -810,7 +815,9 @@ onUnmounted(()=>{
         <ElTableColumn v-for="(c,ci) in shown" :key="c.name"
           :column-key="c.name" :fixed="ci===0&&c.name==='description'&&c.width<=310" :width="c.width" :resizable="!editing">
           <template #header>
-            <ElPopover width="260" trigger="click" :disabled="editing" @before-enter="popup=c.name;choice=structuredClonePlain(filters[c.name]||{search:'',values:[]})">
+            <ElPopover :ref="el=>bindFilter(c.name,el)" width="260" trigger="click" :hide-after="0" :disabled="editing"
+              @before-enter="popup=c.name;choice=structuredClonePlain(filters[c.name]||{search:'',values:[]})"
+              @after-leave="popup===c.name&&(popup='')">
               <template #reference><ElButton link size="small" class="filter-label" :type="filters[c.name]?'primary':'default'">{{c.label}}<ElIcon><ArrowDown/></ElIcon></ElButton></template>
               <div v-if="popup===c.name" class="qi-filter">
                 <ElInput v-model="choice.search" placeholder="输入关键词" clearable @keyup.enter="applyFilter(c.name)"/>
