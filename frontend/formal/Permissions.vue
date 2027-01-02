@@ -18,7 +18,7 @@ const search=ref(''),candidate=ref(''),adding=ref(false),tab=ref('features'),col
 const groups=[
  ['QE 项目问题',FolderOpened,[
   ['我的项目','projects',['view']],
-  ['问题台账','issues',['view','add','edit','export','print']],
+  ['问题台账','issues',['view','add','edit','voidIssue','export','print']],
   ['验证清单','verify',['view','close']],
   ['项目管理','projects',['add','edit']]]],
  ['项目工程 · PE',Tools,[
@@ -172,6 +172,8 @@ function toggle(area,op,checked){
     ElMessageBox.alert('请先在同一角色勾选「检验模板 · 查看」和「来料台账 · 检验与处置」或组长的「本人起检」。','核对交接资格')
     return
   }
+  if(checked&&area==='issues'&&op==='voidIssue'&&!ops('projects').includes('view'))toggle('projects','view',true)
+  if(!checked&&area==='projects'&&op==='view'&&ops('issues').includes('voidIssue'))toggle('issues','voidIssue',false)
   if(checked&&area==='projects'&&op==='edit'&&!ops('issues').includes('view'))toggle('issues','view',true)
   if(!checked&&area==='issues'&&op==='view'&&ops('projects').includes('edit'))toggle('projects','edit',false)
   const values=new Set(ops(area))
@@ -191,7 +193,7 @@ async function run(fn){
   try{await fn()}catch(e){message.value=e.status||/[一-龥]/.test(e.message)?e.message:'连接失败，请核对请求结果'}finally{busy.value=false}
 }
 async function refresh(id){
-  const options=await props.call('roleOptionsV4')
+  const options=await props.call('roleOptionsV5')
   const order=Object.keys(profiles)
   options.roles.sort((a,b)=>order.indexOf(a.profile)-order.indexOf(b.profile)||a.name.localeCompare(b.name,'zh'))
   failed.value=false
@@ -217,11 +219,11 @@ async function complete(id,notice){
 }
 function save(){return run(async()=>{
   if(invalid.value||owns.value||legacy.value&&!removal.value&&!reviewed.value)throw Error(invalid.value||'请先核对授权资格及范围')
-  const parsed=permissionApi.configureRoleV4.input.safeParse({role:proposal.value,confirmedBy:confirmedBy.value,reviewed:reviewed.value,
+  const parsed=permissionApi.configureRoleV5.input.safeParse({role:proposal.value,confirmedBy:confirmedBy.value,reviewed:reviewed.value,
     cover:cover.value,key:props.actor.epoch+'.'+crypto.randomUUID()})
   if(!parsed.success)throw Error('请核对角色名称、确认人、范围和有效期')
   pending(parsed.data.key)
-  try{await props.call('configureRoleV4',parsed.data)}
+  try{await props.call('configureRoleV5',parsed.data)}
   catch(e){
     if([400,401,403,409].includes(e.status))pending(null)
     else approval.value=false

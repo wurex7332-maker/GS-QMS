@@ -1,4 +1,8 @@
 import {draftApi,type DraftAction} from './draftContract.ts'
+import {labelApi,type LabelAction} from './flow04Contract.ts'
+import {handleLabels} from './flow04Service.ts'
+import {purchaseApi,type PurchaseAction} from './flow03Contract.ts'
+import {handlePurchase} from './flow03Service.ts'
 import {flow02Api,type Flow02Action} from './flow02Contract.ts'
 import {handleFlow02} from './flow02Service.ts'
 import {flowApi,type FlowAction} from './flow01Contract.ts'
@@ -8,6 +12,11 @@ import {handleInitial,recoverInitialFiles} from './initialService.ts'
 import {recoverDraftFiles} from './draftService.ts'
 import {qeApi,type QeAction} from './qeContract.ts'
 import {issueApi,type IssueAction} from './qeIssueContract.ts'
+import {outputApi,type OutputAction} from './qeOutputContract.ts'
+import {handleOutput,renderExcel,restoreOutput} from './qeOutputService.ts'
+import {importApi,type ImportAction} from './qeImportContract.ts'
+import {parseSheet} from './qeImportParser.ts'
+import {preflight,handleImport} from './qeImportService.ts'
 import {handleIssue} from './qeIssueService.ts'
 import {recoverIssueFiles,collectDraftImages} from './qeIssueImages.ts'
 import {handleQe} from './qeService.ts'
@@ -71,8 +80,8 @@ function assignmentAttempt(input:unknown):Attempt{
   const data=input as {person?:unknown,account?:unknown}|null
   return {...roleAttempt(input),person:uuid(data?.person),account:uuid(data?.account)}
 }
-const assignmentActions=new Set<Kind>(['assignRoles','assignRolesV2','assignRolesV3','assignRolesV4'])
-const roleActions=new Set<Kind>(['saveRole','configureRole','configureRoleV2','configureRoleV3','configureRoleV4'])
+const assignmentActions=new Set<Kind>(['assignRoles','assignRolesV2','assignRolesV3','assignRolesV4','assignRolesV5'])
+const roleActions=new Set<Kind>(['saveRole','configureRole','configureRoleV2','configureRoleV3','configureRoleV4','configureRoleV5'])
 function roleAttempt(input:unknown):Attempt{
   const value=input as {role?:{id?:unknown},confirmedBy?:unknown,cover?:unknown}|null
   const reason=z.enum(['absent','unreachable','peer']).safeParse(value?.cover).data
@@ -180,13 +189,34 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
     const issued=cmd && (cmd.action==='create'||cmd.action==='reset')?await issue():undefined
     const password=kind==='password'?authApi.password.input.parse(input).password:undefined
     const secret=password?await protect(password):undefined
+    let rendered:Awaited<ReturnType<typeof renderExcel>>|undefined
+    if(kind==='issueOutputRead'&&outputApi.issueOutputRead.input.parse(input).operation==='export'){
+      const client=await pool.connect()
+      let frozen
+      try{
+        frozen=await transaction(client,async()=>{
+          await lockRequest(client,['auth','administration'])
+          return restoreOutput(client,await current(client,ctx,epoch,kind),input)
+        })
+      }finally{client.release()}
+      rendered=await renderExcel(frozen)
+    }
+    let sheet:Awaited<ReturnType<typeof parseSheet>>|undefined
+    if(kind==='issueImport'||kind==='issueImportPreview'){
+      const source=importApi[kind].input.parse(input)
+      const client=await pool.connect()
+      try{
+        await transaction(client,async()=>preflight(client,await current(client,ctx,epoch,kind),source))
+      }finally{client.release()}
+      sheet=await parseSheet(source)
+    }
     const db=await pool.connect()
     let created:string|undefined
     const draftFiles:string[]=[],issueFiles:string[]=[]
     async function apply(){
       if(key && info.actor) await lockRequest(db,[info.actor,'account',key])
       // Serialize short administrative changes to avoid opposite-order peer locks.
-      if(cmd || kind in flow02Api || kind in flowApi || kind in initialApi || kind in issueApi || kind in draftApi || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
+      if(cmd || kind in labelApi || kind in purchaseApi || kind in flow02Api || kind in flowApi || kind in initialApi || kind in issueApi || kind in draftApi || kind in qeApi || kind in paperApi || kind in permissionApi || kind in fileApi || kind in snapshotApi || kind in inspectionApi) await lockRequest(db,['auth','administration'])
       // Login replaces the cookie's previous session. Wait for that session's
       // admitted work; queued requests must read it again after this lock.
       if(ctx.cookie) await lockRequest(db,['auth_session',digest(ctx.cookie)])
@@ -198,6 +228,16 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return result
       }
       const actor=await current(db,ctx,epoch,kind)
+      if(kind in labelApi){
+        const data=await handleLabels(db,actor,kind as LabelAction,input,ctx.id,root)
+        await current(db,ctx,epoch,kind)
+        return {data}
+      }
+      if(kind in purchaseApi){
+        const data=await handlePurchase(db,actor,kind as PurchaseAction,input,ctx.id,root)
+        await current(db,ctx,epoch,kind)
+        return {data}
+      }
       if(kind in flow02Api){
         const data=await handleFlow02(db,actor,kind as Flow02Action,input,ctx.id,root)
         await current(db,ctx,epoch,kind)
@@ -214,7 +254,10 @@ export function authService(pool:Pool,audit:Pool,epoch:string,root:string):AuthP
         return {data}
       }
       if(kind in issueApi){
-        const data=await handleIssue(db,actor,kind as IssueAction,input,ctx.id,root,issueFiles)
+        const data=Object.hasOwn(outputApi,kind)?await handleOutput(db,actor,kind as OutputAction,input,ctx.id,rendered):
+          Object.hasOwn(importApi,kind)?
+          await handleImport(db,actor,kind as ImportAction,input,ctx.id,root,issueFiles,sheet):
+          await handleIssue(db,actor,kind as Exclude<IssueAction,ImportAction|OutputAction>,input,ctx.id,root,issueFiles)
         await current(db,ctx,epoch,kind)
         return {data}
       }
