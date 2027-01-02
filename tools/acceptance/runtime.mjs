@@ -1,26 +1,30 @@
 // Local supervisor library. Install beside environment.mjs. The Windows
 // account store and the untracked account adapter never enter a candidate.
 import {join} from 'node:path'
-import {readFileSync as read} from 'node:fs'
-import {pathToFileURL} from 'node:url'
 import assert from 'node:assert/strict'
-import {checkBundle} from './build.mjs'
+import {selected,compatible,checkLease} from './switch.mjs'
+import {loadRuntime} from './loading.mjs'
 
-export function active(base){
-  const {label,meta}=JSON.parse(read(join(base,'acceptance-active.json')))
-  assert.match(label,/^device-[a-z0-9-]+$/)
-  const root=join(base,'backend',label)
-  assert.deepEqual(checkBundle(root),meta)
-  return root
+export const active=base=>selected(base).pkg
+
+export async function modules(base,{control,lease}={}){
+  assert.notEqual(process.env.NODE_ENV,'production')
+  checkLease(base,lease)
+  const checked=selected(base)
+  const loaded=await loadRuntime(checked)
+  const startBrowserAcceptance=async(env,options)=>{
+    const adapter=control??(await import('./environment.mjs')).acceptanceControl
+    assert(adapter?.identify,'缺少数据库兼容性核验')
+    checkLease(base,lease)
+    const config={...env}
+    compatible(checked.pointer,await adapter.identify({...config},lease))
+    assert.deepEqual(selected(base).pointer,checked.pointer)
+    checkLease(base,lease)
+    return loaded.startBrowserAcceptance(config,options)
+  }
+  return {...loaded,startBrowserAcceptance}
 }
-export async function modules(base){
-  const root=active(base)
-  const get=name=>import(pathToFileURL(join(root,'backend/integration',name+'.js')).href)
-  const {windowsDevices}=await get('windowsDevices')
-  const {startBrowserAcceptance}=await get('browserAcceptance')
-  const {localApproval,confirmFromConsole}=await get('browserApproval')
-  return {windowsDevices,startBrowserAcceptance,localApproval,confirmFromConsole}
-}
+
 if(import.meta.main){
   try{
     const base=import.meta.dirname
