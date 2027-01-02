@@ -5,6 +5,38 @@ import {chromium,expect} from '../../frontend/node_modules/playwright/test.mjs'
 import {emptyDraft} from '../dist/draftContract.js'
 import {initialSetup} from './initialSetup.js'
 
+async function checkLookupFailure(page,open){
+  const path='**/auth/flowOptions'
+  const hold=Promise.withResolvers()
+  let intercepted=false
+  const unavailable=page.getByText(/没有本批检验与处置资格|请由有本批检验与处置资格/)
+  const pending=page.getByText('正在核对本批处置资格…',{exact:true})
+  const interrupt=async route=>{
+    intercepted=true
+    await hold.promise
+    await route.abort()
+  }
+  await page.route(path,interrupt)
+  try{
+    await open()
+    await expect.poll(()=>intercepted).toBe(true)
+    await expect(pending).toBeVisible()
+    await expect(unavailable).toHaveCount(0)
+    await page.getByRole('button',{name:'提交检验并送签',exact:true}).click()
+    hold.resolve()
+    await expect(page.getByRole('alert').filter({hasText:'处置资格读取失败'})).toBeVisible()
+  }finally{
+    hold.resolve()
+    await page.unroute(path,interrupt)
+  }
+  await expect(pending).toHaveCount(0)
+  await expect(unavailable).toHaveCount(0)
+  await Promise.all([page.waitForResponse(r=>r.url().endsWith('/auth/flowOptions')&&r.ok()),
+    page.getByRole('button',{name:'重新核对',exact:true}).click()])
+  await expect(page.getByRole('radio',{name:'提交工程和 QE',exact:true})).toBeEnabled()
+  await expect(page.getByText(/处置资格读取失败/)).toHaveCount(0)
+}
+
 test('FLOW-01 real login: deferred takeover, direct disposition, lost send reply and two personal tasks',async t=>{
   const x=await initialSetup(t)
   const {a,b,c,d,post,call,query,key}=x
@@ -55,8 +87,12 @@ test('FLOW-01 real login: deferred takeover, direct disposition, lost send reply
   const text=(p,value)=>p.getByText(value,{exact:true})
   await click(p,'来料检验台账')
   await click(byPaper(p,'FLOW-WAIT'),'继续检验')
+  await expect(p.getByRole('radio',{name:'提交工程和 QE',exact:true})).toBeEnabled()
   await text(p,'提交工程和 QE').click()
   await expect(p.getByRole('alert')).toContainText('预指定')
+  await expect(p.getByRole('alert')).toContainText('仍可自主处置')
+  await expect(p.getByText(/可一并处置或送签/)).toHaveCount(0)
+  await expect(p.getByRole('radio',{name:'IQC 自主处置',exact:true})).toBeEnabled()
   const reason=p.getByPlaceholder('选填，补充工程和 QE 需要关注的情况')
   await reason.fill('暂存原文 0.0100')
   const passed=p.locator('.decision').getByText('合格',{exact:true})
@@ -68,7 +104,7 @@ test('FLOW-01 real login: deferred takeover, direct disposition, lost send reply
   await expect(p.getByText(/草稿保存于/)).toBeVisible()
   await expect(reason).toHaveValue('暂存原文 0.0100')
   await click(p,'返回来料台账')
-  await click(byPaper(p,'FLOW-WAIT'),'继续检验')
+  await checkLookupFailure(p,()=>click(byPaper(p,'FLOW-WAIT'),'继续检验'))
   await expect(reason).toHaveValue('暂存原文 0.0100')
   await text(p,'稍后处置').click()
   await click(p,'放弃修改')
@@ -81,12 +117,22 @@ test('FLOW-01 real login: deferred takeover, direct disposition, lost send reply
   await duty('take',b,waitingId)
   await duty('engineering',d)
   await duty('qe',c)
+  await click(waiting,'办理处置')
+  await click(p,'IQC 自主处置')
+  const originalNote=p.getByPlaceholder('选填，补充本次处置说明')
+  await originalNote.fill('交接前尚未提交')
   const receiver=await login(b)
   await click(receiver,'来料检验台账')
   await click(byPaper(receiver,'FLOW-WAIT'),'接手处置')
   await click(receiver,'接手处置')
   await click(receiver,'确认接手处置')
   await click(receiver,'IQC 自主处置')
+  await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await expect(p.getByRole('region',{name:'初检信息'}).getByRole('alert')).toContainText('本批已由他人接手')
+  await expect(p.getByText(/交接前尚未提交/)).toBeVisible()
+  await expect(btn(p,'确认自主处置')).toHaveCount(0)
+  await click(p,'返回来料台账')
+  await click(p,'放弃修改')
   await text(receiver,'挑选').click()
   const note=receiver.getByPlaceholder('选填，补充本次处置说明')
   await note.fill('按本批原图复核')
@@ -146,6 +192,8 @@ test('FLOW-01 real login: deferred takeover, direct disposition, lost send reply
   await click(p,'正式提交初检')
   await expect(p.getByLabel('初检正式报告')).toContainText('待贴标')
   assert.equal((await query('select count(*)::int n from iqc_flow_task')).rows[0].n,2)
+  const leadStart=await x.start(c,'FLOW-LEAD','虚构乙','IN-100')
+  await call(c,'draftSave',{key:key(),startId:leadStart,expected:0,body})
   for(const u of [c,d]){
     const page=await login(u)
     const task=byPaper(page,'FLOW-SEND').filter({hasText:'待本人签署'})
@@ -155,6 +203,16 @@ test('FLOW-01 real login: deferred takeover, direct disposition, lost send reply
     await expect(page.getByRole('dialog')).toContainText('待签核')
     await expect(page.getByRole('dialog')).toContainText('0.0300')
     await expect(btn(page,'确认送签')).toHaveCount(0)
+    if(u===c){
+      await click(page,'返回待办')
+      await click(page,'来料检验台账')
+      await click(byPaper(page,'FLOW-LEAD'),'继续检验')
+      await expect(text(page,'当前账号没有本批检验与处置资格。')).toBeVisible()
+      await expect(page.getByText(/可一并处置或送签/)).toHaveCount(0)
+      for(const name of ['IQC 自主处置','提交工程和 QE'])
+        await expect(page.getByRole('radio',{name,exact:true})).toBeDisabled()
+      await expect(btn(page,'正式提交初检')).toBeEnabled()
+    }
   }
   await p.unroute('**/auth/flowApply')
   await click(p,'返回来料台账')

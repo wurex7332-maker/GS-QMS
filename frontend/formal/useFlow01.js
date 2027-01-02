@@ -1,5 +1,5 @@
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
-import {choice,prepare,submitLabel} from './flow01Plan'
+import {choice,prepare,submitLabel,eligibilityHint} from './flow01Plan'
 
 export function useFlow01(call,form,current,receipt){
   const plan=ref(choice('later')),rights=ref(),loading=ref(false),error=ref('')
@@ -38,15 +38,17 @@ export function useFlow01(call,form,current,receipt){
     const fresh=await refresh()
     return !!fresh?.allowed&&action.value?.report===before.report
   }
+  const hint=computed(()=>eligibilityHint(rights.value,loading.value,error.value))
   function intent(){
-    const value=prepare(plan.value,{inline:inline.value,allowed:rights.value?.allowed,ready:rights.value?.ready,explanation:form.value?.note})
+    const value=prepare(plan.value,{inline:inline.value,allowed:rights.value?.allowed,ready:rights.value?.ready,
+      explanation:form.value?.note,hint:error.value||hint.value})
     return value?.kind==='request'?{...value,roster:rights.value.roster}:value
   }
   const title=computed(()=>submitLabel(plan.value,true))
   const userInput=computed(()=>['self','request'].includes(plan.value.kind)?plan.value:null)
   const fields=computed(()=>({
     allowed:!!rights.value?.allowed,ready:!!rights.value?.ready,engineering:rights.value?.engineering,
-    qe:rights.value?.qe,seatIssue:loading.value?'正在核对签署人…':'请核对工程、QE 的预指定人员与有效资格。'
+    qe:rights.value?.qe,hint:hint.value
   }))
   return {plan,title,userInput,inline,queued,fields,loading,error,reset,refresh,recoverRequest,intent}
 }

@@ -12,6 +12,7 @@ import {initialReview} from '../../backend/src/initialReview'
 import {flowApi} from '../../backend/src/flow01Contract'
 import {readQueue,readWithFlow} from './flow01Client'
 import {useFlow01} from './useFlow01'
+import {otherHandlerHint} from './flow01Plan'
 import Flow01Choice from './Flow01Choice.vue'
 import {initialApi} from '../../backend/src/initialContract'
 import PartLookup from './PartLookup.vue'
@@ -34,6 +35,7 @@ const busy=ref(false),loading=ref(false),problem=ref(''),notice=ref(''),field=re
 const saveBar=ref(),editor=ref(),submitted=ref(),receipt=ref()
 const reportCheck=computed(()=>form.value?initialReview(form.value,paper.value.quantity):null)
 const shownIssue=ref(false)
+const inlineChoice=ref()
 async function submitInitial(){
   if(!reportCheck.value||busy.value||stale.value||upgrade.value||pending.value||waiting.value||editingPhotos.value||loading.value)return
   shownIssue.value=true
@@ -48,7 +50,11 @@ async function submitInitial(){
     const initial={startId:state?.startId??current.value.id,expected:state?.version??0,body:draftData()}
     if(disposition.inline.value){
       let intent
-      try{intent=disposition.intent()}catch(e){return warn(e.message)}
+      try{intent=disposition.intent()}catch(e){
+        // Keep the live eligibility check as the only source of its message.
+        if(e.qualification)return inlineChoice.value?.$el.scrollIntoView({block:'nearest'})
+        return warn(e.message)
+      }
       if(intent)return send('flowApply',{initial,intent})
     }
     return send('initialSubmit',initial)
@@ -135,7 +141,7 @@ watch(()=>props.view.home,latest=>{
     if(!row||row.flow?.version!==receipt.value.flow?.version||
        (receipt.value.flow?.canAct&&!row.flow?.canAct)){
       submitted.value=null
-      changed('本批处置已变化，请返回台账核对最新记录。')
+      changed(otherHandlerHint(receipt.value.flow,row?.flow)||'本批处置已变化，请返回台账核对最新记录。')
       return
     }
     openSubmitted(row,true)
@@ -149,7 +155,7 @@ watch(()=>props.view.home,latest=>{
       return
     }
     if(!row||row.draft?.version!==(current.value.draft?.version??0)||row.draft?.canEdit!==current.value.draft?.canEdit){
-      changed()
+      changed(otherHandlerHint(current.value.draft,row?.draft))
       return
     }
     if(form.value)checkLatest()
@@ -734,8 +740,8 @@ function saveCalendar(){
     :has-disposition="!!(flowPlan.result||flowPlan.note)" :writable="writable" :history="trail" :locked="busy||pending||stale||waiting" @refresh="checkLatest" @adopt="adopt" @undo="undoUpgrade"
     @busy="v=>{editingPhotos=v;loading=v}">
     <template #disposition v-if="disposition.inline.value">
-      <div v-if="flowError" role="alert">{{flowError}} <ElButton size="small" @click="disposition.refresh">重新核对</ElButton></div>
-      <Flow01Choice v-model="flowPlan" v-bind="flowFields" @verify="disposition.refresh" inline :locked="busy||pending||stale"/>
+      <div v-if="flowError&&!stale" role="alert">{{flowError}} <ElButton size="small" @click="disposition.refresh">重新核对</ElButton></div>
+      <Flow01Choice ref="inlineChoice" v-model="flowPlan" v-bind="flowFields" @verify="disposition.refresh" inline :stale="stale" :locked="busy||pending||stale"/>
     </template>
     <PartLookup v-if="!stale" :key="current.id" :start-id="current.draft?.startId??current.id" :paper="paper" :call="call"/>
   </DraftEditor>

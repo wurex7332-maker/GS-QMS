@@ -1,6 +1,31 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {choice,prepare,submitLabel} from '../formal/flow01Plan.js'
+import {choice,prepare,submitLabel,eligibilityHint,otherHandlerHint} from '../formal/flow01Plan.js'
+
+test('IQC-R02 pending or failed lookup never implies denial, missing signers only block referral',()=>{
+  const checking=eligibilityHint(null,true,'')
+  const failed='处置资格读取失败，可重新核对。'
+  assert.match(checking,/正在核对/)
+  assert.equal(eligibilityHint(null,false,failed),'')
+  assert.match(eligibilityHint({allowed:false},false,''),/没有本批检验与处置资格/)
+  assert.equal(eligibilityHint({allowed:true,ready:false},false,''),'')
+  for(const hint of [checking,failed]){
+    assert.throws(()=>prepare(choice('request'),{allowed:false,hint}),{message:hint,qualification:true})
+    assert.equal(prepare(choice('later'),{inline:true,allowed:false,hint}),null)
+  }
+  const rights={allowed:true,ready:false}
+  assert.equal(prepare({...choice('self'),result:'退货'},rights).result,'退货')
+  assert.throws(()=>prepare(choice('request'),rights),{message:/签署/,qualification:true})
+})
+
+test('IQC-R02 only confirmed loss of ownership on a newer version identifies a handoff',()=>{
+  const prev={mine:true,version:2}
+  assert.match(otherHandlerHint(prev,{mine:false,version:3}),/已由他人接手/)
+  for(const now of [null,{mine:true,version:3},{mine:false,version:2},{version:3}]){
+    assert.equal(otherHandlerHint(prev,now),undefined)
+  }
+  assert.equal(otherHandlerHint({mine:false,version:1},{mine:false,version:2}),undefined)
+})
 
 test('FLOW-01 defer and unchanged pass keep initial submission unchanged',()=>{
   const later=choice('later')
