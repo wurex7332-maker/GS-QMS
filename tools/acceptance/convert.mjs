@@ -6,7 +6,9 @@ import {readFileSync,renameSync,writeFileSync} from 'node:fs'
 import {hash} from 'node:crypto'
 import {checkBundle} from './bundle.mjs'
 import {approved,directory,labelOf,plain,writeNew} from './release.mjs'
-import {claim,requireCurrent} from './approval.mjs'
+import {prepareRelease} from './fence.mjs'
+import {checkpoint} from './checkpoint.mjs'
+import {claim,requireCurrent,authorizeNow} from './approval.mjs'
 import {exclusive,checkLease,compatible,monitor,selected,sameData} from './switch.mjs'
 
 function original(base){
@@ -35,12 +37,12 @@ async function prepare(base,guard,source,host,pid,lease){
     '缺少完全匹配的独立恢复点')
   assert.deepEqual(original(base),source)
   assert.deepEqual(await guard.observe(),state,'旧服务状态变化')
-  return {owner,point}
+  return {owner,point,state}
 }
 
 export async function convertLegacy(base,expectedPid,host){
   assert.notEqual(process.env.NODE_ENV,'production')
-  for(const key of ['identify','freeze','observe','stop','start','verify','release','restorePoint']){
+  for(const key of ['identify','freeze','observe','stop','start','verify','prepareRelease','restorePoint']){
     assert.equal(typeof host?.[key],'function','缺少值守适配器方法 '+key)
   }
   return exclusive(base,async(lease,hold,clear)=>{
@@ -49,13 +51,16 @@ export async function convertLegacy(base,expectedPid,host){
     const guard=monitor(base,lease,host)
     hold()
     assert.equal(await host.freeze(lease),lease,'无法确认独占')
-    let owner,point,advance
+    let owner,point,state,advance
     try{
-      ;({owner,point}=await prepare(base,guard,source,host,expectedPid,lease))
+      ;({owner,point,state}=await prepare(base,guard,source,host,expectedPid,lease))
       advance=claim(base,'convert',pointer,next,lease,point.digest)
     }catch(error){
-      await host.release(lease)
-      clear()
+      if(!guard.uncertain()){
+        const authorize=()=>{assert.deepEqual(original(base),source);return ()=>assert.deepEqual(original(base),source)}
+        await prepareRelease(base,lease,host,authorize,guard)
+        clear(authorize)
+      }
       throw error
     }
 
@@ -72,6 +77,7 @@ export async function convertLegacy(base,expectedPid,host){
     }
     writeFileSync(record,raw,{flag:'wx',flush:true})
     mark('verified')
+    guard.stopping()
     await host.stop(owner,lease)
     await guard.stopped()
     mark('stopped')
@@ -86,12 +92,14 @@ export async function convertLegacy(base,expectedPid,host){
     mark('converted')
     try{
       assert.deepEqual(selected(base).pointer,next)
-      const result=await guard.launch(next)
+      const authorize=()=>{retained();return authorizeNow(base,next,advance)}
+      checkpoint(base,lease,next,state,advance,point.digest,prior)
+      const result=await guard.launch(next,authorize)
       checkLease(base,lease)
       advance.check(next)
       mark('healthy')
-      await host.release(lease)
-      clear()
+      await prepareRelease(base,lease,host,authorize,guard)
+      clear(authorize)
       return result
     }catch(error){
       // The unbound legacy layout has no verified automatic rollback path.

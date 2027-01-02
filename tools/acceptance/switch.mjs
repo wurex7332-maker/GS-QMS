@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
-import {randomUUID} from 'node:crypto'
-import {existsSync,renameSync,unlinkSync} from 'node:fs'
-import {claim,requireCurrent} from './approval.mjs'
+import {renameSync} from 'node:fs'
+import {claim,requireCurrent,authorizeNow} from './approval.mjs'
 import {approved,directory,json,plain,writeNew} from './release.mjs'
 
-const lockPath=base=>join(directory(base),'acceptance-transition.json')
+import {checkpoint,noteRisk} from './checkpoint.mjs'
+import {checkLease,exclusive,prepareRelease} from './fence.mjs'
+export {checkLease,exclusive}
+
 const path=base=>join(directory(base),'acceptance-active.json')
 const sha=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)
 
@@ -18,27 +20,6 @@ export function selected(base){
   return checked
 }
 
-export function checkLease(base,lease){
-  const file=lockPath(base)
-  if(lease===undefined)assert(!existsSync(file),'切换或恢复未完成')
-  else assert.equal(json(plain(file)).lease,lease,'维护归属已变化')
-}
-
-export async function exclusive(base,action){
-  const lease=randomUUID()
-  const file=lockPath(base)
-  writeNew(file,{lease})
-  let locked=false
-  try{
-    return await action(lease,()=>{locked=true},()=>{locked=false})
-  }finally{
-    if(!locked){
-      checkLease(base,lease)
-      unlinkSync(file)
-    }
-  }
-}
-
 export function compatible(pointer,state){
   assert(state&&state.database===pointer.database&&state.schema===pointer.schema,'数据库身份或迁移不匹配')
 }
@@ -48,7 +29,7 @@ function stable(state){
     !!state.database.trim()&&sha(state.schema)&&sha(state.data)&&sha(state.protection)
 }
 export function sameData(previous,current){
-  return stable(previous)&&stable(current)&&['database','schema','data','protection'].every(k=>previous[k]===current[k])
+  return stable(previous)&&stable(current)&&['database','schema','data','protection','epoch'].every(k=>previous[k]===current[k])
 }
 
 function instance(pointer,processInfo){
@@ -77,18 +58,22 @@ class Unhealthy extends Error{}
 // attest the listener's owner, including the lease that launched it. A null
 // service means verified absence, not an inconclusive health check.
 export function monitor(base,lease,host){
-  let baseline,uncertain=false
+  let baseline,uncertain=false,stopping=false,verifiedService
+  function taint(){
+    uncertain=true
+    noteRisk(base,lease)
+  }
   async function observe(){
     try{
       checkLease(base,lease)
       const state=structuredClone(await host.observe(lease))
       assert(state?.lease===lease&&state.frozen===true,'未确认独占停写')
-      if(baseline&&!sameData(baseline,state))uncertain=true
+      if(baseline&&(stopping?!sameData(baseline,state):!isDeepStrictEqual(baseline,state)))taint()
       baseline??=state
       return state
     }catch(error){
       // A later apparently clean observation cannot erase an earlier gap.
-      uncertain=true
+      taint()
       throw error
     }
   }
@@ -99,12 +84,15 @@ export function monitor(base,lease,host){
   }
   function owned(pointer,state){
     const current=instance(pointer,state.service)
-    assert(current.lease===lease&&current.boot!==baseline.service.boot,'不是本轮启动的服务')
+    assert(current.lease===lease&&current.boot!==baseline.service?.boot,'不是本轮启动的服务')
     return current
   }
-  async function launch(pointer){
-    assert.deepEqual(selected(base).pointer,pointer)
+  async function launch(pointer,authorize){
+    stopping=true
     await stopped()
+    assert.deepEqual(selected(base).pointer,pointer)
+    checkLease(base,lease)
+    authorize()
     const started=await host.start(pointer,lease)
     if(started===false)throw new Unhealthy('候选启动失败')
     const state=await observe()
@@ -112,16 +100,17 @@ export function monitor(base,lease,host){
       owned(pointer,state)
       assert(!uncertain,'重启状态不符')
     }catch(error){
-      uncertain=true
+      taint()
       throw error
     }
     const healthy=await host.verify(pointer,state.service,lease)
     if(healthy===false)throw new Unhealthy('服务健康检查失败')
     assert.equal(healthy,true,'服务状态未知')
     const verified=await observe()
-    if(!isDeepStrictEqual(verified,state))uncertain=true
+    if(!isDeepStrictEqual(verified,state))taint()
     assert(!uncertain,'验证期间状态变化')
     assert.deepEqual(selected(base).pointer,pointer)
+    verifiedService=structuredClone(state.service)
     return state.service
   }
   async function quiesce(pointer){
@@ -129,7 +118,13 @@ export function monitor(base,lease,host){
     if(now.service!==null)await host.stop(owned(pointer,now),lease)
     await stopped()
   }
-  return {observe,stopped,launch,quiesce}
+  return {observe,stopped,launch,quiesce,uncertain:()=>uncertain,
+    stopping:()=>{stopping=true},
+    confirmOwner(service){
+      if(!isDeepStrictEqual(verifiedService??baseline?.service,service))taint()
+      assert(!uncertain,'解除停写前进程或数据变化')
+    }
+  }
 }
 
 async function preflight(base,old,next,expectedPid,guard){
@@ -145,7 +140,7 @@ async function preflight(base,old,next,expectedPid,guard){
 }
 
 export async function switchRelease(base,nextLabel,expectedPid,host,validate){
-  for(const name of ['freeze','observe','stop','start','verify','allowRestore','release','identify']){
+  for(const name of ['freeze','observe','stop','start','verify','allowRestore','restorePoint','prepareRelease','identify']){
     assert.equal(typeof host?.[name],'function','缺少值守适配器方法 '+name)
   }
   return exclusive(base,async(lease,hold,clear)=>{
@@ -157,24 +152,35 @@ export async function switchRelease(base,nextLabel,expectedPid,host,validate){
     const guard=monitor(base,lease,host)
     hold()
     assert.equal(await host.freeze(lease),lease,'未取得本次维护锁')
-    const release=async()=>{await host.release(lease);clear()}
-    let initial,advance
+    const release=async(authorize=()=>()=>checkOld())=>{
+      await prepareRelease(base,lease,host,authorize,guard)
+      clear(authorize)
+    }
+    const checkOld=()=>authorizeNow(base,old)
+    let initial,advance,point
     try{
       initial=await preflight(base,old,next,expectedPid,guard)
-      advance=claim(base,'switch',old,next,lease)
+      point=structuredClone(await host.restorePoint(lease))
+      assert(point?.verified===true&&sha(point.digest)&&sameData(initial,point.state),'恢复点与冻结基线不符')
+      assert.deepEqual(await guard.observe(),initial,'核验恢复点时状态变化')
+      advance=claim(base,'switch',old,next,lease,point.digest)
     }catch(error){
-      await release()
+      if(!guard.uncertain())await release()
       throw error
     }
 
     // No unconditional unlock: after requesting a stop, retain the durable
     // fence until one of the two complete installations is proven healthy.
+    guard.stopping()
     await host.stop(initial.service,lease)
     await guard.stopped()
     replace(base,lease,old,next,advance)
+    const authorize=pointer=>()=>authorizeNow(base,pointer,advance)
     async function launchAuthorized(pointer){
       advance.check(pointer)
-      const service=await guard.launch(pointer)
+      assert.deepEqual(await host.restorePoint(lease),point)
+      checkpoint(base,lease,pointer,initial,advance,point.digest)
+      const service=await guard.launch(pointer,authorize(pointer))
       checkLease(base,lease)
       advance.check(pointer)
       return service
@@ -194,10 +200,10 @@ export async function switchRelease(base,nextLabel,expectedPid,host,validate){
         await guard.quiesce(old)
         throw new AggregateError([error,recovery],'旧服务未通过复核，保持停写')
       }
-      await release()
+      await release(authorize(old))
       throw new Error('候选启动失败，原服务及数据已复核',{cause:error})
     }
-    await release()
+    await release(authorize(next))
     return actual
   })
 }

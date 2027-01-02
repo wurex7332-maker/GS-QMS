@@ -5,6 +5,10 @@ import {generateKeyPairSync,randomUUID} from 'node:crypto'
 import {cpSync,readFileSync,mkdtempSync,mkdirSync,writeFileSync,rmSync,realpathSync,existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {execFileSync} from 'node:child_process'
+import {park,reopen} from '../../tools/acceptance/onDemand.mjs'
+import {writable} from '../../tools/acceptance/fence.mjs'
+import {digest,json} from '../../tools/acceptance/release.mjs'
 import {convertLegacy} from '../../tools/acceptance/convert.mjs'
 import {bindAuthority} from '../../tools/acceptance/approval.mjs'
 import {reviewer} from './reviewAuthority.js'
@@ -33,8 +37,8 @@ test('ENV-DEP-02 状态不明、迁移或增量均不允许自动回退',()=>{
 function scenario(t,options={}){
   const base=mkdtempSync(join(realpathSync(tmpdir()),'gs-qms-switch-'))
   t.after(()=>rmSync(base,{recursive:true,force:true}))
-  mkdirSync(join(base,'approvals'))
   const approval=reviewer(base,'trial',base+'-authority')
+  t.after(()=>rmSync(approval.vault,{recursive:true,force:true}))
   t.after(()=>rmSync(base+'-authority',{recursive:true,force:true}))
   function install(label){
     const home=join(base,'releases',label),root=join(home,'backend'),pkg=join(root,label)
@@ -61,12 +65,12 @@ function scenario(t,options={}){
   if(options.convert){
     cpSync(join(old.root,'backend',old.label),join(base,'backend',old.label),{recursive:true})
     approval.permit(flat,old,point,options.operation)
-  }else approval.permit(old,next,null,options.operation)
+  }else approval.permit(old,next,point,options.operation)
   const start=options.convert?flat:old
   approval.bind(start,options.anchor)
   writeNew(join(base,'acceptance-active.json'),start)
   const service=({label,digest})=>({label,digest,pid:1,boot:randomUUID()})
-  const state={database:'trial',schema:old.schema,data:'a'.repeat(64),protection:'c'.repeat(64),
+  const state={epoch:randomUUID(),database:'trial',schema:old.schema,data:'a'.repeat(64),protection:'c'.repeat(64),
     idle:true,frozen:true,service:service(old)}
   if(options.convert)state.service.digest=old.meta.digest
   const events=[]
@@ -78,11 +82,11 @@ function scenario(t,options={}){
     async stop(p){assert.deepEqual(p,state.service);events.push('stop '+p.label);state.service=null},
     async start(pointer){events.push('start '+pointer.label);state.service={...service(pointer),lease:state.lease}},
     async verify(){return true},
-    async release(){events.push('release')},
+    async prepareRelease(lease){events.push('release');return lease},
     async allowRestore(){events.push('allow');return true}
   }
   const run=options.convert?()=>convertLegacy(base,1,adapter):()=>switchRelease(base,next.label,1,adapter,()=>{})
-  return {base,run,adapter,state,events,flat,old,locked:()=>existsSync(join(base,'acceptance-transition.json')),
+  return {base,approval,run,adapter,state,events,flat,old,locked:()=>existsSync(join(base,'acceptance-transition.json')),
     label:()=>selected(base).pointer.label}
 }
 
@@ -206,7 +210,7 @@ for(const [name,patch] of [
 for(const fault of ['occupied','missing','replace','generation','old-package','conflict','during-stop','after-start']){
   test('ENV-DEP-03 保护原件与中断证据 '+fault,async t=>{
     const x=scenario(t,{convert:true})
-    const grant=join(x.base,'approvals','device-a.json')
+    const grant=join(x.approval.vault,'device-a.json')
     const pointer=join(x.base,'acceptance-active.json')
     if(fault==='occupied')x.state.idle=false
     if(fault==='missing')rmSync(grant)
@@ -244,7 +248,7 @@ for(const fault of ['convert','switch','record','healthy','verify']){
     const tamper=()=>{
       const file=convert?'device-a.convert.json':'device-b.switch.json'
       writeFileSync(['record','healthy'].includes(fault)
-        ?join(x.base,'conversion-'+x.state.lease):join(x.base,'approvals',file),'{}')
+        ?join(x.base,'conversion-'+x.state.lease):join(x.approval.vault,file),'{}')
     }
     const late=['healthy','verify'].includes(fault)
     if(late)x.adapter.verify=async()=>{tamper();return true}
@@ -256,3 +260,184 @@ for(const fault of ['convert','switch','record','healthy','verify']){
     else assert.equal(x.label(),fault==='verify'?'device-b':'device-a')
   })
 }
+
+for(const phase of ['convert','switch','restore','thaw']){
+  test('ENV-DEP-04 异步观察期间授权到期 '+phase,async t=>{
+    const now=Date.now()
+    t.mock.timers.enable({apis:['Date'],now})
+    const x=scenario(t,{convert:phase==='convert',operation:{until:now+1000}})
+    const initial=x.adapter.observe
+    const launch=phase==='switch'?'device-b':'device-a'
+    let expired=false
+    x.adapter.observe=async()=>{
+      const state=await initial()
+      const current=JSON.parse(readFileSync(join(x.base,'acceptance-active.json')))
+      if(phase!=='thaw'&&(phase!=='restore'||x.events.includes('allow'))&&
+        !expired&&current.root&&current.label===launch&&!state.service){
+        expired=true
+        t.mock.timers.tick(1000)
+      }
+      return state
+    }
+    x.adapter.verify=async()=>{
+      if(phase==='thaw'){expired=true;t.mock.timers.tick(1000)}
+      return phase!=='restore'
+    }
+    await assert.rejects(x.run(),error=>{
+      if(phase==='restore')assert(error instanceof AggregateError)
+      assert.match((phase==='restore'?error.errors[1]:error).message,/过期/)
+      return true
+    })
+    assert(expired&&x.locked()&&!x.events.includes('release'))
+    assert.equal(x.state.service,null)
+    assert.deepEqual(x.events.filter(e=>e.startsWith('start')),
+      ['restore','thaw'].includes(phase)?['start device-b']:[])
+  })
+}
+
+for(const phase of ['unknown','increment','release','generation','delete-lock','retire']){
+  test('ENV-DEP-04 首次不确定或退役失败持续封闭 '+phase,async t=>{
+    const x=scenario(t)
+    const original=x.adapter.observe
+    let n=0
+    x.adapter.observe=async()=>{
+      if(++n===2){
+        if(phase==='unknown')throw Error('unobserved')
+        if(phase==='increment')x.state.data='f'.repeat(64)
+      }
+      return original()
+    }
+    x.adapter.prepareRelease=async lease=>{
+      assert(!writable(x.base))
+      if(phase==='release')throw Error('release failed')
+      if(phase==='generation')x.state.epoch=randomUUID()
+      if(phase==='delete-lock')rmSync(join(x.base,'acceptance-transition.json'))
+      if(phase==='retire')writeNew(join(x.base+'-authority','pause.json.closed-'+lease),{})
+      return lease
+    }
+    await assert.rejects(x.run())
+    assert(!writable(x.base))
+    assert(!x.events.includes('release'))
+    assert.equal(x.events.includes('stop device-a'),!['unknown','increment'].includes(phase))
+  })
+}
+
+function recover(x,fault){
+  const {state,approval,base}=x
+  const ledger=base+'-authority',lease=state.lease,epoch=randomUUID()
+  const record=json(join(ledger,'target-'+lease+'-'+digest(selected(base).pointer)))
+  const {vault,generation,records,publicKey}=approval
+  const policy={ledger,vault,generation,records,database:'trial',manage:true,
+    publicKey:publicKey.export({format:'pem',type:'spki'})}
+  const readyFile=join(ledger,'frozen-service-'+lease)
+  function invoke(action,state){
+    const operation={lease,epoch,action}
+    const args={policy,base,state,operation,priorEpoch:record.priorEpoch,point:record.point,fault}
+    return JSON.parse(execFileSync(process.execPath,[join(import.meta.dirname,'recoveryProbe.js')],
+      {windowsHide:true,input:JSON.stringify(args),stdio:'pipe'}))
+  }
+  function issue(action,ready=null){
+    approval.issue(action+'-'+lease,action,{lease,evidence:digest({record,epoch,ready})})
+  }
+  const initial={...state,epoch}
+  if(fault==='changed')initial.data='a'.repeat(63)+'b'
+  if(fault==='unknown')delete initial.service
+  if(fault==='unapproved')return invoke('resume',initial)
+  issue('resume')
+  const resumed=invoke('resume',initial)
+  if(!resumed.ok)return resumed
+  assert.equal(resumed.calls,1)
+  assert(!resumed.open&&!resumed.prepared)
+  const repeat=invoke('resume',initial)
+  assert(!repeat.ok&&!repeat.open&&!repeat.calls)
+  const ready=json(readyFile)
+  if(fault==='pid')resumed.state.service.pid++
+  if(fault==='receipt')rmSync(join(ledger,'used-'+ready.approval))
+  if(fault!=='missing')issue('unfreeze',ready)
+  const decision=invoke('unfreeze',resumed.state)
+  if(decision.ok)assert(!invoke('unfreeze',resumed.state).ok)
+  return decision
+}
+
+for(const fault of ['none','unapproved','unknown','changed','point','drift','pid','receipt','missing','release']){
+  test('ENV-DEP-04 重开后另核服务与写入 '+fault,async t=>{
+    const x=scenario(t,{convert:true})
+    x.adapter.start=async()=>{throw Error('interrupted')}
+    await assert.rejects(x.run(),/interrupted/)
+    assert(!writable(x.base))
+    const result=recover(x,fault)
+    assert.equal(result.ok,fault==='none')
+    assert.equal(result.open,result.ok)
+    assert.equal(result.calls,0)
+    assert.equal(writable(x.base),result.ok)
+  })
+}
+
+test('ENV-DEP-04 解除前已被其他进程替代，仍拒写',async t=>{
+  const x=scenario(t)
+  const observe=x.adapter.observe
+  let calls=0
+  x.adapter.observe=async()=>{
+    if(x.state.service?.label==='device-b'&&++calls===3)x.state.service.pid++
+    return observe()
+  }
+  await assert.rejects(x.run(),/进程或数据/)
+  assert(!writable(x.base)&&x.locked())
+})
+
+test('ENV-DEP-04 异步准备解冻期间过期仍拒写',async t=>{
+  const now=Date.now()
+  t.mock.timers.enable({apis:['Date'],now})
+  const x=scenario(t,{operation:{until:now+1000}})
+  x.adapter.prepareRelease=async lease=>{
+    t.mock.timers.tick(1000)
+    assert(!writable(x.base))
+    return lease
+  }
+  await assert.rejects(x.run(),/过期/)
+  assert(!writable(x.base))
+})
+
+for(const fault of ['none','pending','edits','paused','saved','inflight','connections','receipt','offline','version']){
+  test('ENV-DEP-04 按需停机与同入口重开 '+fault,async t=>{
+    const x=scenario(t)
+    const evidence={saved:true,paused:true,edits:0,pending:0,inflight:0,connections:0,origin:'https://127.0.0.1:49164',
+      receipts:'b'.repeat(64),history:'a'.repeat(64),devices:'d'.repeat(64)}
+    const offline={application:null,databaseProcess:null,seal:'e'.repeat(64)}
+    x.adapter.endOfRound=async()=>evidence
+    x.adapter.offline=async()=>offline
+    if(Object.hasOwn(evidence,fault)){
+      evidence[fault]=['paused','saved'].includes(fault)?false:1
+      await assert.rejects(park(x.base,1,x.adapter),/未确认保存/)
+      assert(writable(x.base)&&x.events.length===0)
+      return
+    }
+    const lease=await park(x.base,1,x.adapter)
+    assert(!writable(x.base)&&x.state.service===null)
+    if(fault==='offline')offline.seal='0'.repeat(64)
+    if(fault==='receipt')evidence.receipts='0'.repeat(64)
+    if(fault==='version')writeFileSync(join(x.base,'acceptance-active.json'),'{}')
+    const run=()=>reopen(x.base,lease,x.adapter)
+    if(fault==='none')await run()
+    else await assert.rejects(run())
+    assert.equal(writable(x.base),fault==='none')
+    await assert.rejects(run())
+    assert.equal(x.events.filter(e=>e.startsWith('start')).length,['none','receipt'].includes(fault)?1:0)
+  })
+}
+
+for(const convert of [false,true])test('ENV-DEP-04 恢复点读取失败且数据变化拒绝开放 '+convert,async t=>{
+  const x=scenario(t,{convert})
+  x.adapter.restorePoint=async()=>{x.state.data='c'.repeat(64);throw Error('point')}
+  await assert.rejects(x.run())
+  assert(!writable(x.base)&&x.locked()&&!x.events.includes('release'))
+})
+
+test('ENV-DEP-04 代次缺失不可停机',async t=>{
+  const x=scenario(t)
+  delete x.state.epoch
+  x.adapter.endOfRound=async()=>({saved:true,paused:true,pending:0,inflight:0,edits:0,connections:0,
+    origin:'https://127.0.0.1:49165',receipts:'f'.repeat(64),devices:'1'.repeat(64),history:'2'.repeat(64)})
+  await assert.rejects(park(x.base,1,x.adapter))
+  assert(!x.events.includes('stop device-a'))
+})

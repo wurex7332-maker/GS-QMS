@@ -8,7 +8,8 @@ import {bindAuthority} from '../../tools/acceptance/approval.mjs'
 export function reviewer(base,database,ledger){
   const {publicKey,privateKey}=generateKeyPairSync('ed25519')
   const generation=randomUUID(),records={}
-  mkdirSync(ledger)
+  const vault=ledger+'-records'
+  mkdirSync(ledger);mkdirSync(vault)
   function issue(name,type,fields,mutate){
     const record={base,database,generation,id:randomUUID(),from:Date.now()-1000,until:Date.now()+3600000,
       kind:type,...fields}
@@ -16,7 +17,7 @@ export function reviewer(base,database,ledger){
     const proof={record,signature}
     mutate?.(proof)
     records[name]=digest(proof)
-    writeNew(join(base,'approvals',name+'.json'),proof)
+    writeNew(join(vault,name+'.json'),proof)
   }
   function trust(label,review,extra={},mutate){
     const root=join(base,'releases',label)
@@ -25,13 +26,14 @@ export function reviewer(base,database,ledger){
     return {label,meta,root,digest:review.digest,schema,database}
   }
   function permit(previous,next,point=null,extra={}){
-    const kind=point?'convert':'switch'
+    const kind=previous.root?'switch':'convert'
     issue(next.label+'.'+kind,kind,{previous:digest(previous),next:digest(next),
-      restorePoint:point,restore:!point,...extra})
+      restorePoint:point,restore:kind==='switch',...extra})
   }
   function bind(first,options={}){
+    writeNew(join(ledger,'admission.json'),{open:true})
     writeNew(join(ledger,'current.json'),{generation,pointer:digest(first)})
-    bindAuthority(base,{publicKey,database,generation,records,ledger,manage:true,...options})
+    bindAuthority(base,{publicKey,database,generation,records,ledger,vault,attest:()=>true,manage:true,...options})
   }
-  return {trust,permit,bind}
+  return {trust,permit,bind,vault,issue,publicKey,generation,records}
 }

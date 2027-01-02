@@ -24,15 +24,18 @@ function regular(file){
 
 // Called once by the trusted launcher before importing any application module.
 // Inputs must come from outside both the build and the runtime installation.
-export function bindAuthority(base,{publicKey,database,generation,records,ledger,manage=false}){
+export function bindAuthority(base,{publicKey,database,generation,records,ledger,vault,attest,sealNew,manage=false}){
   assert(!stores.has(base),'禁止替换核准来源')
   assert(publicKey instanceof KeyObject&&publicKey.type==='public'&&publicKey.asymmetricKeyType==='ed25519','核准公钥无效')
   assert(uuid.test(generation)&&typeof database==='string'&&database.trim())
   assert(base===realpathSync(base)&&ledger===realpathSync(ledger)&&lstatSync(ledger).isDirectory())
   assert(!nested(base,ledger)&&!nested(ledger,base),'核准状态必须与运行目录分离')
+  assert(vault===realpathSync(vault)&&lstatSync(vault).isDirectory())
+  for(const dir of [base,ledger])assert(!nested(dir,vault)&&!nested(vault,dir),'核准材料必须独立存放')
+  assert(typeof attest==='function'&&attest()===true,'缺少独立保管证明')
   const pins=new Map(Object.entries(records))
   assert(pins.size&&[...pins.values()].every(d=>digest.test(d)))
-  stores.set(base,{publicKey,database,generation,pins,ledger,manage:manage===true})
+  stores.set(base,{publicKey,database,generation,pins,ledger,vault,attest,sealNew,manage:manage===true})
 }
 
 function authority(base){
@@ -43,18 +46,32 @@ function authority(base){
   return {...store,current}
 }
 
+// The trusted host owns the verifier and the ACL policy. Re-read them at
+// privilege boundaries, including after time spent awaiting host observations.
+export function custody(base,manage=false){
+  const store=authority(base)
+  assert(!manage||store.manage,'仅值守方可操作')
+  assert(store.attest()===true,'核准保管条件已变化')
+  return store.ledger
+}
+
 function signed(base,name,kind){
-  const {publicKey,database,generation,pins}=authority(base)
-  const raw=regular(join(base,'approvals',name+'.json'))
+  const {publicKey,database,generation,pins,vault}=authority(base)
+  assert(/^[a-z0-9.-]+$/.test(name)&&realpathSync(vault)===vault)
+  const raw=regular(join(vault,name+'.json'))
   assert.equal(pins.get(name),id(raw),'核准记录未固定或已变化')
   const {record,signature}=JSON.parse(raw)
   assert(verify(null,Buffer.from(JSON.stringify(record)),publicKey,Buffer.from(signature,'base64')),'核准签名无效')
   assert(record.kind===kind&&record.base===base&&record.database===database&&
     record.generation===generation&&uuid.test(record.id),'核准对象不符')
+  valid(record)
+  return record
+}
+
+function valid(record){
   const now=Date.now()
   assert(Number.isSafeInteger(record.from)&&Number.isSafeInteger(record.until)&&
     record.from<=now&&record.until>now,'核准尚未生效或已过期')
-  return record
 }
 
 export function releaseApproval(base,label){
@@ -70,21 +87,19 @@ export function requireCurrent(base,pointer){
 // Claim before stopping the old process. Never recycle a failed or interrupted
 // claim. A retry needs a separately authorized grant, even if we restored safely.
 export function claim(base,kind,previous,next,lease,restorePoint=null){
+  custody(base,true)
   const {ledger,manage}=authority(base)
   assert(manage&&uuid.test(lease)&&['convert','switch'].includes(kind),'仅维护方可办理转换')
   requireCurrent(base,previous)
   const name=next.label+'.'+kind
   const r=signed(base,name,kind)
   assert(r.previous===value(previous)&&r.next===value(next)&&r.restorePoint===restorePoint,'核准范围不符')
-  const file=join(ledger,'used-'+r.id)
-  const evidence={lease,approval:value(r)}
-  writeFileSync(file,JSON.stringify(evidence),{flag:'wx',flush:true})
+  const consume=use(base,r,name,kind,lease,ledger)
   let position=previous,advanced=false
   function check(from){
-    assert.deepEqual(signed(base,name,kind),r)
-    assert.deepEqual(JSON.parse(regular(file)),evidence)
-    requireCurrent(base,from)
     assert.deepEqual(position,from)
+    requireCurrent(base,from)
+    consume()
   }
   function commit(from,to,replace){
     check(from)
@@ -93,11 +108,82 @@ export function claim(base,kind,previous,next,lease,restorePoint=null){
     replace()
     check(from)
     const pending=join(ledger,'pending-'+lease)
-    writeFileSync(pending,JSON.stringify({generation:r.generation,pointer:value(to)}),{flag:'wx',flush:true})
+    writeEvidence(base,pending,{generation:r.generation,pointer:value(to)})
     renameSync(pending,join(ledger,'current.json'))
     position=to
     advanced=true
     check(to)
   }
-  return {commit,check}
+  return {commit,check,approval:r.id,name,kind,manage:true}
+}
+function use(base,r,name,kind,lease,ledger){
+  const file=join(ledger,'used-'+r.id)
+  const evidence={lease,approval:value(r)}
+  writeEvidence(base,file,evidence)
+  return ()=>{
+    assert.deepEqual(JSON.parse(regular(file)),evidence)
+    assert.deepEqual(signed(base,name,kind),r)
+  }
+}
+
+// Recovery is never a retry of the original operation. The reviewer pins a
+// new signed grant after examining the frozen evidence, once per phase.
+export function recoveryGrant(base,kind,lease,evidence){
+  const ledger=custody(base,true)
+  assert(uuid.test(lease)&&['resume','unfreeze'].includes(kind))
+  const name=kind+'-'+lease
+  const r=signed(base,name,kind)
+  assert(r.lease===lease&&r.evidence===value(evidence),'恢复核准与证据不符')
+  const check=use(base,r,name,kind,lease,ledger)
+  return {check,id:r.id,manage:true}
+}
+
+export function authorizeNow(base,pointer,grant){
+  custody(base,grant?.manage===true)
+  requireCurrent(base,pointer)
+  const release=releaseApproval(base,pointer.label)
+  assert.equal(release.digest,pointer.digest)
+  grant?.check(pointer)
+  valid(release)
+  return ()=>authorizeNow(base,pointer,grant)
+}
+
+export function ledgerOf(base){
+  return authority(base).ledger
+}
+
+// The host may pin ownership of a file it has just created. Never adopt
+// an existing record. The independent policy is still checked before use.
+export function writeEvidence(base,file,data){
+  const {ledger,manage,sealNew}=authority(base)
+  const name=relative(ledger,file)
+  assert(manage&&/^[a-z0-9][a-z0-9.-]*$/.test(name)&&join(ledger,name)===file)
+  const bytes=Buffer.from(JSON.stringify(data))
+  writeFileSync(file,bytes,{flag:'wx',flush:true})
+  sealNew?.(name)
+  assert(regular(file).equals(bytes),'新记录不符')
+}
+
+// Re-read the consumed grant in the child, after its own asynchronous database
+// check. A lease is not an authorization to start a different program.
+export function launchGrant(base,lease,pointer,record,epoch){
+  const {ledger}=authority(base)
+  const resume=join(ledger,'resume-'+lease)
+  const reservation=lstatSync(resume,{throwIfNoEntry:false})?JSON.parse(regular(resume)):null
+  return {check(){
+    const grant=reservation?signed(base,'resume-'+lease,'resume'):signed(base,record.name,record.kind)
+    const claimed=JSON.parse(regular(join(ledger,'used-'+grant.id)))
+    assert.deepEqual(claimed,{lease,approval:value(grant)})
+    if(reservation){
+      assert.equal(reservation.approval,grant.id)
+      assert.equal(grant.lease,lease)
+      assert(uuid.test(epoch)&&epoch!==record.priorEpoch)
+      assert.equal(grant.evidence,value({record,epoch,ready:null}),'恢复启动代次不符')
+      assert(!lstatSync(join(ledger,'frozen-service-'+lease),{throwIfNoEntry:false}),'服务已恢复')
+    }else{
+      assert(['convert','switch'].includes(grant.kind)&&grant.id===record.approval)
+      assert(grant.next===value(pointer)||(grant.kind==='switch'&&grant.restore===true&&grant.previous===value(pointer)))
+    }
+    valid(grant)
+  }}
 }

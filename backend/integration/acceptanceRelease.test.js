@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {randomUUID} from 'node:crypto'
-import {get} from 'node:https'
+import {get,request} from 'node:https'
 import {readFileSync,mkdirSync,copyFileSync,cpSync,readdirSync,renameSync,appendFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {reviewer} from '../tests/reviewAuthority.js'
 import {fixture} from './authSession.js'
 import {checkBundle,digestFiles} from '../../tools/acceptance/build.mjs'
 import {digest,inspectRelease,packageRelease,stageRelease,writeNew} from '../../tools/acceptance/release.mjs'
+import {writable} from '../../tools/acceptance/fence.mjs'
 import {selected} from '../../tools/acceptance/switch.mjs'
 import {active,modules} from '../../tools/acceptance/runtime.mjs'
 import {activate} from '../../tools/acceptance/activate.mjs'
@@ -58,13 +59,15 @@ test('ENV-DEP-02 isolated install, TLS service, restart, verified fallback and r
     return {source,pointer:trust(label,inspectRelease(source,label))}
   }
   const retryBuild=copy(retryLabel),last=copy(third)
-  permit(first,second)
-  permit(first,retryBuild.pointer)
-  permit(retryBuild.pointer,last.pointer)
+  const point=digest([db.target.name,first.schema,env.QMS_EPOCH])
+  permit(first,second,point)
+  permit(first,retryBuild.pointer,point)
+  permit(retryBuild.pointer,last.pointer,point)
   bind(first)
   const previous=stageRelease(base,a.source,old)
   writeNew(join(base,'acceptance-active.json'),previous)
-  let service=null,lease=null,fault='',starts=0
+  let service=null,held=null,fault='',starts=0
+  const lease=()=>writable(base)?null:held
   const identify=async config=>{
     assert.equal(config.QMS_DATABASE,env.QMS_DATABASE)
     const rows=(await query('select name,digest from migration_log order by name')).rows
@@ -77,13 +80,29 @@ test('ENV-DEP-02 isolated install, TLS service, restart, verified fallback and r
     r.on('timeout',()=>r.destroy(Error('timeout')))
     r.on('error',fail)
   })
+  const writeProbe=()=>new Promise((ok,fail)=>{
+    const r=request('https://127.0.0.1:'+env.QMS_PORT+'/__fence_probe__',{
+      method:'POST',agent:false,servername:'localhost',ca:readFileSync(env.QMS_CERT)
+    },res=>{res.resume();res.on('end',()=>ok(res.statusCode));res.on('error',fail)})
+    r.on('error',fail);r.end()
+  })
   const host={
     identify,
-    async freeze(key){assert.equal(lease,null);lease=key;return key},
-    async release(key){assert.equal(key,lease);lease=null},
+    async restorePoint(){return {verified:true,digest:point,state:{...await host.observe(),service:null}}},
+    async freeze(key){
+      if(held!==null){
+        const name='acceptance-transition.json.closed-'+held
+        assert.deepEqual(JSON.parse(readFileSync(join(base,name))),{lease:held})
+        held=null
+      }
+      assert.equal(held,null)
+      held=key
+      return key
+    },
+    async prepareRelease(key){assert.equal(key,held);assert.equal(await writeProbe(),503);return held},
     async observe(){
       const data=digest((await query('select id,version from auth_account order by id')).rows)
-      return {...await identify(env),protection:digest(env.QMS_EPOCH),idle:fault!=='busy',frozen:!!lease,lease,service,data}
+      return {...await identify(env),protection:digest(env.QMS_EPOCH),idle:fault!=='busy',frozen:!!lease(),lease:lease(),service,data}
     },
     async start(pointer,key){
       assert.equal(app,undefined)
@@ -124,7 +143,7 @@ test('ENV-DEP-02 isolated install, TLS service, restart, verified fallback and r
   await assert.rejects(activate({base,mode:'--switch',label:next,expected:String(process.pid),git,
     host:{...host,start:undefined}}),/适配器/)
   assert.equal(service.label,old)
-  assert.equal(lease,null)
+  assert.equal(lease(),null)
   const candidate=join(target.root,'backend/node_modules/pg')
   appendFileSync(join(candidate,'package.json'),'\n')
   await assert.rejects(invoke('--switch'))
@@ -154,7 +173,8 @@ test('ENV-DEP-02 isolated install, TLS service, restart, verified fallback and r
   const staged=await attempt('--stage')
   const success=await attempt('--switch')
   assert.equal(success.label,retryLabel)
-  assert.equal(lease,null)
+  assert.equal(await writeProbe(),404)
+  assert.equal(lease(),null)
   await host.stop(success)
   await host.start(staged)
   assert(await host.verify(staged,service))
@@ -167,7 +187,7 @@ test('ENV-DEP-02 isolated install, TLS service, restart, verified fallback and r
   await assert.rejects(retry('--switch'),/数据风险/)
   assert.equal(service,null)
   assert.equal(selected(base).pointer.label,third)
-  assert(lease)
+  assert(lease())
   assert.equal((await query('select count(*)::int n from auth_account where version=2')).rows[0].n,2)
   await assert.rejects(modules(base,{control:host}),/切换或恢复未完成/)
   await assert.rejects(invoke('--switch'),{code:'EEXIST'})

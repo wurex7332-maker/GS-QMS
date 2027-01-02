@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url'
 import {execFileSync} from 'node:child_process'
 import {realpathSync} from 'node:fs'
 import assert from 'node:assert/strict'
+import {windowsAuthority} from './custody.mjs'
 import {bindAuthority} from './approval.mjs'
 import {checksum} from './bundle.mjs'
 import {approved,plain,stageRelease} from './release.mjs'
@@ -54,7 +55,7 @@ async function deploy(){
   const label='device-'+tag
   const env=await import(pathToFileURL(plain(join(base,'environment.mjs'))).href)
   assert.equal(env.origin,'https://127.0.0.1:49270')
-  bindAuthority(base,env.acceptanceAuthority)
+  bindAuthority(base,windowsAuthority(base,env.acceptancePolicy))
   let host
   if(mode==='--switch'){
     const state=plain(join(base,'runtime-local/state.dpapi'))
@@ -64,7 +65,7 @@ async function deploy(){
     host=env.acceptanceControl
     assert(host&&typeof host.observe==='function','缺少现场保护证据')
     const control=host
-    host=Object.fromEntries(['freeze','release','stop','start','verify','allowRestore','identify']
+    host=Object.fromEntries(['freeze','prepareRelease','stop','start','verify','allowRestore','restorePoint','identify']
       .map(k=>[k,control[k]?.bind(control)]))
     host.observe=async lease=>{
       const value=await control.observe(lease)
