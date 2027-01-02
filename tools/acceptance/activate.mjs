@@ -3,28 +3,43 @@
 import {join,resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {execFileSync} from 'node:child_process'
-import {existsSync,readFileSync as read,writeFileSync as write,renameSync,realpathSync,cpSync} from 'node:fs'
-import {randomUUID} from 'node:crypto'
+import {realpathSync} from 'node:fs'
 import assert from 'node:assert/strict'
-import {checkBundle,checksum} from './build.mjs'
+import {windowsAuthority} from './custody.mjs'
+import {bindAuthority} from './approval.mjs'
+import {checksum} from './bundle.mjs'
+import {approved,plain,stageRelease} from './release.mjs'
+import {selected,exclusive,switchRelease} from './switch.mjs'
 
 export function validateTarget(previous,next,git){
   assert.equal(next.helper,git('rev-parse','HEAD'),'辅助版本不符')
   assert.equal(next.prototype,previous.prototype,'注册原型已变化，须另行核对')
   git('merge-base','--is-ancestor',previous.business,next.business)
   git('merge-base','--is-ancestor',previous.helper,next.helper)
-  assert.equal(git('diff','--name-only',previous.business,next.business,'--','backend/migrations','backend/package-lock.json'),
+  assert.equal(git('diff','--name-only',previous.business,next.business,'--','backend/migrations','backend/package-lock.json','backend/package.json'),
     '','涉及数据库迁移或服务依赖，请单独核对')
 }
-function writePointer(path,value){
-  const tmp=path+'.'+randomUUID()
-  write(tmp,JSON.stringify(value),{flag:'wx',flush:true})
-  renameSync(tmp,path)
+
+export async function activate({base,source,label,mode,expected,git,host}){
+  assert.notEqual(process.env.NODE_ENV,'production')
+  const validate=(previous,next)=>validateTarget(previous,next,git)
+  if(mode==='--stage')return exclusive(base,()=>{
+    const old=selected(base).pointer
+    const candidate=approved(base,label,source).pointer
+    validate(old.meta,candidate.meta)
+    assert.equal(candidate.database,old.database)
+    assert.equal(candidate.schema,old.schema)
+    const result=stageRelease(base,source,label)
+    assert.deepEqual(result,candidate)
+    assert.deepEqual(selected(base).pointer,old)
+    return result
+  })
+  assert.equal(mode,'--switch')
+  assert.match(expected,/^[1-9][0-9]{0,8}$/)
+  assert(host,'缺少可验证的值守适配器')
+  return switchRelease(base,label,Number(expected),host,validate)
 }
-function windows(expression){
-  return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+expression],
-    {encoding:'utf8',windowsHide:true,stdio:'pipe'}).trim()
-}
+
 async function deploy(){
   const [directory,tag,mode,expected]=process.argv.slice(2)
   assert.equal(process.platform,'win32')
@@ -32,64 +47,36 @@ async function deploy(){
   assert.ok(['--stage','--switch'].includes(mode))
   assert.match(tag,/^[a-z0-9][a-z0-9-]{0,35}$/)
   const repo=resolve(import.meta.dirname,'../..')
-  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',windowsHide:true}).trim()
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,windowsHide:true,encoding:'utf8'}).trim()
   const base=realpathSync(directory)
   assert.equal(base,realpathSync(join(git('rev-parse','--path-format=absolute','--git-common-dir'),'../tmp/phase2-acceptance')))
-  const state=join(base,'runtime-local/state.dpapi')
-  const sealed=checksum(state)
-  const pointer=join(base,'acceptance-active.json')
-  const old=JSON.parse(read(pointer))
-  assert.match(old.label,/^device-[a-z0-9-]+$/)
-  const prior=checkBundle(join(base,'backend',old.label))
-  assert.deepEqual(prior,old.meta)
-  const source=join(repo,'tmp','accept-'+tag,'backend/tmp/acceptance')
   assert.equal(git('status','--porcelain','--','backend','frontend','tools/acceptance'),'')
-  const meta=checkBundle(source)
-  validateTarget(prior,meta,git)
+  const source=join(repo,'tmp','accept-'+tag,'installation')
   const label='device-'+tag
-  const target=join(base,'backend',label)
-  if(mode==='--stage'){
-    assert.ok(!existsSync(target),'请勿覆盖已有验收包')
-    cpSync(source,target,{recursive:true,force:false,errorOnExist:true})
-    assert.deepEqual(checkBundle(target),meta)
-    console.log('候选包已校验，服务未切换',label)
-    return
-  }
-  assert.deepEqual(checkBundle(target),meta)
-  assert.match(expected,/^[1-9][0-9]{0,8}$/)
-  const load=file=>import(pathToFileURL(join(base,'environment.mjs')).href+'?'+file)
-  const env=await load('before')
+  const env=await import(pathToFileURL(plain(join(base,'environment.mjs'))).href)
   assert.equal(env.origin,'https://127.0.0.1:49270')
-  const previous=env.readState()
-  await env.verify(previous)
-  const pid=windows(`
-    $c=Get-NetTCPConnection -State Listen -LocalPort 49270 -LocalAddress 127.0.0.1
-    $p=Get-CimInstance Win32_Process -Filter ("ProcessId="+$c.OwningProcess)
-    if($p.Name -ne 'node.exe' -or $p.CommandLine -notmatch 'serve\\.mjs'){throw 'owner'}
-    $p.ProcessId`)
-  assert.equal(pid,expected,'运行进程变化')
-  assert.deepEqual(JSON.parse(read(pointer)),old)
-  const launch=async key=>{
-    assert.equal(checksum(state),sealed)
-    const next=await load(key)
-    assert.equal(next.readState().run,previous.run)
-    await next.ensure()
-    await next.verify(previous)
-  }
-  write(join(base,'runtime-local','stop-'+pid),'',{flag:'wx'})
-  windows('if(Get-Process -Id '+pid+' -ErrorAction SilentlyContinue){Wait-Process -Id '+pid+' -Timeout 65}')
-  try{
-    writePointer(pointer,{label,meta})
-    await launch('after')
-  }catch{
-    writePointer(pointer,old)
-    if(!windows('Get-NetTCPConnection -LocalPort 49270 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess;exit 0')){
-      await launch('restore')
-      throw Error('新版本启动失败，原版本已恢复')
+  bindAuthority(base,windowsAuthority(base,env.acceptancePolicy))
+  let host
+  if(mode==='--switch'){
+    const state=plain(join(base,'runtime-local/state.dpapi'))
+    const pin=checksum(state)
+    const current=env.readState()
+    assert(typeof current.run==='string'&&current.run&&typeof current.epoch==='string'&&current.epoch,'运行配置不完整')
+    host=env.acceptanceControl
+    assert(host&&typeof host.observe==='function','缺少现场保护证据')
+    const control=host
+    host=Object.fromEntries(['freeze','prepareRelease','stop','start','verify','allowRestore','restorePoint','identify']
+      .map(k=>[k,control[k]?.bind(control)]))
+    host.observe=async lease=>{
+      const value=await control.observe(lease)
+      assert.equal(checksum(plain(state)),pin,'运行配置发生变化')
+      const check=env.readState()
+      assert(check.run===current.run&&check.epoch===current.epoch,'数据库或恢复代次已变化')
+      return value
     }
-    throw Error('端口被占用，已还原指针，请核对实际进程')
   }
-  console.log('验收版本已更新，请核对登录和业务摘要',label)
+  await activate({base,source,label,mode,expected,git,host})
+  console.log(mode==='--stage'?'候选包及依赖已暂存':'版本及数据核验完成',label)
 }
 if(import.meta.main)deploy().catch(e=>{
   console.error('未完成验收切换',e.name,e.code||'',e.stack?.split('\n').find(l=>l.includes('activate.mjs:'))?.trim())
