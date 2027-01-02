@@ -7,28 +7,18 @@ import {hash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {login,inspection,workbench} from './hooks.mjs'
 
+import {checksum,digestFiles,checkBundle} from './bundle.mjs'
+import {packageRelease} from './release.mjs'
+export {checksum,digestFiles,checkBundle}
+
 const repo=resolve(import.meta.dirname,'../..')
 const git=(cwd,...args)=>execFileSync('git',args,{cwd,windowsHide:true,encoding:'utf8'}).trim()
 const helpers=['browserAcceptance','browserApproval','browserPasses','browserUi','loginPicker','devices','windowsDevices']
 const prototype=['index.html','Application.vue','Requests.vue','Login.vue','model.js','flow.js','vite.config.js']
-export const checksum=file=>hash('sha256',read(file))
 function put(root,path,data){
   const dst=join(root,path)
   mkdirSync(dirname(dst),{recursive:true})
   write(dst,data,{flag:'wx'})
-}
-export function digestFiles(root,files){
-  return hash('sha256',JSON.stringify(files.map(f=>[f,checksum(join(root,f))])))
-}
-export function checkBundle(dir){
-  const meta=JSON.parse(read(join(dir,'release.json')))
-  for(const id of [meta.business,meta.helper])assert.match(id,/^[a-f0-9]{40}$/)
-  assert.match(meta.assets,/^[a-f0-9]{12}$/)
-  const files=readdirSync(dir,{recursive:true,withFileTypes:true})
-  assert.ok(files.every(f=>!f.isSymbolicLink()))
-  const names=files.filter(f=>f.isFile()).map(f=>join(f.parentPath,f.name).slice(dir.length+1).replaceAll('\\','/')).filter(f=>f!=='release.json').sort()
-  assert.equal(digestFiles(dir,names),meta.digest)
-  return meta
 }
 export function build({business,prototypeDir,tag,offline=false}){
   assert.notEqual(process.env.NODE_ENV,'production')
@@ -106,6 +96,8 @@ export function build({business,prototypeDir,tag,offline=false}){
   const meta={business:id,helper,assets,prototype:original,digest:digestFiles(bundle,files)}
   put(bundle,'release.json',JSON.stringify(meta))
   assert.deepEqual(checkBundle(bundle),meta)
+  const receipt=packageRelease(dir,'device-'+tag,{offline})
+  console.log('请在安装目录外独立核准版本摘要',receipt.digest)
   return meta
 }
 if(import.meta.main){
